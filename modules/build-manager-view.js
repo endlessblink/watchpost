@@ -17,6 +17,17 @@ const clip = (text, max) => text.length > max ? `${text.slice(0, max).trimEnd()}
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const pretty = id => id.replace(/-(watch|sandbox|copy)$/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase());
 
+// A name short enough for a card: the opening clause of the sentence, never cut in the middle of a word.
+function shortName(text, max = 60) {
+    let name = String(text || '').trim();
+    const stop = name.search(/[,:;]| — | - |\. /);
+    if (stop >= 12) name = name.slice(0, stop);
+    name = name.replace(/[.\s]+$/, '');
+    if (name.length <= max) return name;
+    const cut = name.slice(0, max);
+    return `${cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : max).trimEnd()}…`;
+}
+
 // A saved change's message, as the projects write it: a plain sentence, the plan item, the cause, his words.
 function parseMessage(body) {
     const lines = String(body || '').split('\n').map(line => line.trim());
@@ -32,7 +43,9 @@ function parseMessage(body) {
     }
     const cause = lines.find(line => /^Root cause:/i.test(line));
     const wrong = cause ? clip(cause.replace(/^Root cause:\s*/i, ''), 260) : '';
-    return { what, plan, asked, askedIds, wrong };
+    // Two optional lines an agent adds: a short everyday name for the change, and its own name.
+    const line = word => clip((lines.find(text => new RegExp(`^${word}:\\s*\\S`, 'i').test(text)) || '').replace(new RegExp(`^${word}:\\s*`, 'i'), ''), 80);
+    return { what, plan, asked, askedIds, wrong, title: line('Title'), agent: line('Agent') };
 }
 
 // The project's own record of what really went live (one JSON object per line: commit, result, end).
@@ -51,6 +64,41 @@ function readReleaseLog(file) {
         } catch { /* a half-written last line is skipped */ }
     }
     return entries;
+}
+
+// The whole plan of a project, counted from the table its own tools generate (one row per item: id, lane, task,
+// status). Noam, 10.11: "Can we add a breakdown of all items live to the watchpost build tracker?"
+const PLAN_STATUS = { done: 'done', review: 'waiting', 'in progress': 'building', planned: 'open' };
+function readPlan(file, names = {}) {
+    if (!file) return null;
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    const from = text.indexOf('<!-- one-source-plan:begin');
+    const to = text.indexOf('<!-- one-source-plan:end');
+    const block = from >= 0 ? text.slice(from, to > from ? to : undefined) : text;
+    const empty = () => ({ done: 0, waiting: 0, building: 0, open: 0 });
+    const total = empty();
+    const lanes = new Map();
+    for (const line of block.split('\n')) {
+        if (!/^\|\s*[A-Z]+-\d+\s*\|/.test(line)) continue;
+        const cells = line.split('|').map(cell => cell.trim());
+        const kind = PLAN_STATUS[(cells[cells.length - 4] || '').toLowerCase()];
+        if (!kind) continue;                                   // dropped items are not part of the plan any more
+        const laneText = cells[2] || '';
+        const number = (laneText.match(/^(\d+)\./) || [])[1];
+        const key = number || laneText || 'Other';
+        if (!lanes.has(key)) lanes.set(key, { key, text: '', ...empty() });
+        const lane = lanes.get(key);
+        const said = laneText.replace(/^\d+(?:\.\d+)*\.\s*/, '').replace(/\s*\(.*$/, '').trim();
+        if (said.length > lane.text.length) lane.text = said;
+        lane[kind] += 1; total[kind] += 1;
+    }
+    const items = total.done + total.waiting + total.building + total.open;
+    if (!items) return null;
+    const left = lane => lane.waiting + lane.building + lane.open;
+    const all = [...lanes.values()].map(({ key, text: said, ...counts }) => ({ key, name: names[key] || shortName(said, 34) || `Lane ${key}`, ...counts }));
+    const synced = (block.match(/\(synced (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)/) || [])[1] || null;
+    return { items, total, lanes: all.filter(lane => left(lane) > 0).sort((a, b) => left(b) - left(a)), finished: all.filter(lane => left(lane) === 0).length, synced };
 }
 
 function loadSettings(stateDir) {
@@ -207,10 +255,22 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         const lead = [...work.changes].sort((a, b) => RANK[a.state] - RANK[b.state])[0];
         const told = describe(lead, titleOf);
         const terminal = lead.attempts.map(attempt => attempt.terminal).find(Boolean) || '';
-        const by = terminal ? tools.agentName(terminal) || 'an agent whose terminal has closed' : '';
+        const given = field => lead.attempts.map(attempt => attempt[field]).find(Boolean) || lead[field] || '';
+        const by = given('agent') || (terminal ? tools.agentName(terminal) || 'an agent whose terminal has closed' : '');
         const failed = lead.job.status === 'failed' ? failedChecks(lead.job) : [];
+        const tests = failed.reduce((total, f) => total + f.tests.length, 0);
+        const tried = `tried ${lead.attempts.length === 1 ? 'once' : `${lead.attempts.length} times`}`;
+        let why = '';
+        if (lead.state === 'broken') {
+            if (lead.job.status !== 'failed' || lead.job.error.startsWith('going live')) why = 'Did not go live';
+            else if (tests) why = `${plural(tests, 'test', 'tests')} failed · ${tried}`;
+            else if (failed.length) why = `“${failed[0].check}” failed · ${tried}`;
+            else why = `Could not be checked · ${tried}`;
+        }
+        // The manager repeats only the newest attempt of the newest saved change; older ones are covered by it.
+        const retryJob = lead.state === 'broken' && lead.job.status === 'failed' && project.latest === lead.sha ? lead.job.id : null;
         const item = {
-            key: work.key, state: lead.state, by, title: lead.what, asked: lead.asked, plan: lead.plan, wrong: lead.wrong,
+            key: work.key, state: lead.state, by, name: given('title') || shortName(lead.what), why, retryJob, title: lead.what, asked: lead.asked, plan: lead.plan, wrong: lead.wrong,
             say: told.say, advice: told.advice, savedAt: work.changes.at(-1).savedAt, stops: stops(lead.state, lead.job),
             liveAt: lead.state === 'live' ? (lead.release?.result === 'live' ? lead.release.at : liveAt) : null,
             failed: failed.map(item => ({ check: item.check, tests: item.tests })),
@@ -255,7 +315,8 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
     return {
         id: project.id, title: setting.title || pretty(project.id),
         role: project.mode === 'release' ? 'Every change here goes live through this page.' : 'Watchpost checks every saved change here. The project still puts changes live by itself.',
-        headline, liveNow: liveTitle ? { title: liveTitle, at: liveAt } : null,
+        headline, liveNow: liveTitle ? { title: liveTitle, name: shortName(liveTitle), at: liveAt } : null,
+        plan: readPlan(setting.plan, setting.laneNames),
         attention, moving, rest
     };
 }
@@ -273,4 +334,4 @@ function buildView({ status, projects = new Map(), settings = { projects: {} }, 
     return { projects: shown, practiceHidden: practice };
 }
 
-module.exports = { buildView, parseMessage, readReleaseLog, loadSettings, agentNamer };
+module.exports = { buildView, parseMessage, shortName, readReleaseLog, readPlan, loadSettings, agentNamer };

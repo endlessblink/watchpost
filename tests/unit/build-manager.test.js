@@ -377,6 +377,48 @@ describe('persistent exact-revision queue', () => {
         expect(manager.job(job.id).status).toBe('queued'); expect(readFileSync(out, 'utf8')).toBe('two\nvalue\n');
     });
 
+    it('a check that answers "busy, try later" is tried again by itself and is never counted as a broken change', async () => {
+        const once = join(dir, 'busy-once');
+        config.projects[0].full = [{ name: 'suite', laterExit: [75], retryAlone: true, timeoutSeconds: 5,
+            argv: node(`const f=require('fs');if(!f.existsSync(${JSON.stringify(once)})){f.writeFileSync(${JSON.stringify(once)},'1');process.exit(75)}`) }]; reopen();
+        const sha = save('good'); const job = manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
+        expect(manager.job(job.id).status).toBe('interrupted'); expect(manager.job(job.id).error).toContain('busy');
+        expect(manager.status().jobs.find(j => j.id === job.id).phases.filter(p => p.phase === 'full').map(p => p.result)).toEqual(['busy']);
+        const again = manager.latestChange('demo', sha, job.policy);
+        expect(again.attempt).toBe(2); expect(again.status).toBe('passed'); expect(manager.live('demo').sha).toBe(sha);
+        expect(manager.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n).toBe(0);
+    });
+
+    it('a release step that keeps answering "try later" stops after three tries, stays not live and tells the terminal', async () => {
+        const deploy = { name: 'release', laterExit: [1], timeoutSeconds: 5, argv: node('process.exit(1)') };
+        config.projects[0] = { ...config.projects[0], quick: [pass('fast')], full: [pass('all')], mode: 'release', deploy: [deploy] }; reopen();
+        const sha = save('good'); manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
+        const tries = manager.db.prepare("SELECT status FROM jobs WHERE project='demo' ORDER BY id").all();
+        expect(tries.map(t => t.status)).toEqual(['interrupted', 'interrupted', 'interrupted']);
+        expect(manager.live('demo')).toBeNull();
+        const notes = manager.db.prepare('SELECT message FROM outbox').all();
+        expect(notes).toHaveLength(1); expect(notes[0].message).toContain('busy'); expect(notes[0].message).not.toContain('broke');
+        writeFileSync(join(dir, 'bad.json'), JSON.stringify({ projects: [{ ...config.projects[0], deploy: [{ ...deploy, laterExit: ['1'] }] }] }));
+        expect(() => new BuildManager({ stateDir: join(dir, 'other'), configPath: join(dir, 'bad.json') })).toThrow('Invalid project configuration');
+    });
+
+    it('keeps the agent name and short title a change was submitted with, adds them to a change already seen, refuses markup', async () => {
+        const sha = save('good'); const seen = manager.submit({ project: 'demo', sha });
+        const named = manager.submit({ project: 'demo', sha, agent: ' Desk day plan agent ', title: 'Day plan at any hour' });
+        expect(named.id).toBe(seen.id); expect([named.agent, named.title]).toEqual(['Desk day plan agent', 'Day plan at any hour']);
+        expect(manager.submit({ project: 'demo', sha, agent: 'Someone else' }).agent).toBe('Desk day plan agent');
+        manager.db.prepare("UPDATE jobs SET status='building' WHERE id=?").run(seen.id); reopen(); manager.recover();
+        expect(manager.latestChange('demo', sha, seen.policy)).toMatchObject({ attempt: 2, agent: 'Desk day plan agent', title: 'Day plan at any hour' });
+        expect(() => manager.submit({ project: 'demo', sha: save('next'), agent: '<b>x</b>' })).toThrow('plain text');
+        expect(() => manager.submit({ project: 'demo', sha: save('more'), title: 'x'.repeat(61) })).toThrow('plain text');
+    });
+
+    it('names the failing tests of the Desk retry line and of pytest, and never the word "again:"', () => {
+        const log = join(dir, 'log');
+        writeFileSync(log, 'FAILED again: desk.tests.A.test_one\nFAILED tests/test_b.py::test_two - boom\n');
+        expect(manager.failures(log)).toEqual(['desk.tests.A.test_one', 'tests/test_b.py::test_two']);
+    });
+
     it('bases the quick-check choice on everything saved since the last submitted state', () => {
         const project = manager.projects.get('demo');
         project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];

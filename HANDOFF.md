@@ -1,132 +1,173 @@
-# Handoff — Watchpost build track (2026-11-10 13:15 Tuesday, Israel time)
+# Handoff — Watchpost build track (2026-11-10 13:50 Tuesday, Israel time)
 
 You are continuing work in **watchpost** (`/media/endlessblink/data/my-projects/ai-development/devops/watchpost`) on branch **main**.
-You own the "Watchpost build track": one build manager inside Watchpost that every release of every project
-goes through. First customer: Freelance Desk. Read this whole file, then `CLAUDE.md`, then
-`docs/build-manager.md` (two-minute summary on top) and `docs/build-manager-desk-cutover.md`.
+You own the "Watchpost build track": one build manager inside Watchpost that every release of every project goes
+through. First customer: Freelance Desk. Read this whole file, then `CLAUDE.md`, then `docs/build-manager.md`
+(two-minute summary on top) and `docs/build-manager-desk-cutover.md`. The previous handoff (10.11 13:15) is in git:
+`git show cc1c9d3:HANDOFF.md` — its sections "What exists and is verified", "Decisions and why" and "Gotchas" still
+hold and are not repeated in full here.
 
-## Noam's own words (do not paraphrase them away)
+## GOAL (Noam, 10.11 13:48: "hand to a fresh insatnce + move everything else we have to do asa goal")
 
-From the brief (`…/bots+automation/freelance-desk/.state/BUILD_MANAGER_BRIEF.md`, read it in full):
-- "this takes forever... we need to find a proper solution to get everytthing working in productuion realiably"
-- "it seems like there should be a manager instance that all the builds go thorugh it and it just manages the builds no?"
-- "can we add this to watchpost that already works all the time?"
-- "Can we build this in a seperate inwtance and when it works every build will have to go throught it? … build a strucutrally sound tool. Research online for anything you are unsure of"
+**Every release of Freelance Desk goes through the Watchpost build manager end to end, Noam can follow it on the
+Releases board without technical words, and after that every project's agents use the same path.**
 
-In this session (10.11), in order:
-- Question card "start in watch-only mode now … or wait?" → **"Start watch-only now (Recommended)"**. Applied.
-- "Why isnt this on for all builds?"
-- Question card "Should the real Freelance Desk releases move to the build manager today (as soon as one full test run through it passes), or after a day of watch-only?" → **"Move it today (Recommended)"**. NOT applied yet (Desk side missing).
-- "That is what this came to solve" (about the machine being crowded by overlapping runs) / "Does it have a ui on watchpost?"
-- "this needs a proper redesiugn to be less technical, show actual progress lane etc. use impcable design and remember that I am not a developer. this should be more towards product designers then developers or devops" → done (Releases page).
-- "and it needs to be accsssible from isndie watchpost sidebar" → done (sidebar entry "Releases").
-- "in short can we make freelance desk run its builds thorugh this system and it will manage them rpoerply e2e?"
-- **"lets get it done. give me a dropoff to give a new instance + a prompt to give the desk. the final plan is having all future agents in all projects using this reliably"** ← your mandate.
+Everything still to do, in order. Done = proven with evidence from the same turn, not claimed.
 
-## Goal and definition of done
+1. **Finish the gate run.** Check run 13 (project `freelance-desk-proof`, Desk commit
+   `99024a5908c2138315c93e7e71efda6bd2978c8c`) is the Desk's full test (`safe_restart.sh --test-only`) through the
+   manager. At 13:48 it was `queued` (quick checks passed; waiting, probably on the Desk's own lock because
+   `desk-release-queue` was running). Read the result (`~/.local/bin/node bin/watchpost-build status`, job 13: status,
+   phases, `detail`, error), compare with the Desk's own verdict for the same commit
+   (`~/.local/state/freelance-desk/releases.jsonl`, `$DESK/.state/release-tests/99024a59.log`), and **send the result
+   to the Desk owner session** `local_95f657a0-9972-41a4-9ed1-ae4596fc7ea2` ("Desk prompt build manager") with
+   SendMessage. It was told "result follows; switch nothing yet". Exit 75 from the script = the Desk lock was busy
+   40 min, not a test failure: run it again.
+2. **On green: the real entry.** Add `freelance-desk` (mode `release`) to the manager's
+   `~/.local/share/termfleet/watchpost-build-manager/projects.json`: quick = Desk parity, Hook inventory, Core suite
+   (template in the cut-over doc §3); full = the same systemd-run-wrapped `--test-only` line the proof entry uses
+   (WITHOUT `FD_RELEASE_FORCE=1`), timeout 3300; deploy = the same wrapper with `--release-only`, timeout 2400;
+   `restartWhen: ["desk_home/"]`, `restartUnless: ["desk_home/tests/"]`. Do NOT set `watch: true` on it before the
+   switch moment (a watched release entry would release by itself). Give it `title: "Freelance Desk"` and the
+   `releaseLog` in `view.json`, and at the switch remove `freelance-desk-watch` and `freelance-desk-proof`.
+   Update `docs/build-manager-desk-cutover.md` §2/§3 to the real commands, exit codes and limits (see "Desk side").
+3. **The switch** (Noam approved "Move it today" once one full test run through the manager passes — see
+   Authorizations). The Desk owner does its steps 4-6 (hook submits to the manager, other doors closed, inbox line);
+   you switch the entry on at the same moment, when no `desk-release-*` unit runs. Watch the first three releases on
+   the board, report to Noam with evidence. Undo: revert the Desk hook commit, remove the entry, restart Watchpost.
+4. **Agent names on the board** (Noam: "I also want the agent name that sent the build not a number or commit. for
+   example Watchpost handoff documenation agent or desk prompt build manager agent under the project ofcourse").
+   Built and tested, but every card shows "Agent not recorded" until changes arrive with a terminal id. The Desk's
+   variable is `TERMFLEET_PANE_ID`; it is EMPTY in Codex shells and Claude desktop-app sessions, so those need
+   another source of the name: let the submission carry an `agent` name (extend `submit` + the `jobs` table + the
+   Desk hook line), or resolve the committing session another way. Verify with a real card after the switch.
+5. **Short everyday card names.** Cards now show the clipped opening of the commit sentence; the mockup Noam picked
+   shows 3-5 word names ("Day plan at any hour"). Needs a short title supplied by the agent with each change (a
+   `title` in the submission or a `Title:` line in the commit message that `parseMessage` reads). No cloud model
+   calls for this. Show Noam before/after.
+6. **Board polish he has not confirmed yet.** He picked mockup D (`docs/mockups/releases-mockup-d.png`); the built
+   board is `docs/evidence/releases-board.png` / `-sample-stuck.png` / `-phone.png`. He has NOT said it is right
+   yet (items R-26310/R-26311 are "ready"). Any further look change: MOCKUP FIRST, at most two options with links.
+7. **Commit the board.** Uncommitted (see Files). Noam was offered a commit and has not answered: ask or wait for
+   his word; do not commit on your own. Never stage `projects.json` in the repo root (not this lane's).
+8. **Proof step 5 (bisect a hidden break) has no result.** The old run (pid 2721976) ended with steps 1-4 "ok" and
+   nothing for step 5 (its `proof.json` is empty). Rerun `scripts/build-manager-desk-proof.js --keep` on a quiet
+   machine (about 10 min alone) and write the result under "Evidence" in `docs/build-manager.md`, replacing the
+   "still running" sentence (line ~190). Trash the old `.worktrees/desk-proof-jazLZa` with `gio trash` first.
+9. **All projects.** A documented, tested "add a project" path; a short skill/rule every agent reads (how to submit,
+   read the inbox, what "blocked, not by you" means); a list of Noam's projects with their current release paths
+   (read `…/Job Search Command Center/21 Noam Projects Source of Truth.md` before showing projects) — then ask him
+   which goes second. Each project's old release path closed.
+10. Open items from earlier on the same topic: R-26224 (independent review of commit `6853274`), R-26227 (cut-over
+    plan written, not applied). Mark requests with `termfleet-asks` as they finish.
 
-1. Freelance Desk releases go ONLY through the build manager, end to end: a saved change is quick-checked, the
-   Desk's full tests run on that exact version, the Desk's own restart step puts that exact version live, the
-   breaking change and its terminal are named, and Noam sees it on the Releases page.
-2. After the Desk works: every project's agents use it. That needs (a) a short, tested way to add a project
-   (entry with its checks and release command), (b) a rule/skill all agents read ("releases go through the build
-   manager; here is how to submit and read your inbox"), (c) each project's old release path closed.
-3. Done for Noam = he can save a change in any connected project and watch it move along the lane to Live, and
-   when something breaks the page says which change and who fixes it. Proven with evidence, not claimed.
+## Noam's own words in this session (10.11, in order) — do not paraphrase them away
 
-## What exists and is verified (by this session, 10.11)
+- (pasted the previous HANDOFF.md path) → picked up.
+- Question card "send the Desk prompt to the running Desk terminal myself?" → **"Send it for me (Recommended)"**.
+  `termfleet-team send` failed ("original agent connection is unavailable"; that terminal sat on a Codex "Hooks need
+  review" screen). The prompt reached the Desk another way: session `local_95f657a0…` did steps 1-3.
+- "right now the ui includes two projects under the same project - desk and freelance desk so its not really clear
+  why they are seperated + it is still wayyyyyyyyyyy too technical. I need to understand where things stand, what was
+  the build around. what should be reran etc. Last version that passed: Change 4c4af5d4 · 2 h ago - this is super not
+  useful too me. /grill-me and redesign with structural tasks and investigation"
+- Grilling answers: a row = "A piece of work (Recommended)"; top of page = "What needs attention (Recommended)";
+  rerun button → "isnt it better to have the id copied to clibpiard and give it to an agent?"
+- "I also want the agent name that sent the build not a number or commit. for example Watchpost handoff
+  documenation agent or desk prompt build manager agent under the project ofcourse"
+- "Commit the working tree changes with a sensible message." → done, commit `85ed752` (local, not pushed).
+- **"has the same issues... I wanted a mockup before you build anything"** (about the first rebuilt page).
+- Mockups A/B → **"nither. its super wordy, doesnt use icons or visual indicator at all"**.
+- Mockups C/D → **"Board with columns (Recommended)"** (D). Built.
+- "hand to a fresh insatnce + move everything else we have to do asa goal" ← this file.
 
-Commits on main, local only, **not pushed** (the brief says nothing public; the remote is GitHub — ask Noam before pushing):
-- `6853274` first version (Codex helper) — re-checked: its 33 tests passed, its saved proof read back.
-- `c953f63` structural rework: a tested version always goes live (no starvation); quick lane and full lane side by
-  side; blame by walking back to the last passing change, carried forward, or bisected; failing test names of every
-  red check; per-terminal inbox; interrupted checks restart themselves; amended history accepted from the released
-  line; private branches refused; `release` projects with `deploy` steps and `restartWhen`/`restartUnless`;
-  per-check `env`; pruning of old copies.
-- `65fbc69` evidence. `ce22333` watch-only mode (`watch: true`). `bce4968` each private copy is its own small git
-  repository of exactly the saved files. `e94e63b`, `4e47538` Releases page redesign + sidebar entry.
+Lessons he taught (also saved in memory): mockup before any UI build; icons, status marks, progress and badges
+before words; names of 3-5 words; no explanatory sentences on the surface; he is a product manager, not a developer.
 
-Checks: `~/.local/bin/node node_modules/vitest/vitest.mjs run tests/unit/build-manager.test.js tests/unit/build-manager-api.test.js`
-→ 31 + 19 = 50 pass. Use `~/.local/bin/node` (Node 22); `/usr/bin/node` is Node 20 and cannot load the SQLite module.
-Whole suite: 3 old failures in untouched pages (`agent-tracks-regression`, `project-archive-filter` ×2) — not this lane.
+## Authorizations (source, scope, state)
 
-Proof on a private Desk copy (`scripts/build-manager-desk-proof.js`): steps 1–4 passed (copy passes; planted
-unlisted hook named in the quick check with both terminals told; repair outside `desk_home/` goes through; a
-finished run goes through although a newer change arrived). **Step 5 (bisect a hidden break) was still running at
-13:15** (pid 2721976; output in this session's scratchpad `proof.json` / `proof.err`, workspace kept under
-`.worktrees/desk-proof-*`). If it is gone, rerun the script on a quiet machine (about 10 minutes alone, over an
-hour beside Desk releases) and write the result under "Evidence" in `docs/build-manager.md`, replacing the
-"still running" sentence there.
+- "Start watch-only now" (earlier session, question card): applied, still on.
+- "Move it today (as soon as one full test run through it passes)" (earlier session, question card, quoted in the
+  previous handoff; I did not see the card itself): covers the Desk switch after a green gate run. The gate run is in
+  progress. If the run is red or anything about the switch differs from what he approved, ask him again.
+- "Send it for me": covered sending the Desk prompt only.
+- Commit: he asked once (done). No standing permission to commit. Nothing may be pushed (remote is GitHub; ask).
+- No cloud model calls with his accounts, no spending, nothing public, never take over his screen.
 
-Watch-only on the real Desk (project `freelance-desk-watch`, trial mode, reads the Desk main folder's newest
-commit every ~10 s, checks a private copy: Desk parity, Hook inventory, then Core suite at nice 19):
-- job 4 `4fcb3714` failed = FALSE ALARM of the manager (copy was not a git repo; Desk layout tests run `git ls-files`). Fixed in `bce4968`.
-- job 5 `4fcb3714` passed (full 1294 s), job 7 `d753b768` passed (full 816 s). Slow because Desk releases ran beside it; alone the core suite is 59 s.
+## State of the machine and the manager (13:50)
 
-## Running state
+- `watchpost.service` serves port 6010 from this folder; restarted three times this session (last 13:47) to load
+  the view route, the board and the proof entry. Worker `scripts/build-manager-worker.js` relaunches by itself;
+  after changing the manager's `projects.json`: `kill -TERM` the worker pid (find with
+  `pgrep -f "scripts/build-manager-worke[r].js /home"`), then `systemctl --user restart watchpost`.
+- Manager state: `~/.local/share/termfleet/watchpost-build-manager/`
+  - `projects.json`: `desk-sandbox` (practice), `freelance-desk-watch` (sandbox, watch), **`freelance-desk-proof`**
+    (release mode; full = `--test-only` under `systemd-run --user --wait --collect --pipe -p MemoryHigh=10G
+    -p MemoryMax=14G -p CPUWeight=50 -p Nice=5 -p IOWeight=20 -p TasksMax=4000 -p RuntimeMaxSec=3250
+    --setenv=FD_RELEASE_FORCE=1`; **deploy = `/usr/bin/true`, so it cannot release**; not watched). Backup of the
+    file before the proof entry: `projects.json.before-proof`.
+  - `view.json` (NEW, page settings; kept apart because any field in a project entry changes its policy fingerprint
+    and re-runs its checks): `desk-sandbox` and `freelance-desk-proof` are `practice: true` (hidden),
+    `freelance-desk-watch` has `title: "Freelance Desk"` and
+    `releaseLog: /home/endlessblink/.local/state/freelance-desk/releases.jsonl`.
+  - `agent-names.json` appears once a terminal id is resolved.
+- A background waiter of the old session (`waitjob.js 13`) dies with that session; just read job 13 yourself.
+- Machine load was 9-27 during the session; Desk releases run beside everything.
 
-- `watchpost.service` (systemd user unit) serves port 6010 from this folder. Restarted twice today to load the manager.
-  `/builds` (page, titled Releases), `/api/builds`, `/api/builds/inbox?terminal=…&ack=1`.
-- Worker: `scripts/build-manager-worker.js` under `flock … worker.lock`, relaunched by the server every 10 s if absent.
-  After changing `modules/build-manager.js`: find it with `pgrep -f "scripts/build-manager-worke[r].js /home"` and
-  `kill -TERM <pid>` (do NOT use `pkill -f` with that text in your own command line: it kills your own shell).
-  After changing `projects.json` or API routes also `systemctl --user restart watchpost`.
-- State: `~/.local/share/termfleet/watchpost-build-manager/` (`queue.sqlite`, `projects.json`, per-project `runs/`).
-  Projects registered: `desk-sandbox` (the first helper's practice copy) and `freelance-desk-watch`.
-- `projects.json` in the repo root shows as modified: it was modified before this lane started; not mine, never staged.
+## Desk side (verified by reading, commit `c7b480e4` in the Desk repo)
 
-## Files of this lane
+`DESK=/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk`. Full note from the Desk
+owner: `$DESK/.state/BUILD_MANAGER_DESK_COMMANDS.md` (read it).
+- Test: `/bin/bash "$DESK/desk_home/safe_restart.sh" --test-only <full sha>` — exit 0 green, 2 red, 75 Desk lock
+  busy (not a failure), 64 bad hash, 1 no release copy. Restarts nothing. Green is remembered per tree
+  (`FD_RELEASE_FORCE=1` forces a real run; used for the proof only).
+- Release: `… --release-only <full sha>` — exit 0 live; 4 no green run for that exact code; 1 busy / held / off the
+  line / older than live (= try later, not broken); 3 canary failed and stepped back.
+- Must run under the Desk's machine limits (the systemd-run line above); full-step timeout at least 3000 s; both
+  take the Desk's own lock, so until the switch the manager and the Desk queue wait for each other.
+- Terminal id variable: `TERMFLEET_PANE_ID`.
+- The Desk still releases by itself (hook → `desk-release-queue` → `scripts/release_queue.sh`); nothing is switched.
+- The manager treats exit 1/75 like any failure today: decide (and test) whether "try later" codes should retry
+  instead of marking the change broken, before the switch.
 
-`modules/build-manager.js` (the manager), `modules/build-manager-api.js`, `scripts/build-manager-worker.js`,
-`scripts/build-manager-desk-proof.js`, `scripts/build-manager-desk-sandbox.js` (first helper's, read-back only),
-`bin/watchpost-build` (status | submit | retry | retry-notice | inbox), `build-manager.html` (Releases page),
-`index.html` (sidebar entry), `tests/unit/build-manager*.test.js`, `docs/build-manager.md`,
-`docs/build-manager-desk-cutover.md`, `docs/DESK-PROMPT-build-manager.md`, `docs/evidence/*.png`,
-`MASTER_PLAN.md` lane FEATURE-1. All committed except this handoff commit.
+## What was built this session
 
-## Decisions and why
+- Commit `85ed752` (local): `modules/build-manager-view.js` (jobs → pieces of work: plain sentence, his quoted
+  request, plan item, cause; what is really live from the project's release record; practice copies hidden; agent
+  names looked up beside the server and kept after a terminal closes), `/api/builds/view`, first page rebuild,
+  tests, Desk cut-over doc and Desk prompt updated to the Desk's single queue.
+- Uncommitted (the board he picked): `build-manager.html` (three columns Stuck / Moving / Live today, tally pills,
+  agent badge, Copy for agent, Try again), `modules/build-manager-view.js` (`shortName`, short reason `why`,
+  `retryJob` only for the newest saved change, `liveNow.name`), `modules/build-manager-api.js`
+  (`POST /api/builds/:id/retry`), both test files, `docs/evidence/releases-board*.png`,
+  `docs/mockups/releases-mockup-{a,b,c,d}.png`, `docs/mockups/releases-mockup-board.html`.
+- Checks: `~/.local/bin/node node_modules/vitest/vitest.mjs run tests/unit/build-manager-view.test.js
+  tests/unit/build-manager-api.test.js` → 32 pass. `tests/unit/build-manager.test.js` (31): one timing test
+  ("answers a newly saved change quickly…") failed once under load and passed alone; module untouched.
+- Headless check of the board: real data, a sample stuck card (both buttons worked against a mocked route), phone
+  width, no console errors, no sideways scroll. "Try again" was never pressed against a real failed change.
 
-- A passing full run always goes live even if newer changes wait (bors model); otherwise steady saving starves releases.
-- Two lanes overlap on purpose (quick answer within minutes); `retryAlone` checks get one retry with nothing else of the manager running.
-- No automatic reverts: the line is shared by many terminals; the manager names the change and keeps the last good version.
-- Messages: TermFleet refuses `termfleet-team send` from a background program ("Exact supported agent input identity
-  is unavailable"), so the inbox is the reliable path and a terminal hook must read it. Push stays best effort.
-- The manager passes nothing project-specific; each check has its own `env` (`$PRIVATE` = the job's private folder).
-- The Desk main folder is on a `rebuild/…` branch, not `main`; the entry names no branch and follows the checked-out line.
+## Rejected / do not repeat
 
-## Gotchas
+- Building UI before a mockup. Wordy rows with sentences and a four-stop lane (first rebuild). Mockups A (by
+  status, sentences) and B (by agent) and C (one list with dots) were not chosen.
+- Looking TermFleet names up synchronously inside a request (it made every page wait); it is async now.
+- Recursive grep over the whole Desk folder (minutes; use targeted paths).
 
-- Hooks in this environment: a "sure gate" blocks code edits until you run `termfleet-sure "1. Root cause … 2. Confidence: HIGH …"`,
-  and it re-locks whenever Noam writes. A "claim gate" rejects final messages that say fixed/live/works without proof from the same turn.
-  `rm -rf` is denied (use `gio trash`). `python3 -c` is denied (write a script file). curl in Bash is redirected (use node, or the context-mode tools).
-- Never `git stash`, never edit Freelance Desk code or hooks, never touch port 8790, the `freelance-desk-home` service or
-  `~/.local/share/freelance-desk/desk-release`. Reading the Desk repo with git is fine.
-- No cloud LLM calls with his accounts, no spending, nothing public, never take over his screen (headless Playwright works:
-  `NODE_PATH=$(npm root -g):node_modules ~/.local/bin/node <script>`).
-- Talk to Noam in 1–4 plain sentences, no paths or jargon; decisions as a question card with at most two options that carry links.
-- Desk core tests need `PYTHONPATH=src`. Desk commit subjects are long sentences; the page clamps them.
+## Gotchas (in addition to the previous handoff's)
 
-## Changed on the Desk side today (told by the Desk "day plan" session at 13:10 — verify, do not assume)
+- A "sure gate" blocks code edits until `termfleet-sure "1. Root cause … 2. Confidence: HIGH …"`; it re-locks every
+  time Noam writes. Scratch files and notes are not gated. `rm -rf` denied (use `gio trash`). Inline HTTP in Bash is
+  redirected: pipe `bin/watchpost-build status` into node, or use a script file.
+- `termfleet-asks ready` needs a working link in `--evidence`; `http://localhost:6010/builds` fails its 5 s check
+  (the page polls), a screenshot path works.
+- Never edit Desk code or hooks, never `git stash`, never touch port 8790, `freelance-desk-home`, or
+  `~/.local/share/freelance-desk/desk-release`. Reading the Desk repo is fine.
+- Talk to Noam in 1-4 plain sentences, no paths or jargon; a decision = one question card, at most two options,
+  each with a link he can open. Write `Goal:` and `Task:` lines when starting and when they change.
+- Use `~/.local/bin/node` (Node 22). Headless Playwright: `NODE_PATH=$(npm root -g):node_modules ~/.local/bin/node <script>`.
 
-The Desk now releases through its own single queue: `scripts/release_queue.sh`, started by `scripts/hooks/post-commit`
-as the unit `desk-release-queue` (one run at a time; commits during a run get exactly one more run); six releases in a
-row passed; a freeze switch `.state/release-freeze` exists (off). So `docs/build-manager-desk-cutover.md` (written
-against the older per-commit `systemd-run` hook) must be updated to the new queue before it is used.
+## Start by
 
-## Exact next steps
-
-1. Confirm proof step 5 and record it (see above).
-2. Give the Desk owner terminal `docs/DESK-PROMPT-build-manager.md` (Noam will paste it; it is the Desk's part).
-3. When the Desk reports its two exact-commit entry points exist: read them, update the cut-over doc, add the
-   `freelance-desk` release entry to the manager's `projects.json` (template in the cut-over doc; `host: true` full
-   check calling the Desk's test entry point, `deploy` calling its release entry point, `restartWhen: ["desk_home/"]`,
-   `restartUnless: ["desk_home/tests/"]`), keep `freelance-desk-watch` until the switch.
-4. Gate Noam set: one full Desk test run through the manager must pass before the switch. Run it on a quiet hour,
-   compare with the Desk queue's own verdict for the same commit.
-5. Switch (Desk owner flips its hook to "submit to the manager"; you switch the entry on), watch the first three
-   releases on the Releases page, report to Noam with evidence. Undo path is in the cut-over doc.
-6. Then the all-projects part: a documented "add a project" path with a test, a short skill/rule for every agent
-   (how to submit, read the inbox, what "blocked, not by you" means), and a list of Noam's projects with their
-   current release paths — ask him which goes second.
-
-Start by: `cd /media/endlessblink/data/my-projects/ai-development/devops/watchpost && ~/.local/bin/node bin/watchpost-build status | head -40` and open `http://localhost:6010/builds` headless to see the current state.
+`cd /media/endlessblink/data/my-projects/ai-development/devops/watchpost && ~/.local/bin/node bin/watchpost-build status | ~/.local/bin/node -e "let b='';process.stdin.on('data',d=>b+=d).on('end',()=>{for(const j of JSON.parse(b).jobs.filter(x=>x.project==='freelance-desk-proof'))console.log(j.id,j.status,j.phase,j.error,JSON.stringify(j.phases.map(p=>[p.name,p.attempt,p.result,Math.round(p.seconds),p.detail])))})"`
+then goal step 1.

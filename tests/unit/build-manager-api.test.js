@@ -107,10 +107,22 @@ describe('build manager HTTP boundary', () => {
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const page = await res.text();
-        expect(page).toContain('Where the work you asked for stands');
+        for (const column of ['Stuck', 'Moving', 'Live today']) expect(page).toContain(`'${column}'`);
         expect(page).toContain('/api/builds/view');
         expect(page).toContain('textContent');
         expect(page).not.toContain('innerHTML');
+    });
+
+    it('starts a failed change again from the page and says so when the manager refuses', async () => {
+        manager.retry = vi.fn(id => { if (id !== 7) throw new Error('Only the newest attempt of the current revision and policy can be retried'); return { id: 8, status: 'pending' }; });
+        const ok = await fetch(`${base}/api/builds/7/retry`, { method: 'POST' });
+        expect(ok.status).toBe(202);
+        expect(await ok.json()).toEqual({ id: 8, status: 'pending' });
+        const refused = await fetch(`${base}/api/builds/6/retry`, { method: 'POST' });
+        expect(refused.status).toBe(409);
+        expect((await refused.json()).error).toMatch(/newest attempt/);
+        expect((await fetch(`${base}/api/builds/x1/retry`, { method: 'POST' })).status).toBe(400);
+        expect(manager.retry).toHaveBeenCalledTimes(2);
     });
 
     it('serves the plain-words view the page reads, with practice copies left out', async () => {

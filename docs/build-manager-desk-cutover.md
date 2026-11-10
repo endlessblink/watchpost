@@ -50,53 +50,44 @@ second belt, not the only one. The variable that holds the terminal's id must be
 If Watchpost is down the commit is noted in a file and the next successful submission covers it, because the
 manager always tests the newest state and bisects what lies in between.
 
-### 2. `desk_home/safe_restart.sh` (Desk owner)
+### 2. `desk_home/safe_restart.sh` (Desk owner) — DONE in the Desk, commit `c7b480e4` (10.11)
 
-Add two modes; keep the script's body.
+The Desk owner's own note is the authority: `.state/BUILD_MANAGER_DESK_COMMANDS.md` in the Desk folder.
 
-- `--test-only <sha>`: everything up to and including the suite on the staging copy for exactly `<sha>`
-  (`git worktree` checkout of `<sha>`, `run_tests.sh`, `retry_failed.py`, the verdict line, the per-commit log),
-  and the local CI for `<sha>` (`scripts/local_ci.py run <sha>`). Exit 0 green, 2 red. Prints the
-  `FAILED again:` / `FAIL:` lines it already writes, which the manager turns into test names. No restart.
-- `--release-only <sha>`: refuses unless the verdict file says green for the tree of `<sha>`; then the existing
-  second half unchanged: wait for a reply or running job, `release_wait_for_ci`, `release_restart_with_canary`,
-  the `releases.jsonl` line. Exit 0 live, non-zero not live (the manager then keeps its "live" record on the old
-  version and tells the terminal).
-- Without arguments or with `--after-fix`: print "releases go through the Watchpost build manager" and exit 1,
-  once stage 3 below is reached. Until then it keeps working as today.
+- `--test-only <full sha>`: the whole Desk suite and the local CI on the staging copy at exactly that version.
+  Restarts nothing. Exit 0 green, 2 red, **75 the Desk's own lock was held for 40 minutes (try later, not a
+  failure)**, 64 not a full known hash, 1 no release copy on this machine. A tree that already passed answers at
+  once from memory (`FD_RELEASE_FORCE=1` forces a real run; used for the proof run only).
+- `--release-only <full sha>`: refuses (exit 4) unless that exact code was tested green; exit 0 live;
+  **exit 1 = busy, held, off the released line or older than live (try later, not broken)**; exit 3 the health
+  check after the restart failed and the Desk stepped back by itself.
+- The script sets no machine limits itself: both steps must run under the Desk's limits (the `systemd-run` line in
+  the entry below; Noam 07.11: "make sure the test won't freeze or crash my PC").
+- Time: suite up to 1800 s, plus the retry step, up to 600 s of CI wait and up to 2400 s of lock wait. The full
+  step gets 3300 s, the release step 2400 s.
+- Without a version (the old way) it still releases `HEAD` until the switch; the refusal is switched on at stage 3.
 
-`rel_commit` and `want` come from `<sha>`, never from `HEAD` (this removes failure class 4 of the brief by
-construction).
+### 3. The manager's project entry (Watchpost side)
 
-### 3. The manager's project entry (Watchpost side, ready to add)
+The entry is kept ready to paste in `docs/build-manager-desk-entry.json`. In short:
 
-```json
-{ "id": "freelance-desk", "mode": "release",
-  "repo": "/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk",
-  "quick": [
-    { "name": "Desk parity",    "argv": ["/usr/bin/python3", "-m", "unittest", "tests.test_desk_parity"], "timeoutSeconds": 120, "env": { "PYTHONPATH": "src" } },
-    { "name": "Hook inventory", "argv": ["/usr/bin/python3", "-m", "unittest", "tests.core.test_hook_inventory"], "timeoutSeconds": 120, "env": { "PYTHONPATH": "src" } },
-    { "name": "Core suite",     "argv": ["/usr/bin/nice", "-n", "19", "/usr/bin/python3", "-m", "unittest", "discover", "-s", "tests/core", "-t", "."], "timeoutSeconds": 900,
-      "env": { "PYTHONPATH": "src", "FD_DATA_DIR": "$PRIVATE", "FD_WORK_FOLDER": "$PRIVATE", "FD_DISABLE_NOTIFICATIONS": "1" } }
-  ],
-  "full": [
-    { "name": "Desk suite", "host": true, "retryAlone": true, "timeoutSeconds": 2400,
-      "argv": ["/bin/bash", "-c", "exec /bin/bash \"$WATCHPOST_BUILD_REPO/desk_home/safe_restart.sh\" --test-only \"$WATCHPOST_BUILD_SHA\""] }
-  ],
-  "deploy": [
-    { "name": "Desk restart", "timeoutSeconds": 2400,
-      "argv": ["/bin/bash", "-c", "exec /bin/bash \"$WATCHPOST_BUILD_REPO/desk_home/safe_restart.sh\" --release-only \"$WATCHPOST_BUILD_SHA\""] }
-  ],
-  "restartWhen": ["desk_home/"], "restartUnless": ["desk_home/tests/"] }
-```
-
-- Quick lane: the two list checks that blocked every release on 10.11 (under a second each), and the core suite
-  (1012 tests; measured 59 s on a copy on a quiet machine, close to 10 minutes while a Desk release was testing
-  beside it). These run on the manager's private copy with the settings the Desk's own test workflow uses
-  (`PYTHONPATH=src`). If the core suite proves too slow for a quick answer it should run through the Desk's
-  parallel runner, or move to the full lane; decide in the shadow stage from measured times.
-- Full lane: the Desk's own runner with its real tools (`host: true`), one at a time, retried once alone before a
-  failure counts (`retryAlone`), which is the answer to browser tests that time out only on a crowded machine.
+- Quick lane: Desk parity and Hook inventory (under a second each) and the core suite at lowest priority (about a
+  minute alone; 16 minutes measured on 10.11 beside a Desk release run, hence its 1800 s limit).
+- Full lane: `safe_restart.sh --test-only` under the Desk's machine limits, on the real machine (`host: true`),
+  retried once alone before a red counts (`retryAlone`), and `"laterExit": [75]`.
+- Release step: `safe_restart.sh --release-only` under the same limits, `"laterExit": [1]`.
+- `laterExit` (new in the manager, 10.11): an exit code listed there means "the project was busy, try later". The
+  manager ends that attempt as interrupted, blames nobody, and queues the same change again by itself, at most
+  three attempts in a row and only while no newer change is waiting. After the third it tells the terminal that
+  the change is waiting and nothing is wrong with it. Without `laterExit` exit 75 looked like the manager's own
+  lock and left the change stuck, and exit 1 from the release step marked a good change as failed.
+- `restartWhen: ["desk_home/"]`, `restartUnless: ["desk_home/tests/"]`: the two rules the Desk hook had.
+- Not `watch: true`: a watched release entry would release by itself before the switch moment.
+- Page settings live in `view.json` beside the manager's `projects.json` (`title: "Freelance Desk"`,
+  `releaseLog`), never in the entry: any field in an entry changes its fingerprint and re-runs its checks.
+- A submission may also carry `agent` (the agent's own name, up to 80 characters) and `title` (3-5 everyday
+  words for the card, up to 60). The same two can instead be lines in the saved message (`Agent: …`,
+  `Title: …`). Needed because Codex shells and desktop-app sessions have no terminal id.
 - The Desk repository tracks no links, submodules or credential file names today (checked on 10.11), so the
   manager's private copy works for the quick lane. A later tracked link would be refused loudly, not silently.
 
@@ -123,9 +114,22 @@ next step.
    changed: no hook line, no release, no restart. It knows no terminals yet, so it names the change, not the
    terminal. Run for a day and compare its verdicts with `releases.jsonl`. Undo: remove the entry from the
    manager's `projects.json` and restart Watchpost.
-2. **Test-only proof.** Desk owner adds `--test-only` / `--release-only`. Run `--test-only` through the manager
-   on a quiet hour; compare with a normal run of the same commit.
-3. **Switch.** Wait until no `desk-release-*` unit is running (`systemctl --user list-units 'desk-release-*'`),
+2. **Test-only proof. DONE 2026-11-10.** Desk owner added `--test-only` / `--release-only` (Desk commit
+   `c7b480e4`). Two runs through the manager (entry `freelance-desk-proof`, release step `/usr/bin/true`), each
+   compared with the Desk's own run of the same commit in `releases.jsonl`:
+   - check run 13, commit `99024a59`: red twice (1116 s, then 1736 s alone), `test_nothing_dropped…one owner of
+     the filing call` and `test_noted_as_task…`; the Desk's own run: "not-live: tests failed", the same two tests.
+   - check run 16, commit `6b1becee` (the Desk's fix): green in 503 s, "GREEN: the full Desk tests and the local
+     CI passed … (nothing was restarted)"; the Desk's own run: live at 14:40.
+   Red matched red and green matched green. The real entry `freelance-desk` was registered at 15:12, not watched.
+3. **Switch. APPLIED 2026-11-10 16:40** on Noam's earlier answer "Move it today (as soon as one full test run
+   through it passes)". Desk commit `0080c950`: the save hook hands every main-folder commit to the manager
+   (`scripts/build_manager_submit.sh`), `scripts/release_queue.sh` is deleted, `safe_restart.sh` without a version
+   hands `HEAD` to the manager and exits 69, the prompt hook prints the terminal's inbox. `--test-only` now exits 64
+   when no memory ceiling is set around it (keep `-p MemoryMax` on the full step). Watchpost side at 16:42: the
+   watch and proof entries removed, `freelance-desk` is the only Desk entry and is shown on the board. Backups of
+   the manager's files from before: `projects.json.before-switch`, `view.json.before-switch`.
+   The original plan for this stage was: wait until no `desk-release-*` unit is running (`systemctl --user list-units 'desk-release-*'`),
    replace the `desk-release-queue` block in the hook with the submit line, switch the entry to `mode: release`, turn on the refusal in
    `safe_restart.sh`, route the Desk's own fix queue. From here the manager is the only way to release.
 4. **Watch.** Target from Noam's open goal: live within 10 minutes of saving. `/builds` and `releases.jsonl` show

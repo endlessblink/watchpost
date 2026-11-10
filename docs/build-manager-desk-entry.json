@@ -1,0 +1,69 @@
+{
+  "id": "freelance-desk",
+  "mode": "release",
+  "repo": "/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk",
+  "quick": [
+    {
+      "name": "Desk parity",
+      "argv": [
+        "/usr/bin/python3",
+        "-m",
+        "unittest",
+        "tests.test_desk_parity"
+      ],
+      "timeoutSeconds": 120,
+      "env": {
+        "PYTHONPATH": "src"
+      }
+    },
+    {
+      "name": "Hook inventory",
+      "argv": [
+        "/usr/bin/python3",
+        "-m",
+        "unittest",
+        "tests.core.test_hook_inventory"
+      ],
+      "timeoutSeconds": 120,
+      "env": {
+        "PYTHONPATH": "src"
+      }
+    }
+  ],
+  "full": [
+    {
+      "name": "Desk suite",
+      "host": true,
+      "retryAlone": true,
+      "laterExit": [
+        75
+      ],
+      "timeoutSeconds": 3300,
+      "argv": [
+        "/bin/bash",
+        "-c",
+        "exec /usr/bin/systemd-run --user --wait --collect --pipe --quiet -p MemoryHigh=10G -p MemoryMax=14G -p CPUWeight=50 -p Nice=5 -p IOWeight=20 -p TasksMax=4000 -p RuntimeMaxSec=3250 --working-directory=\"$WATCHPOST_BUILD_REPO\" /bin/bash \"$WATCHPOST_BUILD_REPO/desk_home/safe_restart.sh\" --test-only \"$WATCHPOST_BUILD_SHA\""
+      ]
+    }
+  ],
+  "deploy": [
+    {
+      "name": "Desk restart",
+      "laterExit": [
+        1
+      ],
+      "timeoutSeconds": 2400,
+      "argv": [
+        "/bin/bash",
+        "-c",
+        "exec /usr/bin/systemd-run --user --wait --collect --pipe --quiet -p MemoryHigh=10G -p MemoryMax=14G -p CPUWeight=50 -p Nice=5 -p IOWeight=20 -p TasksMax=4000 -p RuntimeMaxSec=2350 --working-directory=\"$WATCHPOST_BUILD_REPO\" /bin/bash \"$WATCHPOST_BUILD_REPO/desk_home/safe_restart.sh\" --release-only \"$WATCHPOST_BUILD_SHA\""
+      ]
+    }
+  ],
+  "restartWhen": [
+    "desk_home/"
+  ],
+  "restartUnless": [
+    "desk_home/tests/"
+  ]
+}

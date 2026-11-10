@@ -9,125 +9,130 @@
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/dusk-tokens.css">
     <style>
-        /* Fallback tokens: the page stays readable if the shared file does not load. */
-        :root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --card-2:#2B3040; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4;
-            --text-3:#868DA2; --accent:#7CC3B3; --accent-soft:#22332F; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A; --p1-text:#F0A99F;
-            --f-ui:'Geist',system-ui,sans-serif; color-scheme: dark; }
+        /* The board Noam picked on 10.11 (docs/mockups/releases-mockup-d.png): three columns, icons before words. */
+        :root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4; --text-3:#868DA2;
+            --accent:#7CC3B3; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A; --bad-bg:#2A2024; --f-ui:'Geist',system-ui,sans-serif; color-scheme: dark; }
+        * { box-sizing: border-box; }
         html, body { height: auto; }
-        body { background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 15px; line-height: 1.5; margin: 0; }
-        .page { max-width: 1040px; margin: 0 auto; padding: 40px 32px 96px; }
+        body { background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 15px; line-height: 1.4; margin: 0; }
+        .page { max-width: 1080px; margin: 0 auto; padding: 32px 32px 80px; }
+        .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
         .back { color: var(--text-3); font-size: 13.5px; }
         .back:hover { color: var(--text); }
-        .framed .back { display: none; }
-        .top { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 20px 0 8px; }
-        h1 { font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 600; margin: 0; }
-        .lede { color: var(--text-2); margin: 10px 0 0; max-width: 62ch; text-wrap: pretty; }
-        .fresh { color: var(--text-3); font-size: 13px; white-space: nowrap; }
-        .fresh.stale { color: var(--p1-text); }
+        .framed .back { visibility: hidden; }
+        .fresh { color: var(--text-3); font-size: 13px; }
+        .fresh.stale { color: var(--p1); }
+        h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        svg { display: block; }
+        .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+        .bad { color: var(--p1); } .go { color: var(--act); } .ok { color: var(--done); } .idle { color: var(--text-3); }
 
-        .project { margin-top: 52px; }
-        h2 { font-size: 15px; font-weight: 500; color: var(--text-2); margin: 0; }
-        .headline { display: flex; align-items: center; gap: 14px; margin: 10px 0 0; font-size: 28px; line-height: 1.2; letter-spacing: -0.015em; font-weight: 600; text-wrap: balance; }
-        .dot { width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; background: var(--done); }
-        .headline.moving .dot { background: var(--act); animation: breathe 1.8s ease-in-out infinite; }
-        .headline.bad .dot { background: var(--p1); }
-        .headline.idle .dot { background: var(--text-3); }
-        .standing { margin: 12px 0 0 26px; color: var(--text-2); max-width: 72ch; text-wrap: pretty; }
-        .standing b { color: var(--text); font-weight: 500; }
-        .standing .role { display: block; color: var(--text-3); font-size: 13.5px; margin-top: 4px; }
+        /* The whole plan by lane (Noam picked docs/mockups/plan-breakdown-a.png on 10.11): its own tab, one line per lane. */
+        .see { color: #8FB4E0; }
+        .tabs { display: flex; gap: 6px; margin-top: 20px; background: var(--surface); padding: 5px; border-radius: 12px; width: max-content; max-width: 100%; }
+        .tab { font: inherit; font-weight: 600; font-size: 14.5px; color: var(--text-2); background: none; border: 0; border-radius: 9px; padding: 8px 16px; cursor: pointer; display: flex; gap: 8px; align-items: center; transition: background .18s cubic-bezier(.16,1,.3,1), color .18s; }
+        .tab:hover { color: var(--text); }
+        .tab[aria-selected="true"] { background: var(--card); color: var(--text); }
+        .tab small { font-weight: 500; color: var(--text-3); font-size: 13px; }
+        .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .stack { display: flex; gap: 3px; height: 12px; border-radius: 7px; overflow: hidden; margin-top: 18px; }
+        .stack i { display: block; border-radius: 3px; min-width: 4px; }
+        .stack.thin { height: 8px; margin-top: 0; }
+        .s-done { background: var(--done); } .s-waiting { background: #8FB4E0; } .s-building { background: var(--act); } .s-open { background: #3A4050; }
+        .plan .tally { margin-top: 16px; }
+        .lanes { background: var(--surface); border-radius: 16px; padding: 6px 18px; margin-top: 22px; }
+        .lane { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr) 200px; gap: 18px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
+        .lane:last-child { border: 0; }
+        .lane-name { font-weight: 500; font-size: 15.5px; overflow-wrap: anywhere; }
+        .nums { display: flex; gap: 12px; justify-content: flex-end; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .nums span { display: flex; gap: 4px; align-items: center; min-width: 36px; }
+        .nums .ic { width: 14px; height: 14px; }
+        .nums .z { opacity: .28; }
+        .lanes-done { color: var(--text-2); font-size: 13.5px; display: flex; gap: 8px; align-items: center; padding: 13px 0; }
+        .lanes-done .ic { width: 15px; height: 15px; color: var(--done); }
+        .synced { color: var(--text-3); font-size: 12.5px; margin-top: 14px; }
+        @media (max-width: 700px) { .lane { grid-template-columns: 1fr; gap: 8px; } .nums { justify-content: flex-start; } .tabs { width: auto; } .tab { flex: 1; justify-content: center; padding: 8px 10px; } }
 
-        h3 { font-size: 13.5px; font-weight: 500; color: var(--text-3); margin: 44px 0 12px; }
-        h3.bad { color: var(--p1-text); }
-        .group { background: var(--surface); border-radius: 18px; overflow: hidden; }
-        .group.bad { background: #2A2024; }
-        .legend, .work { display: grid; grid-template-columns: minmax(0, 1fr) 340px; column-gap: 40px; padding: 0 28px; }
-        .legend { padding-top: 14px; padding-bottom: 10px; color: var(--text-3); font-size: 12.5px; }
-        .legend .names { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; }
-        .work { padding-top: 22px; padding-bottom: 22px; border-top: 1px solid var(--line); align-items: start; }
-        .group.bad .work { border-top-color: #3B2A2E; }
-        .group > .work:first-child { border-top: 0; }
-        .title { font-size: 16px; font-weight: 500; text-wrap: pretty; max-width: 62ch; }
-        .asked { margin-top: 6px; color: var(--text-2); font-size: 14px; max-width: 62ch; text-wrap: pretty; }
-        .asked span { color: var(--text-3); }
-        .say { margin-top: 10px; font-size: 14.5px; color: var(--text-2); max-width: 62ch; text-wrap: pretty; }
-        .say.bad { color: var(--p1-text); }
-        .say.good { color: var(--done); }
-        .advice { margin-top: 4px; font-size: 14.5px; color: var(--text); max-width: 62ch; text-wrap: pretty; }
-        .tests { margin: 10px 0 0; padding: 0; list-style: none; color: var(--text-2); font-size: 13.5px; max-width: 62ch; }
-        .tests li { overflow-wrap: anywhere; padding-left: 14px; position: relative; }
-        .tests li::before { content: ''; position: absolute; left: 2px; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: var(--p1); }
-        .when { color: var(--text-3); font-size: 13px; margin-top: 8px; }
-        .when b { color: var(--text-2); font-weight: 500; }
-        .work.quiet .title { color: var(--text-2); font-weight: 400; font-size: 15px; }
-        .work.quiet { padding-top: 14px; padding-bottom: 14px; }
+        .project { margin-top: 28px; }
+        .project + .project { margin-top: 64px; }
+        .head { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+        h2 { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+        h2 i { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+        h2 span { color: var(--text); }
+        .tally { display: flex; gap: 10px; flex-wrap: wrap; }
+        .pill { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: var(--surface); font-weight: 600; font-size: 16px; }
+        .pill small { font-weight: 400; color: var(--text-2); font-size: 14px; }
+        .pill.zero { color: var(--text-3); }
+        .now { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13.5px; margin-top: 12px; }
+        .now .ic { width: 15px; height: 15px; color: var(--done); }
+        .now b { color: var(--text); font-weight: 500; }
 
-        .actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
-        .copy { font: inherit; font-size: 14px; font-weight: 500; color: var(--bg); background: var(--text); border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
-        .copy:hover { background: #fff; }
-        .copy:focus-visible, summary:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-        .copied { color: var(--text-2); font-size: 13.5px; }
-
-        /* The lane: four stops joined by one rail. */
-        .track { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); padding-top: 3px; }
-        .stop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
-        .stop::before { content: ''; position: absolute; top: 10px; right: 50%; width: 100%; height: 2px; background: var(--line); }
-        .stop:first-child::before { display: none; }
-        .stop.done::before, .stop.active::before, .stop.failed::before, .stop.waiting::before { background: var(--done); }
-        .node { position: relative; z-index: 1; width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line); display: grid; place-items: center; }
-        .group.bad .node { background: #2A2024; }
-        .node svg { width: 12px; height: 12px; fill: none; stroke: var(--bg); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; display: none; }
-        .stop.done .node { background: var(--done); border-color: var(--done); }
-        .stop.done .node .check, .stop.failed .node .cross { display: block; }
-        .stop.failed .node { background: var(--p1); border-color: var(--p1); }
-        .stop.active .node { border-color: var(--act); background: var(--act); animation: breathe 1.8s ease-in-out infinite; }
-        .stop.waiting .node { border-color: var(--act); border-style: dashed; }
-        .stop-note { font-size: 12.5px; color: var(--text-3); text-align: center; min-height: 18px; }
-        .stop.active .stop-note { color: var(--act); }
-        .stop.failed .stop-note { color: var(--p1-text); }
-        .stop.waiting .stop-note { color: var(--text-2); }
-        .quiet .track { opacity: .45; }
-        .meter { grid-column: 1 / -1; margin: 12px 8% 0; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
-        .meter i { display: block; height: 100%; border-radius: 4px; background: var(--act); }
-        .eta { grid-column: 1 / -1; text-align: center; margin-top: 6px; font-size: 12.5px; color: var(--text-3); }
-        @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(217,178,111,.45); } 50% { box-shadow: 0 0 0 7px rgba(217,178,111,0); } }
-
-        details { grid-column: 1 / -1; margin-top: 12px; }
-        summary { color: var(--text-3); font-size: 13px; cursor: pointer; width: max-content; list-style: none; }
-        summary::-webkit-details-marker { display: none; }
-        summary::before { content: '+ '; }
-        details[open] summary::before { content: '− '; }
-        summary:hover { color: var(--text); }
-        .facts { margin: 12px 0 0; display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 20px; font-size: 13.5px; max-width: 78ch; }
-        .facts dt { color: var(--text-3); }
-        .facts dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
-        .more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text-3); padding: 14px 28px; text-align: left; font: inherit; font-size: 13.5px; cursor: pointer; }
-        .more:hover { color: var(--text); background: var(--card); }
-        .empty { color: var(--text-2); margin-top: 24px; }
+        .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; align-items: start; }
+        h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+        h3 em { font-style: normal; font-weight: 400; color: var(--text-3); }
+        .card { background: var(--surface); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+        .card.bad { background: var(--bad-bg); color: var(--text); }
+        .card.quiet { opacity: .62; }
+        .name { font-size: 16px; font-weight: 500; text-wrap: pretty; overflow-wrap: anywhere; }
+        .card.bad .name { color: var(--p1); }
+        .agent { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13.5px; margin-top: 6px; }
+        .agent.none { color: var(--text-3); }
+        .av { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--bg); flex: 0 0 auto; }
+        .agent.none .av { background: var(--card); color: var(--text-3); }
+        .why { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13.5px; color: var(--p1); }
+        .why .ic { width: 15px; height: 15px; }
+        .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+        .act { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--bg); background: var(--text); border: 0; border-radius: 9px; padding: 7px 12px; cursor: pointer; }
+        .act:hover { background: #fff; }
+        .act .ic { width: 15px; height: 15px; }
+        .act.ghost { background: none; color: var(--text); box-shadow: inset 0 0 0 1px #4A4046; }
+        .act.ghost:hover { background: rgba(255,255,255,.06); }
+        .act:disabled { opacity: .55; cursor: default; }
+        .act:focus-visible, .more:focus-visible, .older:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .said { min-height: 18px; margin-top: 8px; font-size: 13px; color: var(--text-2); }
+        .said:empty { display: none; }
+        .meter { height: 5px; border-radius: 5px; background: var(--line); overflow: hidden; margin-top: 14px; }
+        .meter i { display: block; height: 100%; background: var(--act); border-radius: 5px; transition: width 1.2s cubic-bezier(.16,1,.3,1); }
+        .foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 13.5px; color: var(--text-3); }
+        .foot b { font-weight: 500; display: flex; align-items: center; gap: 6px; }
+        .foot b .ic { width: 15px; height: 15px; }
+        .spin { animation: turn 2.4s linear infinite; }
+        @keyframes turn { to { transform: rotate(360deg); } }
+        .more { font: inherit; font-size: 12.5px; color: var(--text-3); background: none; border: 0; padding: 0; margin-top: 12px; cursor: pointer; }
+        .more:hover { color: var(--text); }
+        .detail { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--text-2); display: grid; gap: 10px; }
+        .detail p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; white-space: pre-line; }
+        .detail span { display: block; color: var(--text-3); font-size: 12px; margin-bottom: 2px; }
+        .none-yet { color: var(--text-3); font-size: 13.5px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 16px; }
+        .older { font: inherit; font-size: 13px; color: var(--text-3); background: none; border: 0; padding: 4px 0; cursor: pointer; }
+        .older:hover { color: var(--text); }
+        .empty { color: var(--text-2); margin-top: 28px; }
 
         @media (max-width: 860px) {
-            .page { padding: 24px 16px 72px; }
-            h1 { font-size: 28px; }
-            .headline { font-size: 22px; }
-            .top { align-items: start; flex-direction: column; gap: 8px; }
-            .legend { display: none; }
-            .work { grid-template-columns: minmax(0, 1fr); row-gap: 18px; padding-left: 18px; padding-right: 18px; }
-            .more { padding-left: 18px; padding-right: 18px; }
-            .facts { grid-template-columns: 1fr; gap: 2px 0; }
-            .facts dd { margin-bottom: 8px; }
+            .page { padding: 20px 16px 64px; }
+            .board { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+            h2 { font-size: 21px; }
         }
-        @media (prefers-reduced-motion: reduce) { .headline.moving .dot, .stop.active .node { animation: none; } }
+        @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .meter i { transition: none; } }
     </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.500"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="alert" viewBox="0 0 24 24"><path d="M12 8v5M12 16.500v.5"/><path d="M10.300 3.900L2.400 17.500a2 2 0 001.700 3h15.800a2 2 0 001.700-3L13.700 3.900a2 2 0 00-3.400 0z"/></symbol>
+    <symbol id="loop" viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.600-5.900"/><path d="M20 4v4h-4"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12s-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.600"/></symbol>
+    <symbol id="ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+</svg>
 <div class="page">
-    <a class="back" href="/">← Watchpost</a>
-    <div class="top">
-        <div>
-            <h1>Releases</h1>
-            <p class="lede">Where the work you asked for stands: what needs someone, what is being checked, and what is already live.</p>
-        </div>
+    <div class="bar">
+        <a class="back" href="/">← Watchpost</a>
         <div class="fresh" id="fresh" role="status" aria-live="polite">Loading…</div>
     </div>
+    <h1>Releases</h1>
     <main id="projects"></main>
 </div>
 <script>
@@ -135,9 +140,9 @@
     if (window.self !== window.top) document.body.classList.add('framed');
     const root = document.getElementById('projects');
     const fresh = document.getElementById('fresh');
-    const open = new Set();          // detail panels the reader opened, kept across refreshes
-    const expanded = new Set();      // projects whose older work is shown
-    const copied = new Map();        // work key -> time of the last copy
+    const open = new Set();          // cards the reader opened, kept across refreshes
+    const older = new Set();         // projects whose earlier live work is shown
+    const said = new Map();          // card key -> [text, time] of the last button answer
     let last = null, lastOk = 0;
 
     function el(tag, className, text) {
@@ -146,16 +151,12 @@
         if (text !== undefined && text !== null) node.textContent = String(text);
         return node;
     }
-    // Check and cross marks, built as elements (no markup strings anywhere on this page).
-    function marks() {
-        return [['check', 'M5 12.5l4.5 4.5L19 7.5'], ['cross', 'M6 6l12 12M18 6L6 18']].map(([name, d]) => {
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('class', name); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
-            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d);
-            svg.append(path); return svg;
-        });
+    function icon(name, extra) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', `ic${extra ? ` ${extra}` : ''}`); svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', `#${name}`);
+        svg.append(use); return svg;
     }
-
     function ago(value) {
         const seconds = Math.max(0, (Date.now() - new Date(value).getTime()) / 1000);
         if (seconds < 60) return 'just now';
@@ -163,17 +164,20 @@
         if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
         return new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     }
+    const isToday = value => new Date(value).toDateString() === new Date().toDateString();
     function clock(value) {
         const date = new Date(value);
         const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-        return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time}`;
+        return isToday(value) ? time : `${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time}`;
     }
-    const STOPS = ['Saved', 'Quick check', 'Full check', 'Live'];
-    function stopNote(state, index) {
-        if (state === 'active') return index === 3 ? 'Going live…' : `${STOPS[index]}…`;
-        if (state === 'waiting') return index === 3 ? 'Next to go live' : 'Next in line';
-        if (state === 'failed') return index === 3 ? 'Did not go live' : 'Did not pass';
-        return STOPS[index];
+
+    const TINTS = ['#7CC3B3', '#B9A3E3', '#E3B37A', '#8FB6E8', '#E39AB4', '#A9C97A'];
+    function agent(name) {
+        const row = el('div', `agent${name ? '' : ' none'}`);
+        const badge = el('span', 'av', name ? name.replace(/^(desk|watchpost)\s+/i, '').trim()[0]?.toUpperCase() || '?' : '?');
+        if (name) badge.style.background = TINTS[[...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % TINTS.length];
+        row.append(badge, name || 'Agent not recorded');
+        return row;
     }
 
     async function copyText(text) {
@@ -185,124 +189,170 @@
         area.remove();
         return ok;
     }
+    function button(label, iconName, className, run) {
+        const node = el('button', `act${className ? ` ${className}` : ''}`); node.type = 'button';
+        node.append(icon(iconName), label);
+        node.addEventListener('click', () => run(node));
+        return node;
+    }
 
-    function workRow(work) {
-        const quiet = work.state === 'covered';
-        const row = el('div', `work${quiet ? ' quiet' : ''}`);
-        const text = el('div');
-        text.append(el('div', 'title', work.title));
-        if (work.asked && !quiet) {
-            const asked = el('div', 'asked'); asked.append(el('span', '', 'You asked: '), `“${work.asked}”`);
-            text.append(asked);
-        }
-        const tone = work.state === 'broken' ? 'bad' : work.state === 'live' ? 'good' : '';
-        const say = work.state === 'live' && work.liveAt ? `Live since ${clock(work.liveAt)}.` : work.say;
-        text.append(el('div', `say ${tone}`, say));
-        if (work.advice) text.append(el('div', 'advice', work.advice));
-        const tests = work.failed.flatMap(item => item.tests);
-        if (tests.length) {
-            const list = el('ul', 'tests');
-            for (const name of tests) list.append(el('li', '', name));
-            text.append(list);
-        }
-        if (work.copy) {
-            const actions = el('div', 'actions');
-            const button = el('button', 'copy', 'Copy for an agent'); button.type = 'button';
-            const note = el('span', 'copied'); note.setAttribute('role', 'status');
-            if (Date.now() - (copied.get(work.key) || 0) < 8000) note.textContent = 'Copied. Paste it to any agent.';
-            button.addEventListener('click', async () => {
-                const ok = await copyText(work.copy);
-                if (ok) copied.set(work.key, Date.now());
-                note.textContent = ok ? 'Copied. Paste it to any agent.' : 'Could not copy. Open “More” below and select the text.';
-            });
-            actions.append(button, note);
-            text.append(actions);
-        }
-        if (!quiet) {
-            const when = el('div', 'when');
-            if (work.by) when.append('by ', el('b', '', work.by), ' · ');
-            when.append(`saved ${ago(work.savedAt)}`);
-            text.append(when);
-        }
-        row.append(text);
+    function card(work) {
+        const box = el('article', `card${work.state === 'broken' ? ' bad' : ''}${work.state === 'covered' ? ' quiet' : ''}`);
+        box.append(el('div', 'name', work.name), agent(work.by));
+        const answer = el('div', 'said'); answer.setAttribute('role', 'status');
+        const recent = said.get(work.key);
+        if (recent && Date.now() - recent[1] < 9000) answer.textContent = recent[0];
+        const say = text => { said.set(work.key, [text, Date.now()]); answer.textContent = text; };
 
-        const track = el('div', 'track');
-        work.stops.forEach((state, index) => {
-            const stop = el('div', `stop ${state}`);
-            const node = el('div', 'node'); node.append(...marks());
-            stop.append(node, el('div', 'stop-note', stopNote(state, index)));
-            track.append(stop);
-        });
-        if (work.progress) {
+        if (work.state === 'broken') {
+            const why = el('div', 'why'); why.append(icon('cross'), work.why);
+            const acts = el('div', 'acts');
+            acts.append(button('Copy for agent', 'copy', '', async () => say(await copyText(work.copy) ? 'Copied. Paste it to an agent.' : 'Could not copy. Open More and select the text.')));
+            if (work.retryJob) {
+                acts.append(button('Try again', 'loop', 'ghost', async node => {
+                    node.disabled = true;
+                    try {
+                        const response = await fetch(`/api/builds/${work.retryJob}/retry`, { method: 'POST' });
+                        say(response.ok ? 'Started again.' : 'Could not start it again. A newer change is already in line.');
+                        if (response.ok) refresh();
+                    } catch { say('Could not reach Watchpost.'); }
+                    node.disabled = false;
+                }));
+            }
+            box.append(why, acts, answer);
+        } else if (work.state === 'live') {
+            const foot = el('div', 'foot'); const mark = el('b', 'ok'); mark.append(icon('check'), 'Live');
+            foot.append(mark, el('span', '', work.liveAt ? clock(work.liveAt) : ''));
+            box.append(foot);
+        } else {
+            const running = work.stops.includes('active');
+            const tested = work.state === 'ready' || work.state === 'covered';
             const meter = el('div', 'meter'); const fill = el('i');
-            fill.style.width = `${Math.round(work.progress.share * 100)}%`;
+            const progress = running ? work.progress : null;      // a change that waits its turn has not started
+            fill.style.width = tested ? '100%' : `${Math.round((progress?.share || 0) * 100)}%`;
+            if (tested) fill.style.background = 'var(--done)';
             meter.append(fill);
-            track.append(meter, el('div', 'eta', work.progress.minutesLeft > 0 ? `about ${work.progress.minutesLeft} min left, going by the last run` : 'Taking longer than the last run'));
+            const foot = el('div', 'foot'); const mark = el('b', tested ? 'ok' : running ? 'go' : 'idle');
+            mark.append(icon(tested ? 'check' : running ? 'loop' : 'clock', running && !tested ? 'spin' : ''), tested ? 'Tested' : running ? 'Testing' : 'Next in line');
+            const right = tested ? 'goes live next' : progress ? (progress.minutesLeft > 0 ? `${progress.minutesLeft} min left` : 'almost done') : `saved ${ago(work.savedAt)}`;
+            foot.append(mark, el('span', '', right));
+            box.append(meter, foot);
         }
-        row.append(track);
 
-        if (!quiet) {
-            const more = el('details');
-            more.open = open.has(work.key);
-            more.addEventListener('toggle', () => more.open ? open.add(work.key) : open.delete(work.key));
-            more.append(el('summary', '', 'More'));
-            const facts = el('dl', 'facts');
-            const add = (label, value) => { if (!value) return; facts.append(el('dt', '', label), el('dd', '', value)); };
+        const toggle = el('button', 'more', open.has(work.key) ? 'Less' : 'More'); toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(open.has(work.key)));
+        toggle.addEventListener('click', () => { open.has(work.key) ? open.delete(work.key) : open.add(work.key); render(last); });
+        box.append(toggle);
+        if (open.has(work.key)) {
+            const detail = el('div', 'detail');
+            const add = (label, value) => { if (!value) return; const p = el('p'); p.append(el('span', '', label), value); detail.append(p); };
+            add('What changed', work.title);
+            add('You asked', work.asked ? `“${work.asked}”` : '');
+            add('Where it stands', work.state === 'live' ? '' : [work.say, work.advice].filter(Boolean).join(' '));
+            add('Tests that failed', work.failed.flatMap(item => item.tests).join('\n'));
             add('What was wrong before', work.wrong);
-            add('Part of plan item', work.plan);
-            add('Other changes for this', work.more.map(item => item.title).join('\n'));
-            add('Times checked', work.runs > 1 ? String(work.runs) : '');
-            add('Note for an agent', work.copy);
-            add('Reference', work.id);
-            more.append(facts);
-            row.append(more);
+            add('Saved', ago(work.savedAt));
+            box.append(detail);
         }
-        return row;
+        return box;
     }
 
-    function group(title, works, className, withLegend) {
-        const parts = [el('h3', className, title)];
-        const box = el('div', `group ${className}`);
-        if (withLegend) {
-            const legend = el('div', 'legend'); const names = el('div', 'names');
-            for (const name of STOPS) names.append(el('span', '', name));
-            legend.append(el('span', '', ''), names);
-            box.append(legend);
-        }
-        for (const work of works) box.append(workRow(work));
-        parts.push(box);
-        return { parts, box };
+    function column(title, iconName, tone, works, emptyText) {
+        const col = el('section', 'col');
+        const head = el('h3', tone); head.append(icon(iconName), title, el('em', '', works.length));
+        col.append(head);
+        for (const work of works) col.append(card(work));
+        if (!works.length) col.append(el('div', 'none-yet', emptyText));
+        return col;
     }
+
+    // The whole plan of a project: four counts, one bar, one line per lane with open work.
+    const KINDS = [['done', 'check', 'ok', 'Done'], ['waiting', 'eye', 'see', 'Waiting for your OK'], ['building', 'loop', 'go', 'Being built'], ['open', 'ring', 'idle', 'Not built']];
+    function stack(counts, thin) {
+        const bar = el('div', `stack${thin ? ' thin' : ''}`); bar.setAttribute('aria-hidden', 'true');
+        for (const [kind] of KINDS) if (counts[kind]) { const part = el('i', `s-${kind}`); part.style.flex = String(counts[kind]); bar.append(part); }
+        return bar;
+    }
+    function planView(plan) {
+        const box = el('div', 'plan'); box.setAttribute('role', 'tabpanel');
+        const tally = el('div', 'tally');
+        for (const [kind, iconName, tone, word] of KINDS) {
+            const pill = el('div', `pill ${plan.total[kind] ? tone : 'zero'}`); pill.append(icon(iconName), String(plan.total[kind]), el('small', '', word));
+            tally.append(pill);
+        }
+        box.append(tally, stack(plan.total));
+        const list = el('div', 'lanes');
+        for (const lane of plan.lanes) {
+            const row = el('div', 'lane');
+            const nums = el('div', 'nums');
+            for (const [kind, iconName, tone, word] of KINDS) {
+                const num = el('span', `${tone}${lane[kind] ? '' : ' z'}`); num.title = word; num.setAttribute('aria-label', `${lane[kind]} ${word}`);
+                num.append(icon(iconName), String(lane[kind])); nums.append(num);
+            }
+            row.append(el('div', 'lane-name', lane.name), stack(lane, true), nums);
+            list.append(row);
+        }
+        if (plan.finished) { const done = el('div', 'lanes-done'); done.append(icon('check'), `${plan.finished} ${plan.finished === 1 ? 'lane' : 'lanes'} finished`); list.append(done); }
+        box.append(list);
+        if (plan.synced) box.append(el('div', 'synced', `Plan as of ${plan.synced.slice(11)}`));
+        return box;
+    }
+    const tabOf = new Map();         // project -> 'releases' | 'plan', kept across refreshes
+    try { for (const [id, tab] of Object.entries(JSON.parse(localStorage.getItem('releases-tab') || '{}'))) tabOf.set(id, tab); } catch { /* no storage: starts on Releases */ }
 
     function render(data) {
         root.replaceChildren();
         for (const project of data.projects || []) {
+            const stuck = project.attention;
+            const moving = [...project.moving, ...project.rest.filter(work => work.state !== 'live')];
+            const live = project.rest.filter(work => work.state === 'live');
+            const today = live.filter(work => work.liveAt && isToday(work.liveAt));
+            const earlier = live.filter(work => !today.includes(work));
             const section = el('section', 'project');
-            section.append(el('h2', '', project.title));
-            const headline = el('p', `headline ${project.headline.tone}`);
-            headline.append(el('span', 'dot'), el('span', '', project.headline.text));
-            section.append(headline);
-            const standing = el('p', 'standing');
-            if (project.liveNow) standing.append('Live right now: ', el('b', '', project.liveNow.title.replace(/[.\s]+$/, '')), project.liveNow.at ? `, since ${clock(project.liveNow.at)}.` : '.');
-            standing.append(el('span', 'role', project.role));
-            section.append(standing);
 
-            if (project.attention.length) section.append(...group('Needs attention', project.attention, 'bad', false).parts);
-            if (project.moving.length) section.append(...group('Being checked now', project.moving, '', false).parts);
-            if (project.rest.length) {
-                const shown = expanded.has(project.id) ? project.rest : project.rest.slice(0, 6);
-                const done = group('Recent work', shown, '', false);
-                if (project.rest.length > shown.length) {
-                    const button = el('button', 'more', `Show ${project.rest.length - shown.length} older`);
-                    button.type = 'button';
-                    button.addEventListener('click', () => { expanded.add(project.id); render(last); });
-                    done.box.append(button);
+            const head = el('div', 'head');
+            const title = el('h2', stuck.length ? 'bad' : moving.length ? 'go' : 'ok'); title.append(el('i'), el('span', '', project.title));
+            const tally = el('div', 'tally');
+            for (const [count, word, name, tone] of [[stuck.length, 'stuck', 'alert', 'bad'], [moving.length, 'moving', 'loop', 'go'], [today.length, 'live today', 'check', 'ok']]) {
+                const pill = el('div', `pill ${count ? tone : 'zero'}`); pill.append(icon(name), String(count), el('small', '', word));
+                tally.append(pill);
+            }
+            head.append(title, tally);
+            section.append(head);
+            if (project.liveNow) {
+                const now = el('div', 'now');
+                now.append(icon('check'), 'In use now: ', el('b', '', project.liveNow.name), project.liveNow.at ? ` · ${clock(project.liveNow.at)}` : '');
+                section.append(now);
+            }
+
+            if (project.plan) {
+                const tabs = el('div', 'tabs'); tabs.setAttribute('role', 'tablist');
+                const shown = tabOf.get(project.id) === 'plan' ? 'plan' : 'releases';
+                for (const [id, word, note] of [['releases', 'Releases', stuck.length ? `${stuck.length} stuck` : moving.length ? `${moving.length} moving` : ''], ['plan', 'Plan', `${project.plan.items} items`]]) {
+                    const tab = el('button', 'tab'); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(shown === id));
+                    tab.append(word); if (note) tab.append(el('small', '', note));
+                    tab.addEventListener('click', () => {
+                        tabOf.set(project.id, id);
+                        try { localStorage.setItem('releases-tab', JSON.stringify(Object.fromEntries(tabOf))); } catch { /* fine without */ }
+                        render(last);
+                    });
+                    tabs.append(tab);
                 }
-                section.append(...done.parts);
+                section.append(tabs);
+                if (shown === 'plan') { section.append(planView(project.plan)); root.append(section); continue; }
             }
-            if (!project.attention.length && !project.moving.length && !project.rest.length) {
-                section.append(el('p', 'empty', 'When a change is saved in this project it shows up here within a few seconds.'));
+
+            const board = el('div', 'board');
+            board.append(column('Stuck', 'alert', 'bad', stuck, 'Nothing is stuck.'));
+            board.append(column('Moving', 'loop', 'go', moving, 'Nothing is being tested.'));
+            const liveColumn = column('Live today', 'check', 'ok', older.has(project.id) ? live : today, 'Nothing went live today yet.');
+            if (earlier.length && !older.has(project.id)) {
+                const show = el('button', 'older', `Show ${earlier.length} earlier`); show.type = 'button';
+                show.addEventListener('click', () => { older.add(project.id); render(last); });
+                liveColumn.append(show);
             }
+            board.append(liveColumn);
+            section.append(board);
             root.append(section);
         }
         if (!root.childElementCount) root.append(el('p', 'empty', 'No project is connected yet.'));
@@ -317,7 +367,7 @@
             fresh.className = 'fresh'; fresh.textContent = 'Up to date';
         } catch {
             fresh.className = 'fresh stale';
-            fresh.textContent = lastOk ? `Lost contact ${ago(lastOk)}. Showing the last known state.` : 'Cannot reach Watchpost right now.';
+            fresh.textContent = lastOk ? `Lost contact ${ago(lastOk)}` : 'Cannot reach Watchpost';
         }
     }
     refresh();

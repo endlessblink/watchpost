@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import view from '../../modules/build-manager-view.js';
 
-const { buildView, parseMessage, readReleaseLog, agentNamer } = view;
+const { buildView, parseMessage, readReleaseLog, agentNamer, shortName } = view;
 
 const BODY = [
     "What he says is filed before any answer, and a message that names a task can never be dropped. Plan 6.10",
@@ -31,7 +31,8 @@ describe('a saved change read as a piece of work', () => {
 
     it('takes the first of two quoted sentences and survives a message with nothing but a title', () => {
         expect(parseMessage("Title\n\nNoam 10.11 (N-1, N-2): 'stop all builds now', 'Yes, freeze now'.").asked).toBe('stop all builds now');
-        expect(parseMessage('Only a title')).toEqual({ what: 'Only a title', plan: '', asked: '', askedIds: [], wrong: '' });
+        expect(parseMessage('Only a title')).toEqual({ what: 'Only a title', plan: '', asked: '', askedIds: [], wrong: '', title: '', agent: '' });
+        expect(parseMessage('A long sentence about the day plan.\n\nTitle: Day plan at any hour\nAgent: Desk day plan agent')).toMatchObject({ title: 'Day plan at any hour', agent: 'Desk day plan agent' });
         expect(parseMessage('')).toMatchObject({ what: '', asked: '' });
     });
 });
@@ -51,6 +52,33 @@ describe('the Releases view', () => {
         projects, reader: reader(), now: () => Date.parse('2026-11-10T10:05:00.000Z'), ...extra
     });
 
+    it('shows the name the agent gave itself and its short name for the change, from the submission or from the saved message', () => {
+        const out = buildView(base([job(3, 'c', 'passed', { agent: 'Desk prompt build manager', title: 'Exact version release' }), job(2, 'b', 'passed')],
+            { reader: reader({ b: 'A long sentence about the day plan, with detail.\n\nTitle: Day plan at any hour\nAgent: Desk day plan agent' }) }));
+        const found = JSON.stringify(out);
+        for (const text of ['"by":"Desk prompt build manager"', '"name":"Exact version release"', '"by":"Desk day plan agent"', '"name":"Day plan at any hour"']) expect(found).toContain(text);
+    });
+
+    it('counts the whole plan by lane from the generated table: done, waiting for his OK, being built, not built', () => {
+        const file = path.join(dir, 'MASTER_PLAN.md');
+        fs.writeFileSync(file, ['| PLAN-0001 | 1. Outside | 1.1 before the table | Planned | P1 | - |', '<!-- one-source-plan:begin (generated) -->', '(synced 2026-11-10 17:14)',
+            '| ID | Lane | Task | Status | Priority | Deps |', '|----|------|------|--------|----------|------|',
+            '| PLAN-0101 | 1. Inventory (read-only; nothing is moved) | 1.1 scan | Done | P3 | - |',
+            '| PLAN-0801 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a | total") | 8.1 a | b | Review | P1 | - |',
+            '| PLAN-0802 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a | total") | 8.2 x | In Progress | P1 | - |',
+            '| PLAN-0820 | 8.20. | 8.20 y | Done | P3 | - |',
+            '| PLAN-1001 | 10. | 10.1 z | Planned | P2 | - |', '| PLAN-1002 | 10. | 10.2 z | Planned | P2 | - |', '| PLAN-1003 | 10. | 10.3 gone | Dropped | P2 | - |',
+            '<!-- one-source-plan:end -->', '| PLAN-9999 | 9. After | 9.9 after the table | Planned | P1 | - |'].join('\n'));
+        const plan = view.readPlan(file, { 10: 'Leads backlog' });
+        expect(plan).toEqual({ items: 6, total: { done: 2, waiting: 1, building: 1, open: 2 }, finished: 1, synced: '2026-11-10 17:14', lanes: [
+            { key: '8', name: 'One complete picture of what he…', done: 1, waiting: 1, building: 1, open: 0 },
+            { key: '10', name: 'Leads backlog', done: 0, waiting: 0, building: 0, open: 2 }] });
+        expect(view.readPlan(path.join(dir, 'missing.md'))).toBeNull();
+        const out = buildView(base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file } } } }));
+        expect(out.projects[0].plan.items).toBe(6);
+        expect(buildView(base([job(2, 'b', 'passed')])).projects[0].plan).toBeNull();
+    });
+
     it('keeps the practice copy off the page and names the project once', () => {
         const out = buildView(base([job(1, 'a', 'passed', { project: 'desk-sandbox' }), job(2, 'b', 'passed')],
             { settings: { projects: { 'freelance-desk-watch': { title: 'Freelance Desk' } } } }));
@@ -65,7 +93,7 @@ describe('the Releases view', () => {
         const out = buildView(base([job(3, 'c', 'passed'), job(2, 'b', 'passed'), job(1, 'a', 'superseded')],
             { settings: { projects: { 'freelance-desk-watch': { releaseLog: log } } } }));
         const [project] = out.projects;
-        expect(project.liveNow).toEqual({ title: 'Work b', at: '2026-11-10T11:00:00+02:00' });
+        expect(project.liveNow).toEqual({ title: 'Work b', name: 'Work b', at: '2026-11-10T11:00:00+02:00' });
         expect(project.rest.map(work => [work.title, work.state])).toEqual([['Work c', 'ready'], ['Work b', 'live'], ['Work a', 'live']]);
         expect(project.headline.text).toBe('Nothing is broken. 1 change is checked and waiting to go live.');
         expect(project.rest[0].stops).toEqual(['done', 'done', 'done', 'waiting']);
@@ -90,6 +118,24 @@ describe('the Releases view', () => {
         expect(work.copy).toContain('Made by: Desk day plan agent');
         expect(work.copy).toContain('test_layout');
         expect(work.copy).toContain('watchpost-build retry 4');
+        expect(work.name).toBe('What he says is filed before any answer');
+        expect(work.why).toBe('1 test failed · tried once');
+        expect(work.retryJob).toBeNull();               // not the newest saved change: the manager would refuse
+    });
+
+    it('offers "Try again" only for the newest saved change, and gives every card a short name', () => {
+        const failed = job(9, 'h', 'failed', { error: 'quick checks failed: Desk parity (exit 1)', phases: [{ phase: 'quick', name: 'Desk parity', result: 'failed', seconds: 1, detail: [] }] });
+        const input = base([failed]);
+        input.status.projects[1].latest = sha('h');
+        const [work] = buildView(input).projects[0].attention;
+        expect(work.retryJob).toBe(9);
+        expect(work.why).toBe('“Desk parity” failed · tried once');
+        expect(shortName("The one-line sign says what is true, 'kept as a note', never 'noted'.")).toBe('The one-line sign says what is true');
+        expect(shortName('Short. ')).toBe('Short');
+        const long = shortName('The same long text pasted into the composer directly after itself is kept once and one quiet line says so');
+        expect(long.length).toBeLessThanOrEqual(61);
+        expect(long.endsWith('…')).toBe(true);
+        expect(long).not.toMatch(/\s…$/);
     });
 
     it('tells a change that broke it from one that only inherited the break', () => {

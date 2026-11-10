@@ -14,13 +14,15 @@ const Database = require('better-sqlite3');
 const DEFAULT_STATE = path.join(os.homedir(), '.local/share/termfleet/watchpost-build-manager');
 const shaPattern = /^[a-f0-9]{40}$/;
 const terminalPattern = /^terminal-[a-z0-9-]{10,150}$/;
+// The agent's name and a short everyday name for the change, as the submitting agent gives them (shown on the page).
+const label = (value, max) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f<>]/.test(value);
 const ACTIVE = "('pending','checking','queued','building','deploying')";
 const LOCK_BUSY = 75;
 const KEEP_SNAPSHOTS = 3;
 const FAILURE_PATTERNS = [
     /^FAILED again: (\S+)/gm,                       // Desk retry runner
     /^(?:FAIL|ERROR): \S+ \(([\w.]+)\)/gm,          // Python unittest
-    /^FAILED (\S+)/gm,                              // pytest summary
+    /^FAILED (?!again:)(\S+)/gm,                    // pytest summary (never the Desk's "FAILED again:" line)
     /^\s*(?:×|✗|FAIL) +(\S.{0,120})$/gm,            // vitest / jest
 ];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -29,6 +31,8 @@ const short = sha => String(sha).slice(0, 8);
 const now = () => new Date().toISOString();
 const prefixes = value => value === undefined || (Array.isArray(value) && value.every(x => typeof x === 'string' && x));
 class Interrupted extends Error {}
+class Busy extends Interrupted {}
+const MAX_ATTEMPTS = 3;
 
 function git(repo, ...args) {
     return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 30000,
@@ -45,6 +49,9 @@ function commandValid(command) {
     // Project-specific settings belong to the project's entry, not to the manager. "$PRIVATE" is the job's private folder.
     if (command.env !== undefined && !(command.env && typeof command.env === 'object' && !Array.isArray(command.env) &&
         Object.entries(command.env).every(([key, value]) => /^[A-Z_][A-Z0-9_]{0,60}$/.test(key) && typeof value === 'string' && !value.includes('\0')))) return false;
+    // Exit codes by which the project's own script says "busy, try again later" (its lock is held, a reply is running).
+    if (command.laterExit !== undefined && !(Array.isArray(command.laterExit) && command.laterExit.length > 0 &&
+        command.laterExit.every(code => Number.isInteger(code) && code > 0 && code < 256))) return false;
     if (command.failurePattern !== undefined) {
         if (typeof command.failurePattern !== 'string' || command.failurePattern.length > 200) return false;
         try { new RegExp(command.failurePattern, 'gm'); } catch { return false; }
@@ -114,7 +121,8 @@ class BuildManager {
                 for (const [name, ddl] of columns) if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
             };
             add('jobs', [['kind', "TEXT NOT NULL DEFAULT 'change'"], ['base', 'TEXT'], ['target', 'INTEGER'], ['spec', 'TEXT'],
-                ['subject', "TEXT NOT NULL DEFAULT ''"], ['deployed', 'INTEGER NOT NULL DEFAULT 0']]);
+                ['subject', "TEXT NOT NULL DEFAULT ''"], ['deployed', 'INTEGER NOT NULL DEFAULT 0'],
+                ['agent', "TEXT NOT NULL DEFAULT ''"], ['title', "TEXT NOT NULL DEFAULT ''"]]);
             add('phases', [['detail', "TEXT NOT NULL DEFAULT '[]'"]]);
             this.db.exec(`INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,attempts,error,created_at)
                 SELECT job,terminal,'result',message,status,attempts,error,'' FROM notices`);
@@ -123,11 +131,13 @@ class BuildManager {
 
     // ---- submitting -------------------------------------------------------------------------------------------
 
-    submit({ project: id, sha, terminal = '' }) {
+    submit({ project: id, sha, terminal = '', agent = '', title = '' }) {
         const project = this.projects.get(id);
         if (!project || typeof sha !== 'string' || !shaPattern.test(sha) || typeof terminal !== 'string' || (terminal && !terminalPattern.test(terminal))) {
             throw new Error('A registered project, full commit SHA, and valid terminal are required');
         }
+        if (!label(agent, 80) || !label(title, 60)) throw new Error('Agent name (up to 80 characters) and title (up to 60) must be plain text');
+        agent = agent.trim(); title = title.trim();
         if (git(project.repo, 'rev-parse', '--verify', `${sha}^{commit}`) !== sha) throw new Error('Unknown commit');
         // Only the released line releases: a commit on an agent's private branch can never go live.
         const tip = git(project.repo, 'rev-parse', '--verify', `${project.branch || 'HEAD'}^{commit}`);
@@ -135,7 +145,12 @@ class BuildManager {
         const subject = git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120);
         return this.db.transaction(() => {
             const existing = this.latestChange(id, sha, project.policy);
-            if (existing) return existing;
+            if (existing) {
+                // The watcher may have seen the change before its agent named it: the name is added, never replaced.
+                this.db.prepare("UPDATE jobs SET agent=CASE WHEN agent='' THEN ? ELSE agent END, title=CASE WHEN title='' THEN ? ELSE title END, terminal=CASE WHEN terminal='' THEN ? ELSE terminal END WHERE id=?")
+                    .run(agent, title, terminal, existing.id);
+                return this.job(existing.id);
+            }
             const stream = this.db.prepare('SELECT latest FROM streams WHERE project=?').get(id);
             let stale = false, rewritten = false;
             if (stream && stream.latest !== sha) {
@@ -147,8 +162,8 @@ class BuildManager {
                 }
             }
             const status = stale ? 'superseded' : 'pending';
-            const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,finished_at,base,subject) VALUES(?,?,?,?,?,?,?,?,?)')
-                .run(id, sha, project.policy, terminal, status, now(), stale ? now() : null, rewritten ? null : stream?.latest || null, subject);
+            const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,finished_at,base,subject,agent,title) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+                .run(id, sha, project.policy, terminal, status, now(), stale ? now() : null, rewritten ? null : stream?.latest || null, subject, agent, title);
             const jobId = Number(result.lastInsertRowid);
             if (rewritten) {
                 this.db.prepare("UPDATE jobs SET status='superseded',error='The saved history was rewritten',finished_at=? WHERE project=? AND status IN ('pending','queued') AND id<>?")
@@ -194,8 +209,8 @@ class BuildManager {
         }).immediate();
     }
     requeue(job) {
-        const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,attempt,base,subject) VALUES(?,?,?,?,?,?,?,?,?)')
-            .run(job.project, job.sha, job.policy, job.terminal, 'pending', now(), this.nextAttempt(job.project, job.sha, job.policy), job.base, job.subject);
+        const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,attempt,base,subject,agent,title) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+            .run(job.project, job.sha, job.policy, job.terminal, 'pending', now(), this.nextAttempt(job.project, job.sha, job.policy), job.base, job.subject, job.agent || '', job.title || '');
         return this.job(Number(result.lastInsertRowid));
     }
 
@@ -324,11 +339,11 @@ class BuildManager {
             this.active.add(child);
             child.once('error', () => { this.active.delete(child); resolve('spawn_error'); });
             child.once('close', (code, signal) => { this.active.delete(child);
-                resolve(code === LOCK_BUSY ? 'lock_busy' : [124, 137].includes(code) ? 'timeout' : code === 0 ? 'passed' : `exit:${code ?? signal}`); });
+                resolve(command.laterExit?.includes(code) ? 'busy' : code === LOCK_BUSY ? 'lock_busy' : [124, 137].includes(code) ? 'timeout' : code === 0 ? 'passed' : `exit:${code ?? signal}`); });
         });
         this.running[lane] = false;
         fs.closeSync(fd);
-        const detail = result === 'passed' || result === 'lock_busy' ? [] : this.failures(log, command.failurePattern);
+        const detail = ['passed', 'lock_busy', 'busy'].includes(result) ? [] : this.failures(log, command.failurePattern);
         this.db.prepare('INSERT INTO phases(job,phase,name,attempt,result,seconds,log,detail) VALUES(?,?,?,?,?,?,?,?)')
             .run(job.id, phase, command.name, attempt, result, (Date.now() - started) / 1000, log, JSON.stringify(detail));
         return { result, detail };
@@ -356,6 +371,7 @@ class BuildManager {
             this.db.prepare('UPDATE jobs SET phase=? WHERE id=?').run(`${phase}: ${check.name}`, job.id);
             const host = project.mode === 'release' && check.host === true;
             let outcome = await this.command(job, phase, check, 1, snapshot, lane, host);
+            if (outcome.result === 'busy') throw new Busy(`${check.name}: the project was busy; trying again later`);
             if (outcome.result !== 'passed' && outcome.result !== 'lock_busy' && check.retryAlone === true && outcome.result !== 'spawn_error') {
                 await this.alone(lane);
                 try { outcome = await this.command(job, phase, check, 2, snapshot, lane, host); } finally { this.exclusive = null; }
@@ -455,6 +471,19 @@ class BuildManager {
     // A build that could not be judged at all (bad copy, changed policy, stopped worker) still tells its terminal.
     problem(job, status, error) {
         this.finish(job.id, status, error);
+        return this.notifyProblem(job, status, error);
+    }
+    // "Busy, try later" from the project's own script: the same change is queued again by itself, a bounded
+    // number of times, unless a newer change is already on its way. Nobody is blamed.
+    busy(job, project, error) {
+        this.finish(job.id, 'interrupted', error);
+        if (job.kind === 'bisect') return this.reblame(job.target);
+        const newer = this.db.prepare(`SELECT id FROM jobs WHERE project=? AND kind='change' AND id>? AND status IN ${ACTIVE} LIMIT 1`).get(job.project, job.id);
+        if (newer) return;
+        if (project?.policy === job.policy && job.attempt < MAX_ATTEMPTS) this.requeue(job);
+        else this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} is waiting: the project was busy ${MAX_ATTEMPTS} times in a row, so it is not being tried again by itself. Nothing is wrong with the change. Details: /builds in Watchpost.`);
+    }
+    notifyProblem(job, status, error) {
         if (job.kind === 'change') this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
     }
     requirePolicy(project, job) {
@@ -477,7 +506,10 @@ class BuildManager {
                 this.db.prepare("UPDATE jobs SET status='queued',phase='waiting for complete checks' WHERE id=?").run(job.id);
                 this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE project=? AND status='queued' AND kind='change' AND id<>?").run(now(), job.project, job.id);
             }).immediate();
-        } catch (error) { this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message); }
+        } catch (error) {
+            if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
+            else this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
+        }
         return true;
     }
 
@@ -500,7 +532,10 @@ class BuildManager {
                 if (failed.length) this.fail(job, project, 'full', failed);
                 else await this.promote(job, project);
             }
-        } catch (error) { this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message); }
+        } catch (error) {
+            if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
+            else this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
+        }
         this.prune(job.project);
         return true;
     }
@@ -525,6 +560,8 @@ class BuildManager {
             for (const step of project.deploy) {
                 const outcome = await this.command(job, 'deploy', step, 1, job.snapshot, 'full', true);
                 if (outcome.result === 'lock_busy') throw new Interrupted('Another build worker still holds this lane');
+                // The project's own script refused for now and restarted nothing, so trying again is safe.
+                if (outcome.result === 'busy') throw new Busy(`${step.name}: the project was busy; it is not live yet, trying again later`);
                 if (outcome.result !== 'passed') {
                     const error = `going live failed: ${step.name} (${outcome.result}${outcome.detail.length ? `: ${outcome.detail.slice(0, 8).join(', ')}` : ''})`;
                     this.finish(job.id, 'failed', error, 'all checks passed; the release step itself failed');

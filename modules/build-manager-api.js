@@ -21,11 +21,11 @@ function submissionError(req) {
     if (!req.is('application/json')) return 'Submission requires application/json';
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Submission must be an object';
-    const allowed = new Set(['project', 'sha', 'terminal']);
-    if (Object.keys(body).some(key => !allowed.has(key))) return 'Only project, sha and terminal are accepted';
+    const allowed = new Set(['project', 'sha', 'terminal', 'agent', 'title']);
+    if (Object.keys(body).some(key => !allowed.has(key))) return 'Only project, sha, terminal, agent and title are accepted';
     if (typeof body.project !== 'string' || typeof body.sha !== 'string' ||
-        (body.terminal !== undefined && typeof body.terminal !== 'string')) {
-        return 'Project and commit are required; terminal must be text';
+        ['terminal', 'agent', 'title'].some(key => body[key] !== undefined && typeof body[key] !== 'string')) {
+        return 'Project and commit are required; terminal, agent and title must be text';
     }
     return null;
 }
@@ -45,6 +45,16 @@ function mountBuildManagerRoutes(app, manager) {
                 retryCommand: `${process.execPath} ${path.resolve(__dirname, '..', 'bin', 'watchpost-build')} retry` }));
         } catch (err) {
             return res.status(500).json({ error: err.message });
+        }
+    });
+    // "Try again" on the Releases page: repeats the checks of one failed change (the manager refuses anything else).
+    app.post('/api/builds/:id/retry', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        if (!/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ error: 'A check run number is required' });
+        try {
+            return res.status(202).json(manager.retry(Number(req.params.id)));
+        } catch (err) {
+            return res.status(409).json({ error: err.message });
         }
     });
     app.post('/api/builds', (req, res) => {

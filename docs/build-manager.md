@@ -186,7 +186,11 @@ Run on 2026-11-10 against this machine.
   2. One terminal adds an unlisted hook, another saves an unrelated note after it: the first is failed and named
      as the first failing change within the quick check (under a second of checks), the second is told "not by
      your change" with the breaking change and its terminal, and the old version stays live.
-  3. to 5. (repair outside `desk_home/` goes live; a finished run goes live although a newer change arrived; a
-     hidden break is bisected) were still running when this note was written, because each needs the full core
-     suite, which took about 10 minutes per run beside a real Desk release instead of one. The same three
-     behaviours are covered by the manager tests above. The final result is appended below when the run ends.
+  3. A repair saved outside `desk_home/` goes live (419 s, almost all of it the core suite).
+  4. A version that finished its complete checks goes live although a newer change arrived meanwhile; the newer
+     one follows.
+  5. A break that only the complete checks see, buried under three later changes: the newest change fails with
+     the test named (`test_deliberately_red`), the first answer is "one of 4 changes … narrowing down", and
+     after two helper runs the answer is "broken earlier by <that change>; not caused by this change"; the
+     terminal that saved the break is told it is blocking every later release.
+  Rerun in full on 2026-11-10 15:15-15:55 on a copy of Desk commit `6b1becee`: "all five steps held".

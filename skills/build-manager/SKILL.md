@@ -1,0 +1,40 @@
+---
+name: build-manager
+description: Use when you save (commit) a change in a project whose releases go through the Watchpost build manager (today Freelance Desk), when you are told "your change broke the release" or "blocked, not by your change", when you want to know whether your change is live, or before running any test-and-release or restart script by hand in such a project.
+---
+
+# Releases go through the Watchpost build manager
+
+One build manager inside Watchpost (port 6010) tests every saved change of a project, one exact version at a
+time, and puts it live. You never release by hand.
+
+## What you do
+
+1. **Save your change** on the project's released line. That is the whole release step. Do not run the
+   project's test-and-release script, do not restart the app, do not start a second run "to be sure".
+2. **Name yourself and the change** in the saved message, each on its own line:
+   - `Agent: <your name, as Noam knows you>` (for example `Agent: Desk day plan agent`)
+   - `Title: <3-5 everyday words>` (for example `Title: Day plan at any hour`)
+   Noam reads these on the Releases page. No technical words in the title.
+3. **Read what the manager tells you** before you say a change is live:
+   `curl -fsS "http://127.0.0.1:6010/api/builds/inbox?terminal=$TERMFLEET_PANE_ID&ack=1"`
+   or the Releases page, `http://localhost:6010/builds`. Live means the card is in "Live today".
+
+## What its messages mean
+
+| Message | What you do |
+|---|---|
+| "your change … broke …" | Fix it and save again. The failing tests are named in the message. |
+| "blocked, and not by your change … it broke at X" | Leave your change alone. The owner of X was told once. Do not "fix" X unless Noam asks. |
+| "failed at … one of N recent changes broke it; working out which" | Wait; the manager is narrowing it down and will write again. |
+| "is waiting: the project was busy" | Nothing is wrong with your change. The next saved change, or "Try again" on its card, moves it. |
+| "passed every check but did not go live" | The release step itself failed; the old version is still running. Report it, do not retry by hand. |
+
+## Rules
+
+- "Tests passed on my side" is not "live". Only the Releases page or the project's release record says live.
+- Never edit the manager's project list or another project's release scripts to get a change through.
+- A project is on this path only if it is registered: `curl -fsS http://127.0.0.1:6010/api/builds` lists them
+  (`mode: release`). For any other project, its own release rules still apply.
+- Adding a project: `docs/build-manager-add-a-project.md` in the Watchpost repository. The switch of a project
+  needs Noam's yes for that project.
