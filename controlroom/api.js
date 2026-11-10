@@ -518,10 +518,14 @@ function safeJSONStringify(value) {
     }
 }
 
+let projectListCache = null;
+
 function getProjectNameFromCwd(cwd) {
     if (!cwd) return 'unknown';
 
-    const projectData = readJSON(PROJECTS_FILE, []);
+    // Called once per transcript row: reading the project list from disk each time kept a core busy (10.11.2026).
+    if (!projectListCache || Date.now() - projectListCache.at > 5000) projectListCache = { at: Date.now(), data: readJSON(PROJECTS_FILE, []) };
+    const projectData = projectListCache.data;
     const projects = Array.isArray(projectData)
         ? projectData
         : Array.isArray(projectData?.projects)
@@ -601,32 +605,37 @@ function listClaudeSessionFiles(days) {
     return files;
 }
 
+// Transcripts are append-only and large: parse each one again only when it changed, and keep only the assistant
+// rows that carry tool calls (re-reading every transcript on every changelog request kept a core busy, 10.11.2026).
+const claudeRowCache = new Map();
+function claudeToolRows(filePath) {
+    let stat;
+    try { stat = fs.statSync(filePath); } catch { claudeRowCache.delete(filePath); return []; }
+    const cached = claudeRowCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.rows;
+    let content = '';
+    try { content = fs.readFileSync(filePath, 'utf8'); } catch { return []; }
+    const rows = [];
+    for (const line of content.split('\n')) {
+        if (!line.includes('"tool_use"')) continue;
+        let row;
+        try { row = JSON.parse(line.trim()); } catch { continue; }
+        if (row?.type !== 'assistant' || !Array.isArray(row?.message?.content)) continue;
+        const content = row.message.content.filter(item => item?.type === 'tool_use' && item?.name);
+        if (!content.length) continue;
+        rows.push({ type: row.type, timestamp: row.timestamp, cwd: row.cwd, sessionId: row.sessionId, slug: row.slug, gitBranch: row.gitBranch, message: { content } });
+    }
+    claudeRowCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, rows });
+    return rows;
+}
+
 function readLiveClaudeEntries(days, projectFilter) {
     const cutoffIso = new Date(Date.now() - (days * 24 * 60 * 60 * 1000)).toISOString();
     const entries = [];
     const seen = new Set();
 
     for (const filePath of listClaudeSessionFiles(days)) {
-        let content = '';
-        try {
-            content = fs.readFileSync(filePath, 'utf8');
-        } catch {
-            continue;
-        }
-
-        for (const line of content.split('\n')) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-
-            let row;
-            try {
-                row = JSON.parse(trimmed);
-            } catch {
-                continue;
-            }
-
-            if (row?.type !== 'assistant' || !Array.isArray(row?.message?.content)) continue;
-
+        for (const row of claudeToolRows(filePath)) {
             const ts = row.timestamp || '';
             if (!ts || ts < cutoffIso) continue;
 

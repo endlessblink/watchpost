@@ -91,6 +91,17 @@
         .now b { color: var(--text); font-weight: 500; }
 
         .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 26px; align-items: start; }
+        .planned { background: var(--surface); border-radius: 16px; padding: 16px 18px; margin-top: 22px; }
+        .planned h3.pl { color: #8FB4E0; margin: 0 0 12px; }
+        .p-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .p-chip { font: inherit; font-size: 13.5px; font-weight: 500; color: var(--text-2); background: var(--card); border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; transition: color .18s, box-shadow .18s; }
+        .p-chip b { color: #8FB4E0; font-weight: 600; }
+        .p-chip:hover { color: var(--text); }
+        .p-chip[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 0 0 1.5px #8FB4E0; }
+        .p-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .p-items { columns: 3 260px; column-gap: 28px; margin: 14px 0 2px; padding-left: 18px; color: var(--text); font-size: 13.5px; }
+        .p-items li { break-inside: avoid; margin: 0 0 5px; }
+        .p-items li::marker { color: var(--text-3); }
         h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
         h3 em { font-style: normal; font-weight: 400; color: var(--text-3); }
         .card { background: var(--surface); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
@@ -364,6 +375,27 @@
         if (plan.synced) box.append(el('div', 'synced', `Plan as of ${plan.synced.slice(11)}`));
         return box;
     }
+    // Everything in the plan not built yet, on top of the board: one chip per lane, its items listed below
+    // (Noam 10.11: "another row for the entire planned lane", picked the row on top).
+    const plannedLane = new Map();   // project -> lane key whose items are listed
+    function plannedRow(plan, projectId) {
+        const lanes = plan.lanes.filter(lane => lane.open).sort((a, b) => b.open - a.open);
+        const box = el('div', 'planned');
+        const title = el('h3', 'pl'); title.append(icon('ring'), 'Planned, not built yet', el('em', '', String(plan.total.open))); box.append(title);
+        if (!lanes.length) { box.append(el('div', 'none-yet', 'Everything in the plan is built or being built.')); return box; }
+        const pick = lanes.find(lane => lane.key === plannedLane.get(projectId)) || lanes[0];
+        const chips = el('div', 'p-chips');
+        for (const lane of lanes) {
+            const chip = el('button', 'p-chip'); chip.type = 'button'; chip.setAttribute('aria-pressed', String(lane === pick));
+            chip.append(lane.name, el('b', '', String(lane.open)));
+            chip.addEventListener('click', () => { plannedLane.set(projectId, lane.key); render(last); });
+            chips.append(chip);
+        }
+        const list = el('ul', 'p-items');
+        for (const name of pick.items?.open || []) list.append(el('li', '', name));
+        box.append(chips, list);
+        return box;
+    }
     const tabOf = new Map();         // project -> 'releases' | 'plan', kept across refreshes
     try { for (const [id, tab] of Object.entries(JSON.parse(localStorage.getItem('releases-tab') || '{}'))) tabOf.set(id, tab); } catch { /* no storage: starts on Releases */ }
 
@@ -410,6 +442,7 @@
                 if (shown === 'plan') { section.append(planView(project.plan, project.id)); root.append(section); continue; }
             }
 
+            if (project.plan) section.append(plannedRow(project.plan, project.id));
             const board = el('div', 'board');
             board.append(column('Stuck', 'alert', 'bad', stuck, 'Nothing is stuck.'));
             board.append(column('Being built', 'pen', 'wk', building, 'No agent has said what it is working on.'));
