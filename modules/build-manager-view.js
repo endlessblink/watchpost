@@ -312,6 +312,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
     // The plan and the releases are one story: a change names its plan item, so its card names the lane, and the
     // lane lists what went live, is being tested or is stuck today (Noam 10.11: "They show completly diffrent hings").
     const plan = readPlan(setting.plan, setting.laneNames);
+    const laneNames = {};
     if (plan) {
         const sameDay = value => value && new Date(value).toDateString() === new Date(tools.now()).toDateString();
         const today = new Map();
@@ -325,6 +326,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
             today.get(key).push({ name: work.name, state, at: work.liveAt, minutesLeft: work.progress ? work.progress.minutesLeft : null });
         }
         for (const lane of plan.lanes) lane.today = today.get(lane.key) || [];
+        Object.assign(laneNames, plan.names);
         delete plan.names;
     }
 
@@ -343,6 +345,8 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
     const liveTitle = liveChange ? liveChange.what : liveSha && repo ? parseMessage(reader.message(repo, liveSha)).what : '';
     return {
         id: project.id, title: setting.title || pretty(project.id),
+        building: (tools.working || []).map(row => ({ key: `working ${row.agent}`, name: row.title, by: row.agent, startedAt: row.started_at,
+            lane: plan ? laneNames[(row.plan || '').split('.')[0]] || '' : '' })),
         role: project.mode === 'release' ? 'Every change here goes live through this page.' : 'Watchpost checks every saved change here. The project still puts changes live by itself.',
         headline, liveNow: liveTitle ? { title: liveTitle, name: shortName(liveTitle), at: liveAt } : null,
         plan,
@@ -358,7 +362,7 @@ function buildView({ status, projects = new Map(), settings = { projects: {} }, 
         const setting = settings.projects[project.id] || {};
         // A practice copy is a rehearsal of the manager itself, not a project of his: it stays off the page.
         if (setting.practice ?? /-sandbox$/.test(project.id)) { practice += 1; continue; }
-        shown.push(buildProject(project, jobs.filter(job => job.project === project.id), setting, projects.get(project.id), reader, { now, retryCommand, agentName }));
+        shown.push(buildProject(project, jobs.filter(job => job.project === project.id), setting, projects.get(project.id), reader, { now, retryCommand, agentName, working: (status.working || []).filter(row => row.project === project.id) }));
     }
     return { projects: shown, practiceHidden: practice };
 }

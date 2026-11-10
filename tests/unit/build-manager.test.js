@@ -428,6 +428,24 @@ describe('persistent exact-revision queue', () => {
         expect(manager.workerCommand({ INVOCATION_ID: 'abc', WATCHPOST_BUILD_WORKER_INLINE: '1' })).toEqual(plain);
     });
 
+    it('shows what an agent says it is working on until its change is saved, it takes it back, or two quiet hours pass', async () => {
+        const row = manager.working({ project: 'demo', agent: ' Desk goal agent ', title: 'Quick messages, one answer', plan: '8.131' });
+        expect(row).toMatchObject({ project: 'demo', agent: 'Desk goal agent', title: 'Quick messages, one answer', plan: '8.131' });
+        manager.working({ project: 'demo', agent: 'Desk goal agent', title: 'Quick messages, one answer' });
+        expect(manager.status().working.map(w => [w.agent, w.title, w.started_at === row.started_at])).toEqual([['Desk goal agent', 'Quick messages, one answer', true]]);
+        manager.working({ project: 'demo', agent: 'Second agent', title: 'Other work' });
+        writeFileSync(join(repo, 'value'), 'good'); git('add', '-f', '--', 'value');
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'A change.\n\nAgent: Desk goal agent\nTitle: Quick messages');
+        manager.submit({ project: 'demo', sha: git('rev-parse', 'HEAD') });
+        expect(manager.status().working.map(w => w.agent)).toEqual(['Second agent']);
+        expect(manager.working({ project: 'demo', agent: 'Second agent', done: true })).toMatchObject({ working: false });
+        manager.working({ project: 'demo', agent: 'Old agent', title: 'Forgotten' });
+        manager.db.prepare('UPDATE working SET seen_at=?').run(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
+        expect(manager.status().working).toEqual([]);
+        for (const bad of [{ project: 'nope', agent: 'A', title: 'T' }, { project: 'demo', agent: '', title: 'T' }, { project: 'demo', agent: 'A', title: '' },
+            { project: 'demo', agent: 'A', title: '<b>T</b>' }, { project: 'demo', agent: 'A', title: 'T', plan: 'eight' }]) expect(() => manager.working(bad)).toThrow();
+    });
+
     it('bases the quick-check choice on everything saved since the last submitted state', () => {
         const project = manager.projects.get('demo');
         project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];

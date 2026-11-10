@@ -113,6 +113,9 @@ class BuildManager {
                 id INTEGER PRIMARY KEY, job INTEGER NOT NULL, terminal TEXT NOT NULL, kind TEXT NOT NULL,
                 message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
                 error TEXT NOT NULL DEFAULT '', read_at TEXT, created_at TEXT NOT NULL, UNIQUE(job,terminal,kind));
+            CREATE TABLE IF NOT EXISTS working (
+                project TEXT NOT NULL, agent TEXT NOT NULL, title TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '',
+                started_at TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY(project,agent));
         `);
         // Server, worker and CLI open the same file at once: add columns under one write lock.
         this.db.transaction(() => {
@@ -143,6 +146,9 @@ class BuildManager {
         const tip = git(project.repo, 'rev-parse', '--verify', `${project.branch || 'HEAD'}^{commit}`);
         if (sha !== tip && !ancestor(project.repo, sha, tip)) throw new Error('This change is not on the released line of the project');
         const subject = git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120);
+        // What an agent said it was working on ends when its change is saved: from here the change itself is shown.
+        const author = agent || (git(project.repo, 'log', '-1', '--format=%B', sha).match(/^Agent:\s*(\S.*)$/mi) || [])[1] || '';
+        if (author) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(id, author.trim());
         return this.db.transaction(() => {
             const existing = this.latestChange(id, sha, project.policy);
             if (existing) {
@@ -218,8 +224,28 @@ class BuildManager {
         try { return JSON.parse(fs.readFileSync(path.join(this.stateDir, id, 'live.json'), 'utf8')); }
         catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     }
+    // Work in progress, before anything is saved (Noam 10.11: "it was empty on the moving" ... "I want it to always be
+    // visible"). One line per agent and project; a new title replaces the old one; quiet for two hours means it is gone.
+    working({ project: id, agent = '', title = '', plan = '', done = false }) {
+        if (!this.projects.has(id)) throw new Error('A registered project is required');
+        if (!label(agent, 80) || !agent.trim()) throw new Error('The agent name is required (plain text, up to 80 characters)');
+        agent = agent.trim();
+        if (done === true) { this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(id, agent); return { project: id, agent, working: false }; }
+        if (!label(title, 60) || !title.trim()) throw new Error('A short title is required (plain text, up to 60 characters)');
+        if (typeof plan !== 'string' || (plan && !/^\d{1,4}(\.\d{1,5}){0,3}$/.test(plan))) throw new Error('The plan item must look like 8.131');
+        title = title.trim();
+        this.db.prepare(`INSERT INTO working(project,agent,title,plan,started_at,seen_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(project,agent) DO UPDATE SET started_at=CASE WHEN title=excluded.title THEN started_at ELSE excluded.started_at END,
+                title=excluded.title, plan=excluded.plan, seen_at=excluded.seen_at`).run(id, agent, title, plan, now(), now());
+        return this.db.prepare('SELECT * FROM working WHERE project=? AND agent=?').get(id, agent);
+    }
+    nowWorking() {
+        this.db.prepare('DELETE FROM working WHERE seen_at < ?').run(new Date(Date.now() - 2 * 3600 * 1000).toISOString());
+        return this.db.prepare('SELECT * FROM working ORDER BY started_at').all();
+    }
+
     status() {
-        return { mode: [...this.projects.values()].some(p => p.mode === 'release') ? 'release' : 'sandbox',
+        return { working: this.nowWorking(), mode: [...this.projects.values()].some(p => p.mode === 'release') ? 'release' : 'sandbox',
             projects: [...this.projects.values()].map(p => ({ id: p.id, mode: p.mode, latest: this.latestSha(p.id), live: this.live(p.id) })),
             jobs: this.db.prepare('SELECT * FROM jobs ORDER BY id DESC LIMIT 100').all().map(job => {
                 const notifications = this.db.prepare('SELECT terminal,kind,message,status,attempts,error,read_at FROM outbox WHERE job=? ORDER BY id').all(job.id);

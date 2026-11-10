@@ -86,6 +86,10 @@ describe('the Releases view', () => {
         expect(cards.map(card => [card.name, card.lane || ''])).toEqual([['Stuck one', 'Leads backlog'], ['Testing one', 'Picture'], ['Live one', 'Picture'], ['No plan item here', '']]);
         expect(tied.plan.lanes.map(lane => [lane.name, lane.today.map(t => `${t.name}:${t.state}`)])).toEqual([['Leads backlog', ['Stuck one:stuck']], ['Picture', ['Testing one:testing', 'Live one:live']]]);
         expect(tied.plan.names).toBeUndefined();
+        // work an agent announced before saving anything is shown too, with its lane
+        const announced = buildView({ ...base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file, laneNames: { 8: 'Picture' } } } } }),
+            status: { projects: [{ id: 'freelance-desk-watch', mode: 'sandbox', live: null }], jobs: [], working: [{ project: 'freelance-desk-watch', agent: 'Desk goal agent', title: 'Quick messages', plan: '8.2', started_at: '2026-11-10T10:00:00.000Z' }, { project: 'other', agent: 'X', title: 'Y', plan: '', started_at: '2026-11-10T10:00:00.000Z' }] } }).projects[0];
+        expect(announced.building).toEqual([{ key: 'working Desk goal agent', name: 'Quick messages', by: 'Desk goal agent', startedAt: '2026-11-10T10:00:00.000Z', lane: 'Picture' }]);
         expect(buildView(base([job(2, 'b', 'passed')])).projects[0].plan).toBeNull();
     });
 

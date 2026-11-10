@@ -10,6 +10,11 @@ time, and puts it live. You never release by hand.
 
 ## What you do
 
+0. **Say what you are working on, the moment you start** (Noam watches the Releases board and wants work visible
+   before it is saved). One call; repeat it when you move to something else:
+   `curl -fsS -m 8 -H 'Content-Type: application/json' -d '{"project":"<project id>","agent":"<your name>","title":"<3-5 everyday words>","plan":"<plan item, e.g. 8.131>"}' http://127.0.0.1:6010/api/builds/working`
+   It disappears by itself when your change is saved with the same `Agent:` name, or after two quiet hours. If you
+   stop without saving, take it back: the same call with `"done":true` instead of title and plan.
 1. **Save your change** on the project's released line. That is the whole release step. Do not run the
    project's test-and-release script, do not restart the app, do not start a second run "to be sure".
 2. **Name yourself and the change** in the saved message, each on its own line:

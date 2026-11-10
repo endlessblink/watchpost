@@ -10,6 +10,8 @@ try {
         else if (command === 'retry-notice' && /^\d+$/.test(project)) console.log(JSON.stringify(manager.retryNotice(Number(project)), null, 2));
         else if (command === 'inbox') console.log(JSON.stringify(manager.inbox(project, { ack: sha === '--ack' }), null, 2));
         else if (command === 'submit') console.log(JSON.stringify(manager.submit({ project, sha, terminal, agent, title }), null, 2));
-        else throw new Error('Usage: node bin/watchpost-build status | submit PROJECT FULL_SHA [TERMINAL] [AGENT NAME] [SHORT TITLE] | retry JOB | retry-notice JOB | inbox TERMINAL [--ack]');
+        else if (command === 'working') console.log(JSON.stringify(manager.working({ project, agent: sha, title: terminal, plan: agent }), null, 2));
+        else if (command === 'working-done') console.log(JSON.stringify(manager.working({ project, agent: sha, done: true }), null, 2));
+        else throw new Error('Usage: node bin/watchpost-build working PROJECT "AGENT NAME" "SHORT TITLE" [PLAN ITEM] | working-done PROJECT "AGENT NAME" | status | submit PROJECT FULL_SHA [TERMINAL] [AGENT NAME] [SHORT TITLE] | retry JOB | retry-notice JOB | inbox TERMINAL [--ack]');
     } finally { manager.close(); }
 } catch (error) { console.error(error.message); process.exitCode = 1; }

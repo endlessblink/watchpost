@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { buildView, loadSettings, agentNamer } = require('./build-manager-view');
 
-function submissionError(req) {
+function submissionError(req, working = false) {
     if (!['127.0.0.1', 'localhost', '::1', '[::1]', 'endlessblink.tail07658e.ts.net'].includes(req.hostname)) return 'Unrecognized Watchpost host';
     if (req.get('Sec-Fetch-Site') === 'cross-site') return 'Cross-site submissions are not allowed';
     const origin = req.get('Origin');
@@ -21,6 +21,13 @@ function submissionError(req) {
     if (!req.is('application/json')) return 'Submission requires application/json';
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Submission must be an object';
+    if (working) {
+        const fields = new Set(['project', 'agent', 'title', 'plan', 'done']);
+        if (Object.keys(body).some(key => !fields.has(key))) return 'Only project, agent, title, plan and done are accepted';
+        if (['project', 'agent'].some(key => typeof body[key] !== 'string') || ['title', 'plan'].some(key => body[key] !== undefined && typeof body[key] !== 'string') ||
+            (body.done !== undefined && typeof body.done !== 'boolean')) return 'Project and agent are required; title and plan must be text';
+        return null;
+    }
     const allowed = new Set(['project', 'sha', 'terminal', 'agent', 'title']);
     if (Object.keys(body).some(key => !allowed.has(key))) return 'Only project, sha, terminal, agent and title are accepted';
     if (typeof body.project !== 'string' || typeof body.sha !== 'string' ||
@@ -66,6 +73,14 @@ function mountBuildManagerRoutes(app, manager) {
         } catch (err) {
             return res.status(400).json({ error: err.message });
         }
+    });
+    // An agent says what it is working on, before anything is saved; { done: true } takes it back.
+    app.post('/api/builds/working', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const error = submissionError(req, true);
+        if (error) return res.status(400).json({ error });
+        try { return res.status(202).json(manager.working(req.body)); }
+        catch (err) { return res.status(400).json({ error: err.message }); }
     });
     // A terminal reads its own messages here (its hook, or a person); ack=1 marks them read.
     app.get('/api/builds/inbox', (req, res) => {

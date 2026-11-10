@@ -15,7 +15,7 @@
         * { box-sizing: border-box; }
         html, body { height: auto; }
         body { background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 15px; line-height: 1.4; margin: 0; }
-        .page { max-width: 1080px; margin: 0 auto; padding: 32px 32px 80px; }
+        .page { max-width: 1240px; margin: 0 auto; padding: 32px 32px 80px; }
         .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
         .back { color: var(--text-3); font-size: 13.5px; }
         .back:hover { color: var(--text); }
@@ -69,6 +69,8 @@
         .lane-items li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; overflow-wrap: anywhere; }
         .lane-items .ic { width: 15px; height: 15px; margin-top: 3px; }
         @media (max-width: 700px) { .lane-items { grid-template-columns: 1fr; } }
+        .wk { color: #B9A3E3; }
+        @media (max-width: 1000px) and (min-width: 701px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .lanes-done { color: var(--text-2); font-size: 13.5px; display: flex; gap: 8px; align-items: center; padding: 13px 0; }
         .lanes-done .ic { width: 15px; height: 15px; color: var(--done); }
         .synced { color: var(--text-3); font-size: 12.5px; margin-top: 14px; }
@@ -88,7 +90,7 @@
         .now .ic { width: 15px; height: 15px; color: var(--done); }
         .now b { color: var(--text); font-weight: 500; }
 
-        .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; align-items: start; }
+        .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 26px; align-items: start; }
         h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
         h3 em { font-style: normal; font-weight: 400; color: var(--text-3); }
         .card { background: var(--surface); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
@@ -147,6 +149,7 @@
     <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></symbol>
     <symbol id="eye" viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12s-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.600"/></symbol>
     <symbol id="ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+    <symbol id="pen" viewBox="0 0 24 24"><path d="M4 20h4l10.500-10.500a2.100 2.100 0 00-3-3L5 17v3z"/><path d="M13.500 6.500l3 3"/></symbol>
     <symbol id="lines" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></symbol>
 </svg>
 <div class="page">
@@ -280,11 +283,21 @@
         return box;
     }
 
+    // Work an agent says it is doing, before anything is saved.
+    function buildingCard(work) {
+        const box = el('article', 'card');
+        box.append(el('div', 'name', work.name), agent(work.by));
+        if (work.lane) { const tag = el('div', 'lane-tag'); tag.title = 'Its place in the plan'; tag.append(icon('lines'), work.lane); box.append(tag); }
+        const foot = el('div', 'foot'); const mark = el('b', 'wk'); mark.append(icon('pen'), 'Being built');
+        foot.append(mark, el('span', '', `started ${ago(work.startedAt)}`));
+        box.append(foot);
+        return box;
+    }
     function column(title, iconName, tone, works, emptyText) {
         const col = el('section', 'col');
         const head = el('h3', tone); head.append(icon(iconName), title, el('em', '', works.length));
         col.append(head);
-        for (const work of works) col.append(card(work));
+        for (const work of works) col.append(work.startedAt ? buildingCard(work) : card(work));
         if (!works.length) col.append(el('div', 'none-yet', emptyText));
         return col;
     }
@@ -365,9 +378,10 @@
             const section = el('section', 'project');
 
             const head = el('div', 'head');
+            const building = project.building || [];
             const title = el('h2', stuck.length ? 'bad' : moving.length ? 'go' : 'ok'); title.append(el('i'), el('span', '', project.title));
             const tally = el('div', 'tally');
-            for (const [count, word, name, tone] of [[stuck.length, 'stuck', 'alert', 'bad'], [moving.length, 'moving', 'loop', 'go'], [today.length, 'live today', 'check', 'ok']]) {
+            for (const [count, word, name, tone] of [[stuck.length, 'stuck', 'alert', 'bad'], [building.length, 'being built', 'pen', 'wk'], [moving.length, 'testing', 'loop', 'go'], [today.length, 'live today', 'check', 'ok']]) {
                 const pill = el('div', `pill ${count ? tone : 'zero'}`); pill.append(icon(name), String(count), el('small', '', word));
                 tally.append(pill);
             }
@@ -382,7 +396,7 @@
             if (project.plan) {
                 const tabs = el('div', 'tabs'); tabs.setAttribute('role', 'tablist');
                 const shown = tabOf.get(project.id) === 'plan' ? 'plan' : 'releases';
-                for (const [id, word, note] of [['releases', 'Releases', stuck.length ? `${stuck.length} stuck` : moving.length ? `${moving.length} moving` : ''], ['plan', 'Plan', `${project.plan.items} items`]]) {
+                for (const [id, word, note] of [['releases', 'Releases', stuck.length ? `${stuck.length} stuck` : moving.length ? `${moving.length} testing` : building.length ? `${building.length} being built` : ''], ['plan', 'Plan', `${project.plan.items} items`]]) {
                     const tab = el('button', 'tab'); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(shown === id));
                     tab.append(word); if (note) tab.append(el('small', '', note));
                     tab.addEventListener('click', () => {
@@ -398,7 +412,8 @@
 
             const board = el('div', 'board');
             board.append(column('Stuck', 'alert', 'bad', stuck, 'Nothing is stuck.'));
-            board.append(column('Moving', 'loop', 'go', moving, 'Nothing is being tested.'));
+            board.append(column('Being built', 'pen', 'wk', building, 'No agent has said what it is working on.'));
+            board.append(column('Testing', 'loop', 'go', moving, 'Nothing is being tested.'));
             const liveColumn = column('Live today', 'check', 'ok', older.has(project.id) ? live : today, 'Nothing went live today yet.');
             if (earlier.length && !older.has(project.id)) {
                 const show = el('button', 'older', `Show ${earlier.length} earlier`); show.type = 'button';
