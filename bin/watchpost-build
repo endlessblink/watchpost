@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+'use strict';
+const { BuildManager } = require('../modules/build-manager');
+try {
+    const manager = new BuildManager({ stateDir: process.env.WATCHPOST_BUILD_STATE });
+    try {
+        const [command, project, sha, terminal = ''] = process.argv.slice(2);
+        if (command === 'status') console.log(JSON.stringify(manager.status(), null, 2));
+        else if (command === 'retry' && /^\d+$/.test(project)) console.log(JSON.stringify(manager.retry(Number(project)), null, 2));
+        else if (command === 'retry-notice' && /^\d+$/.test(project)) console.log(JSON.stringify(manager.retryNotice(Number(project)), null, 2));
+        else if (command === 'submit') console.log(JSON.stringify(manager.submit({ project, sha, terminal }), null, 2));
+        else throw new Error('Usage: node bin/watchpost-build status | submit PROJECT FULL_SHA [TERMINAL] | retry JOB | retry-notice JOB');
+    } finally { manager.close(); }
+} catch (error) { console.error(error.message); process.exitCode = 1; }

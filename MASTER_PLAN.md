@@ -640,3 +640,20 @@ Make `watchpost tui` work with any project that has a `MASTER_PLAN.md` by parsin
 | ID           | Title                                  | Priority | Status |
 | ------------ | -------------------------------------- | -------- | ------ |
 | ~~TASK-000~~ | Initial import from flow-state subtree | P0       | DONE   |
+
+
+### FEATURE-1: One reliable build manager for ordered project releases (🔄 IN PROGRESS)
+
+**Priority**: High
+**Status**: In Progress
+**Lane**: Build manager
+
+Owner request 2026-11-10: investigate Desk release races and proven queues; design and implement a persistent single-owner exact-commit build manager inside Watchpost. Prove only on an isolated Desk copy. Include tests, status view, attribution and terminal notification; hand cut-over plan to Desk owner and Noam. Never change Desk source/hooks or live runtime.
+
+#### Build manager evidence and next gate
+
+- Design, primary-source research, operator commands and owner cut-over plan: [docs/build-manager.md](docs/build-manager.md).
+- Implemented persistent queue, exact snapshots, serialized worker/watchdog, quick/full checks, ancestry ordering, coalescing, explicit retries, attribution, notification outbox, API and Builds view.
+- Verified: 49 focused tests, real copied-Desk pass/fail/pass, desktop/mobile and main-tab browser checks; local and private access plus 29 VPS services survived Watchpost restart. Three unrelated full-suite failures remain documented.
+- State: **manual_action_required** for recipient delivery. TermFleet rejected the sender identity and the original Desk owner connection; no notification or owner handoff is claimed delivered. Restore/reopen the authenticated Desk owner terminal, then retry notification, send the cut-over note and verify receipt.
+- Production Desk, its hooks and release triggers are untouched. Full Desk suite, production promotion, ten-minute target and all-project enforcement remain owner cut-over gates.

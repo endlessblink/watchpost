@@ -21,3 +21,6 @@ local/
 
 # Per-project task databases
 .watchpost/
+
+# Private development and acceptance copies
+.worktrees/

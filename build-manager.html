@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Build manager · Watchpost</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10151d; color: #e8edf5; }
+        * { box-sizing: border-box; }
+        body { max-width: 1120px; margin: auto; padding: 36px 24px; }
+        a { color: #a6c8ff; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+        h1 { margin-bottom: 8px; font-size: 30px; }
+        h2 { font-size: 20px; margin-top: 32px; }
+        h3 { font-size: 17px; margin: 0 0 12px; overflow-wrap: anywhere; }
+        p { line-height: 1.55; }
+        .notice { border-left: 3px solid #d6b66d; color: #e8d29c; padding: 10px 16px; background: #24231f; }
+        #connection, .muted { color: #a5b2c6; }
+        #projects { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+        article { border: 1px solid #2c3748; border-radius: 10px; background: #171e29; padding: 20px; margin: 12px 0; }
+        #projects article { margin: 0; }
+        dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 18px; margin: 0; font-size: 14px; }
+        dt { color: #a5b2c6; }
+        dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .status { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #26354c; margin: 0 0 16px; font-size: 13px; }
+        .failed, .interrupted { background: #522e37; color: #ffc3ca; }
+        .passed { background: #203f33; color: #bbf0cf; }
+        button { background: #24334a; border: 1px solid #4b6388; border-radius: 6px; color: inherit; padding: 12px 16px; cursor: pointer; }
+        button:focus-visible, a:focus-visible { outline: 2px solid #a6c8ff; outline-offset: 4px; }
+        @media (max-width: 520px) { body { padding: 20px 16px; } header { align-items: start; } h1 { font-size: 25px; } dl { grid-template-columns: 85px minmax(0, 1fr); gap: 10px; } }
+    </style>
+</head>
+<body>
+    <a href="/">← Watchpost</a>
+    <header><div><h1>Build manager</h1><p class="muted">One saved version at a time, with a record of every check.</p></div><button id="refresh" type="button">Refresh</button></header>
+    <p class="notice">Sandbox only — Desk production is unchanged</p>
+    <p id="connection" role="status" aria-live="polite">Loading saved build status…</p>
+    <h2>Projects</h2>
+    <div id="projects"></div>
+    <h2>Build history</h2>
+    <div id="jobs"></div>
+    <script>
+        'use strict';
+        const projects = document.getElementById('projects');
+        const jobs = document.getElementById('jobs');
+        const connection = document.getElementById('connection');
+        let loading = false;
+
+        function text(value) {
+            if (value === null || value === undefined || value === '') return '—';
+            return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
+        }
+
+        function node(tag, content, className) {
+            const element = document.createElement(tag);
+            if (content !== undefined) element.textContent = text(content);
+            if (className) element.className = className;
+            return element;
+        }
+
+        function details(rows) {
+            const list = node('dl');
+            for (const [label, value] of rows) {
+                list.append(node('dt', label), node('dd', value));
+            }
+            return list;
+        }
+
+        function render(data) {
+            projects.replaceChildren();
+            jobs.replaceChildren();
+            for (const project of data.projects || []) {
+                const card = node('article');
+                card.append(node('h3', project.id), details([
+                    ['Latest saved', project.latest], ['Sandbox live', project.live?.sha], ['Checked', project.live?.at]
+                ]));
+                projects.append(card);
+            }
+            if (!projects.childElementCount) projects.append(node('p', 'No sandbox projects are registered yet.', 'muted'));
+            for (const job of [...(data.jobs || [])].reverse()) {
+                const card = node('article');
+                card.append(node('h3', `${job.project} · Build ${job.id}`), node('span', job.status, `status ${job.status}`), details([
+                    ['Exact commit', job.sha], ['Current step', job.phase], ['Failure', job.error],
+                    ['Cause', job.error ? job.attribution : ''], ['From terminal', job.terminal], ['Flaky checks', job.flaky?.length ? job.flaky.join(', ') : 'None'],
+                    ['Notification', job.notification ?? job.notified], ['Saved', job.created_at], ['Finished', job.finished_at]
+                ]));
+                jobs.append(card);
+            }
+            if (!jobs.childElementCount) jobs.append(node('p', 'No builds have been submitted yet.', 'muted'));
+        }
+
+        async function refresh() {
+            if (loading) return;
+            loading = true;
+            try {
+                const response = await fetch('/api/builds', { cache: 'no-store' });
+                if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+                render(await response.json());
+                connection.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 5 seconds`;
+            } catch (error) {
+                connection.textContent = `Could not refresh: ${error.message}. The last displayed status may be out of date.`;
+            } finally {
+                loading = false;
+            }
+        }
+
+        document.getElementById('refresh').addEventListener('click', refresh);
+        refresh();
+        setInterval(refresh, 5000);
+    </script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import buildManagerApi from '../../modules/build-manager-api.js';
+
+const { mountBuildManagerRoutes } = buildManagerApi;
+
+describe('build manager HTTP boundary', () => {
+    let server;
+    let base;
+    let manager;
+
+    beforeEach(async () => {
+        manager = {
+            status: vi.fn(() => ({ mode: 'sandbox', projects: [], jobs: [] })),
+            submit: vi.fn(input => ({ id: 7, status: 'queued', ...input }))
+        };
+        const app = express();
+        app.use(express.json());
+        mountBuildManagerRoutes(app, manager);
+        await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+        base = `http://127.0.0.1:${server.address().port}`;
+    });
+
+    afterEach(async () => {
+        await new Promise(resolve => server.close(resolve));
+    });
+
+    const input = { project: 'desk-sandbox', sha: 'a'.repeat(40), terminal: 'terminal-123' };
+
+    function submit(body = input, headers = {}) {
+        return fetch(`${base}/api/builds`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify(body)
+        });
+    }
+
+    it('returns the persisted manager status without caching', async () => {
+        const res = await fetch(`${base}/api/builds`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        expect(await res.json()).toEqual({ mode: 'sandbox', projects: [], jobs: [] });
+    });
+
+    it('accepts exact submission data and returns the job', async () => {
+        const res = await submit(input, { Origin: base, 'Sec-Fetch-Site': 'same-origin' });
+        expect(res.status).toBe(202);
+        expect(manager.submit).toHaveBeenCalledExactlyOnceWith(input);
+        expect(await res.json()).toMatchObject({ id: 7, sha: input.sha });
+    });
+
+    it('accepts local CLI requests without browser origin headers', async () => {
+        expect((await submit()).status).toBe(202);
+    });
+
+    it.each([
+        { Origin: 'https://attacker.invalid' },
+        { Origin: 'null' },
+        { Origin: 'not-a-url' },
+        { Origin: 'file://127.0.0.1' },
+        { 'Sec-Fetch-Site': 'cross-site' }
+    ])('rejects unsafe browser provenance %j before submitting', async headers => {
+        expect((await submit(input, headers)).status).toBe(400);
+        expect(manager.submit).not.toHaveBeenCalled();
+    });
+
+    it('rejects same-site requests with a different origin host', async () => {
+        expect((await submit(input, { Origin: 'http://localhost:6010', 'Sec-Fetch-Site': 'same-site' })).status).toBe(400);
+        expect(manager.submit).not.toHaveBeenCalled();
+    });
+
+    it('rejects a matching origin and Host on an unrecognized DNS name', async () => {
+        expect((await submit(input, { Host: 'attacker.invalid', Origin: 'http://attacker.invalid' })).status).toBe(400);
+        expect(manager.submit).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing JSON content type before submitting', async () => {
+        const res = await fetch(`${base}/api/builds`, { method: 'POST', body: JSON.stringify(input) });
+        expect(res.status).toBe(400);
+        expect(manager.submit).not.toHaveBeenCalled();
+    });
+
+    it.each([null, [], 'text', { ...input, command: 'echo unexpected' }, { ...input, path: '/tmp/untrusted' }])(
+        'rejects nonobject or unrecognized submission fields %j', async body => {
+            expect((await submit(body)).status).toBe(400);
+            expect(manager.submit).not.toHaveBeenCalled();
+        }
+    );
+
+    it('returns manager validation failures as bad requests', async () => {
+        manager.submit.mockImplementation(() => { throw new Error('Unknown project'); });
+        const res = await submit();
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'Unknown project' });
+    });
+
+    it('serves the sandbox status page from its fixed location', async () => {
+        const res = await fetch(`${base}/builds`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('content-type')).toContain('text/html');
+        const page = await res.text();
+        expect(page).toContain('Sandbox only — Desk production is unchanged');
+        expect(page).toContain('textContent');
+        expect(page).not.toContain('innerHTML');
+    });
+});

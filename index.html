@@ -37,6 +37,7 @@
         </div>
 
         <nav class="tabs" aria-label="Sections">
+            <button class="tab builds" data-panel="builds" title="Builds" aria-label="Builds"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><path d="m7 5 2 2-2 2m0 1 2 2-2 2m0 1 2 2-2 2"/></svg></span><span class="label">Builds</span></button>
             <button class="tab projects" data-panel="projects" title="Projects" aria-label="Projects"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></span><span class="label">Projects</span></button>
             <button class="tab kanban active" data-panel="kanban" title="Board" aria-label="Board"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg></span><span class="label">Board</span></button>
             <button class="tab flow" data-panel="flow" title="Flow" aria-label="Flow"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 4-12 1-12 4"/></svg></span><span class="label">Flow</span></button>
@@ -90,6 +91,9 @@
         </button>
     </header>
     <main class="content">
+        <div id="builds" class="panel">
+            <iframe data-src="/builds" title="Build manager"></iframe>
+        </div>
         <div id="projects" class="panel">
             <iframe data-src="controlroom/index.html" title="Projects"></iframe>
         </div>

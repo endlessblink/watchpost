@@ -271,6 +271,8 @@ app.get('/api/discover', (req, res) => {
         endpoints: {
             status: { method: 'GET', path: '/api/status', description: 'Server health, active project, uptime' },
             discover: { method: 'GET', path: '/api/discover', description: 'This endpoint — full API manifest' },
+            builds: { method: 'GET', path: '/api/builds', description: 'Sandbox build queue, exact revisions, checks and notification outcomes' },
+            'build-submit': { method: 'POST', path: '/api/builds', description: 'Submit project, full commit SHA and originating terminal; no caller commands' },
             projects: { method: 'GET', path: '/api/projects', description: 'All registered projects with paths and MASTER_PLAN locations' },
             'master-plan': { method: 'GET', path: '/api/master-plan', description: 'Full parsed MASTER_PLAN.md — tasks, statuses, dependencies' },
             'next-id': { method: 'GET', path: '/api/next-id', description: 'Next available task ID for the active project' },
@@ -493,6 +495,12 @@ app.get('/api/master-plan', (req, res) => {
 
 // Middleware to parse JSON bodies
 app.use(express.json());
+
+// The adapter is sandbox-only; no Desk restart or production release route exists.
+const { BuildManager } = require('./modules/build-manager');
+const { mountBuildManagerRoutes } = require('./modules/build-manager-api');
+const buildManager = new BuildManager();
+mountBuildManagerRoutes(app, buildManager);
 
 // ============================================================================
 // MULTI-PROJECT API
@@ -3982,6 +3990,7 @@ app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
 });
 
 app.listen(PORT, HOST, () => {
+    buildManager.start();
     const url = `http://localhost:${PORT}`;
     // Cyan + underline + OSC 8 hyperlink for maximum terminal compatibility
     // OSC 8: \x1b]8;;URL\x1b\\ ... \x1b]8;;\x1b\\

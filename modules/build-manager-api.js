@@ -1,0 +1,51 @@
+'use strict';
+
+const path = require('node:path');
+
+function submissionError(req) {
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]', 'endlessblink.tail07658e.ts.net'].includes(req.hostname)) return 'Unrecognized Watchpost host';
+    if (req.get('Sec-Fetch-Site') === 'cross-site') return 'Cross-site submissions are not allowed';
+    const origin = req.get('Origin');
+    if (origin) {
+        try {
+            const parsed = new URL(origin);
+            if (!['http:', 'https:'].includes(parsed.protocol) || parsed.host !== req.get('host') ||
+                parsed.username || parsed.password || parsed.origin !== origin) {
+                return 'Origin must match this Watchpost host';
+            }
+        } catch {
+            return 'Invalid origin';
+        }
+    }
+    if (!req.is('application/json')) return 'Submission requires application/json';
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Submission must be an object';
+    const allowed = new Set(['project', 'sha', 'terminal']);
+    if (Object.keys(body).some(key => !allowed.has(key))) return 'Only project, sha and terminal are accepted';
+    if (typeof body.project !== 'string' || typeof body.sha !== 'string' ||
+        (body.terminal !== undefined && typeof body.terminal !== 'string')) {
+        return 'Project and commit are required; terminal must be text';
+    }
+    return null;
+}
+
+function mountBuildManagerRoutes(app, manager) {
+    app.get('/api/builds', (_req, res) => {
+        res.set('Cache-Control', 'no-store').json(manager.status());
+    });
+    app.post('/api/builds', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const error = submissionError(req);
+        if (error) return res.status(400).json({ error });
+        try {
+            return res.status(202).json(manager.submit(req.body));
+        } catch (err) {
+            return res.status(400).json({ error: err.message });
+        }
+    });
+    app.get('/builds', (_req, res) => {
+        res.set('Cache-Control', 'no-store').sendFile(path.resolve(__dirname, '..', 'build-manager.html'));
+    });
+}
+
+module.exports = { mountBuildManagerRoutes };
