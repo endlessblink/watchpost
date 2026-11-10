@@ -419,6 +419,15 @@ describe('persistent exact-revision queue', () => {
         expect(manager.failures(log)).toEqual(['desk.tests.A.test_one', 'tests/test_b.py::test_two']);
     });
 
+    it('gives the worker a unit of its own under systemd, so restarting the dashboard never kills a running test', () => {
+        const plain = manager.workerCommand({});
+        expect(plain[0]).toBe('flock'); expect(plain.join(' ')).toContain('scripts/build-manager-worker.js');
+        const unit = manager.workerCommand({ INVOCATION_ID: 'abc', PATH: '/usr/bin' });
+        expect(unit.slice(0, 5)).toEqual(['systemd-run', '--user', '--quiet', '--collect', '--unit=watchpost-build-worker']);
+        expect(unit).toContain('--setenv=PATH=/usr/bin'); expect(unit.slice(-plain.length)).toEqual(plain);
+        expect(manager.workerCommand({ INVOCATION_ID: 'abc', WATCHPOST_BUILD_WORKER_INLINE: '1' })).toEqual(plain);
+    });
+
     it('bases the quick-check choice on everything saved since the last submitted state', () => {
         const project = manager.projects.get('demo');
         project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];

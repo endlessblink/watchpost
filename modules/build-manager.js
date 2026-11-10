@@ -652,10 +652,19 @@ class BuildManager {
         return { job: id, notification: 'pending' };
     }
 
+    // Under systemd the worker gets a unit of its own: a restart of the dashboard (a page change, a new setting)
+    // must never kill a release test that is running. On 10.11 three such restarts interrupted three Desk runs.
+    workerCommand(env = process.env) {
+        const worker = ['flock', '--no-fork', '--nonblock', path.join(this.stateDir, 'worker.lock'), process.execPath,
+            path.join(__dirname, '../scripts/build-manager-worker.js'), this.stateDir, this.configPath];
+        if (!env.INVOCATION_ID || env.WATCHPOST_BUILD_WORKER_INLINE === '1') return worker;
+        return ['systemd-run', '--user', '--quiet', '--collect', '--unit=watchpost-build-worker', '--description=Watchpost build worker',
+            `--setenv=PATH=${env.PATH || '/usr/local/bin:/usr/bin:/bin'}`, `--working-directory=${path.join(__dirname, '..')}`, ...worker];
+    }
     start() {
         const launch = () => {
-            const child = spawn('flock', ['--no-fork', '--nonblock', path.join(this.stateDir, 'worker.lock'), process.execPath,
-                path.join(__dirname, '../scripts/build-manager-worker.js'), this.stateDir, this.configPath], { stdio: 'ignore' });
+            const [command, ...args] = this.workerCommand();
+            const child = spawn(command, args, { stdio: 'ignore' });
             child.on('error', error => console.error('[Build manager]', error.message));
             child.unref();
         };

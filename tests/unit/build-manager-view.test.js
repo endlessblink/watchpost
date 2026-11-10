@@ -59,23 +59,33 @@ describe('the Releases view', () => {
         for (const text of ['"by":"Desk prompt build manager"', '"name":"Exact version release"', '"by":"Desk day plan agent"', '"name":"Day plan at any hour"']) expect(found).toContain(text);
     });
 
-    it('counts the whole plan by lane from the generated table: done, waiting for his OK, being built, not built', () => {
+    it('counts the whole plan by lane from the generated table (built, being built, not built) and names each item in a few words', () => {
         const file = path.join(dir, 'MASTER_PLAN.md');
         fs.writeFileSync(file, ['| PLAN-0001 | 1. Outside | 1.1 before the table | Planned | P1 | - |', '<!-- one-source-plan:begin (generated) -->', '(synced 2026-11-10 17:14)',
             '| ID | Lane | Task | Status | Priority | Deps |', '|----|------|------|--------|----------|------|',
             '| PLAN-0101 | 1. Inventory (read-only; nothing is moved) | 1.1 scan | Done | P3 | - |',
-            '| PLAN-0801 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a | total") | 8.1 a | b | Review | P1 | - |',
-            '| PLAN-0802 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a | total") | 8.2 x | In Progress | P1 | - |',
+            '| PLAN-0801 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a total") | 8.1 a | b | Review | P1 | - |',
+            '| PLAN-0802 | 8. One complete picture of what he carries, with real next steps (Noam 02.11: "a total") | 8.2 x | In Progress | P1 | - |',
             '| PLAN-0820 | 8.20. | 8.20 y | Done | P3 | - |',
-            '| PLAN-1001 | 10. | 10.1 z | Planned | P2 | - |', '| PLAN-1002 | 10. | 10.2 z | Planned | P2 | - |', '| PLAN-1003 | 10. | 10.3 gone | Dropped | P2 | - |',
+            '| PLAN-1001 | 10. | 10.1 10.1 THIN LIST (Noam 02.11: "more sources") and more | Planned | P2 | - |', '| PLAN-1002 | 10. | 10.2 z | Planned | P2 | - |', '| PLAN-1003 | 10. | 10.3 gone | Dropped | P2 | - |',
             '<!-- one-source-plan:end -->', '| PLAN-9999 | 9. After | 9.9 after the table | Planned | P1 | - |'].join('\n'));
         const plan = view.readPlan(file, { 10: 'Leads backlog' });
-        expect(plan).toEqual({ items: 6, total: { done: 2, waiting: 1, building: 1, open: 2 }, finished: 1, synced: '2026-11-10 17:14', lanes: [
-            { key: '8', name: 'One complete picture of what he…', done: 1, waiting: 1, building: 1, open: 0 },
-            { key: '10', name: 'Leads backlog', done: 0, waiting: 0, building: 0, open: 2 }] });
+        expect(plan).toEqual({ names: { 1: 'Inventory', 8: 'One complete picture of what he…', 10: 'Leads backlog' }, items: 6, total: { done: 3, building: 1, open: 2 }, finished: 1, synced: '2026-11-10 17:14', lanes: [
+            { key: '10', name: 'Leads backlog', done: 0, building: 0, open: 2, items: { done: [], building: [], open: ['Thin list', 'z'] } },
+            { key: '8', name: 'One complete picture of what he…', done: 2, building: 1, open: 0, items: { done: ['a | b', 'y'], building: ['x'], open: [] } }] });
         expect(view.readPlan(path.join(dir, 'missing.md'))).toBeNull();
         const out = buildView(base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file } } } }));
         expect(out.projects[0].plan.items).toBe(6);
+        // a change names its plan item: its card carries the lane, and the lane lists today's live, testing and stuck changes
+        const log = path.join(dir, 'rel.jsonl');
+        fs.writeFileSync(log, JSON.stringify({ commit: sha('b').slice(0, 8), result: 'live', end: '2026-11-10T10:01:00.000Z' }) + '\n');
+        const tied = buildView(base([job(4, 'd', 'failed', { error: 'quick checks failed: Desk parity (exit 1)' }), job(3, 'c', 'checking'), job(2, 'b', 'passed'), job(1, 'a', 'passed')],
+            { reader: reader({ a: 'No plan item here', b: 'Went live today. Plan 8.2\n\nTitle: Live one', c: 'Being tested. Plan 8.1\n\nTitle: Testing one', d: 'Broke. Plan 10.1\n\nTitle: Stuck one' }),
+                settings: { projects: { 'freelance-desk-watch': { plan: file, laneNames: { 8: 'Picture', 10: 'Leads backlog' }, releaseLog: log } } } })).projects[0];
+        const cards = [...tied.attention, ...tied.moving, ...tied.rest];
+        expect(cards.map(card => [card.name, card.lane || ''])).toEqual([['Stuck one', 'Leads backlog'], ['Testing one', 'Picture'], ['Live one', 'Picture'], ['No plan item here', '']]);
+        expect(tied.plan.lanes.map(lane => [lane.name, lane.today.map(t => `${t.name}:${t.state}`)])).toEqual([['Leads backlog', ['Stuck one:stuck']], ['Picture', ['Testing one:testing', 'Live one:live']]]);
+        expect(tied.plan.names).toBeUndefined();
         expect(buildView(base([job(2, 'b', 'passed')])).projects[0].plan).toBeNull();
     });
 

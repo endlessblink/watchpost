@@ -129,6 +129,17 @@ next step.
    when no memory ceiling is set around it (keep `-p MemoryMax` on the full step). Watchpost side at 16:42: the
    watch and proof entries removed, `freelance-desk` is the only Desk entry and is shown on the board. Backups of
    the manager's files from before: `projects.json.before-switch`, `view.json.before-switch`.
+   **First releases (manager jobs against `releases.jsonl`, all "live"):** `0080c950` 17:03 (22 min from save),
+   `0a992240` 17:15 (32 min, waited behind the first), `7097e388` 17:31 (32 min). At 17:34 the core suite was taken
+   out of the manager's quick checks, because the Desk's `--test-only` already runs it through its local CI; it had
+   cost 518-898 s before each full test. The next release, `aff432aa`, was live 9 min 16 s after it was saved
+   (17:36 → 17:45). Cards show the agent and short title from the `Agent:` / `Title:` lines of the saved message.
+   **Two weak spots found the same evening and closed:** (1) the worker was a child of the Watchpost service, so
+   three restarts of the dashboard (17:59-18:02, for page changes) interrupted Desk runs 26-28; they were queued
+   again by themselves, run 29 then got "busy" from the Desk's lock and was covered by the next change, which went
+   live at 18:16. The worker now runs in its own unit; a dashboard restart at 18:18 left it untouched (same
+   process). (2) One hand-off from the Desk hook failed during a restart (17:36); the change still arrived. The
+   entry is now also watched, so a missed hand-off is picked up within seconds.
    The original plan for this stage was: wait until no `desk-release-*` unit is running (`systemctl --user list-units 'desk-release-*'`),
    replace the `desk-release-queue` block in the hook with the submit line, switch the entry to `mode: release`, turn on the refusal in
    `safe_restart.sh`, route the Desk's own fix queue. From here the manager is the only way to release.

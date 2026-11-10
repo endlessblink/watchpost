@@ -147,6 +147,16 @@ verdicts are not reused.
 } ] }
 ```
 
+- **The worker lives in its own unit** (`watchpost-build-worker`, since 10.11): restarting Watchpost for a page or
+  setting change does not touch a running test. After changing the manager's own code or `projects.json`, and only
+  when nothing is being tested: `systemctl --user stop watchpost-build-worker`, then restart Watchpost (it starts
+  the worker again within ten seconds).
+- `laterExit: [codes]` on a check or release step: exit codes by which the project's own command says "busy, try
+  later". The same change is queued again by itself (three attempts, only while no newer change waits); nobody is
+  blamed.
+- A submission may carry `agent` and `title`; the saved message may carry `Agent:` and `Title:` lines instead.
+- `view.json` beside `projects.json` holds page settings per project: `title`, `releaseLog`, `practice` (hide),
+  `plan` (the project's generated plan file, shown on the Plan tab) and `laneNames` (short lane names by number).
 - `mode: sandbox` may not have `deploy` or `host` checks; `mode: release` must have `deploy`.
 - `host: true` runs a check with the machine's normal environment instead of the private one (release projects
   only; needed when a project's own test runner needs its real tools).

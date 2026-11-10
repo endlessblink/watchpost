@@ -65,5 +65,6 @@
   ],
   "restartUnless": [
     "desk_home/tests/"
-  ]
+  ],
+  "watch": true
 }

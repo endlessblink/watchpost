@@ -48,6 +48,27 @@
         .nums span { display: flex; gap: 4px; align-items: center; min-width: 36px; }
         .nums .ic { width: 14px; height: 14px; }
         .nums .z { opacity: .28; }
+        /* One story in both tabs: a card names its lane; a lane lists what moved today. */
+        .lane-tag { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 13px; font-weight: 500; color: #8FB4E0; background: rgba(143,180,224,.12); padding: 4px 10px; border-radius: 999px; max-width: 100%; }
+        .lane-tag .ic { width: 14px; height: 14px; }
+        .lane-today { grid-column: 1 / -1; display: grid; gap: 6px; }
+        .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+        .chip { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--card); }
+        .chip .ic { width: 14px; height: 14px; }
+        .moved { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 14px; }
+        .moved .ic { width: 15px; height: 15px; }
+        .moved b { font-weight: 500; overflow-wrap: anywhere; }
+        .moved span { color: var(--text-3); font-size: 13px; white-space: nowrap; }
+        .pill.pick { border: 0; font-family: inherit; cursor: pointer; transition: background .18s cubic-bezier(.16,1,.3,1), box-shadow .18s; }
+        .pill.pick:hover:not(:disabled) { background: var(--card); }
+        .pill.pick[aria-pressed="true"] { background: var(--card); box-shadow: inset 0 0 0 1.5px currentColor; }
+        .pill.pick:disabled { cursor: default; }
+        .pill.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .lane.dim { opacity: .38; }
+        .lane-items { grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 28px; }
+        .lane-items li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; overflow-wrap: anywhere; }
+        .lane-items .ic { width: 15px; height: 15px; margin-top: 3px; }
+        @media (max-width: 700px) { .lane-items { grid-template-columns: 1fr; } }
         .lanes-done { color: var(--text-2); font-size: 13.5px; display: flex; gap: 8px; align-items: center; padding: 13px 0; }
         .lanes-done .ic { width: 15px; height: 15px; color: var(--done); }
         .synced { color: var(--text-3); font-size: 12.5px; margin-top: 14px; }
@@ -126,6 +147,7 @@
     <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></symbol>
     <symbol id="eye" viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12s-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.600"/></symbol>
     <symbol id="ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+    <symbol id="lines" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></symbol>
 </svg>
 <div class="page">
     <div class="bar">
@@ -199,6 +221,7 @@
     function card(work) {
         const box = el('article', `card${work.state === 'broken' ? ' bad' : ''}${work.state === 'covered' ? ' quiet' : ''}`);
         box.append(el('div', 'name', work.name), agent(work.by));
+        if (work.lane) { const tag = el('div', 'lane-tag'); tag.title = 'Its place in the plan'; tag.append(icon('lines'), work.lane); box.append(tag); }
         const answer = el('div', 'said'); answer.setAttribute('role', 'status');
         const recent = said.get(work.key);
         if (recent && Date.now() - recent[1] < 9000) answer.textContent = recent[0];
@@ -267,17 +290,23 @@
     }
 
     // The whole plan of a project: four counts, one bar, one line per lane with open work.
-    const KINDS = [['done', 'check', 'ok', 'Done'], ['waiting', 'eye', 'see', 'Waiting for your OK'], ['building', 'loop', 'go', 'Being built'], ['open', 'ring', 'idle', 'Not built']];
+    const KINDS = [['done', 'check', 'ok', 'Built'], ['building', 'loop', 'go', 'Being built'], ['open', 'ring', 'idle', 'Not built']];
+    const listed = new Map();        // project -> the count whose items are listed under each lane
     function stack(counts, thin) {
         const bar = el('div', `stack${thin ? ' thin' : ''}`); bar.setAttribute('aria-hidden', 'true');
         for (const [kind] of KINDS) if (counts[kind]) { const part = el('i', `s-${kind}`); part.style.flex = String(counts[kind]); bar.append(part); }
         return bar;
     }
-    function planView(plan) {
+    function planView(plan, projectId) {
         const box = el('div', 'plan'); box.setAttribute('role', 'tabpanel');
         const tally = el('div', 'tally');
+        const pick = listed.get(projectId) || '';
         for (const [kind, iconName, tone, word] of KINDS) {
-            const pill = el('div', `pill ${plan.total[kind] ? tone : 'zero'}`); pill.append(icon(iconName), String(plan.total[kind]), el('small', '', word));
+            // A count is a button: pressing it lists, under each lane, exactly which items it stands for.
+            const pill = el('button', `pill pick ${plan.total[kind] ? tone : 'zero'}`); pill.type = 'button';
+            pill.setAttribute('aria-pressed', String(pick === kind)); pill.disabled = !plan.total[kind];
+            pill.append(icon(iconName), String(plan.total[kind]), el('small', '', word));
+            pill.addEventListener('click', () => { listed.set(projectId, pick === kind ? '' : kind); render(last); });
             tally.append(pill);
         }
         box.append(tally, stack(plan.total));
@@ -290,6 +319,31 @@
                 num.append(icon(iconName), String(lane[kind])); nums.append(num);
             }
             row.append(el('div', 'lane-name', lane.name), stack(lane, true), nums);
+            const names = pick ? lane.items?.[pick] || [] : [];
+            if (pick && !names.length) row.classList.add('dim');
+            if (names.length) {
+                const [, iconName, tone] = KINDS.find(([kind]) => kind === pick);
+                const list = el('ul', 'lane-items');
+                for (const name of names) { const line = el('li'); line.append(icon(iconName, tone), name); list.append(line); }
+                row.append(list);
+            }
+            if (lane.today?.length && !pick) {
+                const MOVED = { stuck: ['alert', 'bad', 'stuck'], testing: ['loop', 'go', 'testing'], live: ['check', 'ok', 'live today'] };
+                const today = el('div', 'lane-today'); const chips = el('div', 'chips');
+                for (const [state, [iconName, tone, word]] of Object.entries(MOVED)) {
+                    const count = lane.today.filter(item => item.state === state).length;
+                    if (count) { const chip = el('span', `chip ${tone}`); chip.append(icon(iconName), `${count} ${word}`); chips.append(chip); }
+                }
+                today.append(chips);
+                for (const item of lane.today) {
+                    const [iconName, tone] = MOVED[item.state];
+                    const line = el('div', 'moved');
+                    const right = item.state === 'live' ? (item.at ? `live ${clock(item.at)}` : 'live') : item.state === 'stuck' ? 'stuck' : item.minutesLeft > 0 ? `${item.minutesLeft} min left` : 'testing';
+                    line.append(icon(iconName, tone), el('b', '', item.name), el('span', '', right));
+                    today.append(line);
+                }
+                row.append(today);
+            }
             list.append(row);
         }
         if (plan.finished) { const done = el('div', 'lanes-done'); done.append(icon('check'), `${plan.finished} ${plan.finished === 1 ? 'lane' : 'lanes'} finished`); list.append(done); }
@@ -339,7 +393,7 @@
                     tabs.append(tab);
                 }
                 section.append(tabs);
-                if (shown === 'plan') { section.append(planView(project.plan)); root.append(section); continue; }
+                if (shown === 'plan') { section.append(planView(project.plan, project.id)); root.append(section); continue; }
             }
 
             const board = el('div', 'board');

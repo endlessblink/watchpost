@@ -68,7 +68,15 @@ function readReleaseLog(file) {
 
 // The whole plan of a project, counted from the table its own tools generate (one row per item: id, lane, task,
 // status). Noam, 10.11: "Can we add a breakdown of all items live to the watchpost build tracker?"
-const PLAN_STATUS = { done: 'done', review: 'waiting', 'in progress': 'building', planned: 'open' };
+// "Review" (built, waiting for his word) counts as built: Noam, 10.11: "the waiting for your ok is uneeded, I am not
+// going to test evertything manually. I will ask for fixes as I use the app".
+const PLAN_STATUS = { done: 'done', review: 'done', 'in progress': 'building', planned: 'open' };
+// A plan item in a few words: its number and the quoted source dropped, shouting turned into a sentence.
+function itemName(task) {
+    let name = String(task || '').replace(/^(?:\d+(?:\.\d+)*\.?\s+)+/, '').replace(/\s*\(.*$/, '').trim();
+    name = shortName(name, 60);
+    return name.length > 3 && name === name.toUpperCase() ? name[0] + name.slice(1).toLowerCase() : name;
+}
 function readPlan(file, names = {}) {
     if (!file) return null;
     let text;
@@ -76,7 +84,7 @@ function readPlan(file, names = {}) {
     const from = text.indexOf('<!-- one-source-plan:begin');
     const to = text.indexOf('<!-- one-source-plan:end');
     const block = from >= 0 ? text.slice(from, to > from ? to : undefined) : text;
-    const empty = () => ({ done: 0, waiting: 0, building: 0, open: 0 });
+    const empty = () => ({ done: 0, building: 0, open: 0 });
     const total = empty();
     const lanes = new Map();
     for (const line of block.split('\n')) {
@@ -87,18 +95,20 @@ function readPlan(file, names = {}) {
         const laneText = cells[2] || '';
         const number = (laneText.match(/^(\d+)\./) || [])[1];
         const key = number || laneText || 'Other';
-        if (!lanes.has(key)) lanes.set(key, { key, text: '', ...empty() });
+        if (!lanes.has(key)) lanes.set(key, { key, text: '', ...empty(), items: { done: [], building: [], open: [] } });
         const lane = lanes.get(key);
         const said = laneText.replace(/^\d+(?:\.\d+)*\.\s*/, '').replace(/\s*\(.*$/, '').trim();
         if (said.length > lane.text.length) lane.text = said;
         lane[kind] += 1; total[kind] += 1;
+        lane.items[kind].push(itemName(cells.slice(3, cells.length - 4).join(' | ')));
     }
-    const items = total.done + total.waiting + total.building + total.open;
+    const items = total.done + total.building + total.open;
     if (!items) return null;
-    const left = lane => lane.waiting + lane.building + lane.open;
+    const left = lane => lane.building + lane.open;
     const all = [...lanes.values()].map(({ key, text: said, ...counts }) => ({ key, name: names[key] || shortName(said, 34) || `Lane ${key}`, ...counts }));
     const synced = (block.match(/\(synced (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)/) || [])[1] || null;
-    return { items, total, lanes: all.filter(lane => left(lane) > 0).sort((a, b) => left(b) - left(a)), finished: all.filter(lane => left(lane) === 0).length, synced };
+    return { items, total, lanes: all.filter(lane => left(lane) > 0).sort((a, b) => left(b) - left(a)), finished: all.filter(lane => left(lane) === 0).length, synced,
+        names: Object.fromEntries(all.map(lane => [lane.key, lane.name])) };
 }
 
 function loadSettings(stateDir) {
@@ -299,6 +309,25 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         return item;
     });
 
+    // The plan and the releases are one story: a change names its plan item, so its card names the lane, and the
+    // lane lists what went live, is being tested or is stuck today (Noam 10.11: "They show completly diffrent hings").
+    const plan = readPlan(setting.plan, setting.laneNames);
+    if (plan) {
+        const sameDay = value => value && new Date(value).toDateString() === new Date(tools.now()).toDateString();
+        const today = new Map();
+        for (const work of shaped) {
+            const key = (work.plan || '').split('.')[0];
+            if (!plan.names[key]) continue;
+            work.lane = plan.names[key];
+            const state = work.state === 'broken' ? 'stuck' : work.state === 'live' ? 'live' : work.state === 'covered' ? '' : 'testing';
+            if (!state || (state === 'live' && !sameDay(work.liveAt))) continue;
+            if (!today.has(key)) today.set(key, []);
+            today.get(key).push({ name: work.name, state, at: work.liveAt, minutesLeft: work.progress ? work.progress.minutesLeft : null });
+        }
+        for (const lane of plan.lanes) lane.today = today.get(lane.key) || [];
+        delete plan.names;
+    }
+
     const attention = shaped.filter(work => work.state === 'broken');
     const moving = shaped.filter(work => work.state === 'checking');
     const ready = shaped.filter(work => work.state === 'ready');
@@ -316,7 +345,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         id: project.id, title: setting.title || pretty(project.id),
         role: project.mode === 'release' ? 'Every change here goes live through this page.' : 'Watchpost checks every saved change here. The project still puts changes live by itself.',
         headline, liveNow: liveTitle ? { title: liveTitle, name: shortName(liveTitle), at: liveAt } : null,
-        plan: readPlan(setting.plan, setting.laneNames),
+        plan,
         attention, moving, rest
     };
 }

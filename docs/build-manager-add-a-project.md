@@ -25,7 +25,11 @@ whatever quick checks it has and nothing is released.
 | 4. Switch | In one quiet moment (no release running): the project's save hook submits to the manager instead of starting its own release, every other way to release is closed, the watch and proof entries are removed. **Needs Noam's yes for that project.** | The project releases only through the manager from here. | Revert the hook change, remove the entry, restart Watchpost. |
 | 5. Watch three releases | Follow the first three releases on the Releases page and compare with the project's own release record. | | |
 
-After changing the manager's `projects.json`: stop the worker (it starts again by itself) and restart Watchpost.
+Right after the switch, set `watch: true` on the real entry: the manager then also notices saved changes by
+itself, so a hand-off that fails (Watchpost restarting at that second) is still picked up. Never before the switch.
+
+After changing the manager's `projects.json`, when nothing is being tested: `systemctl --user stop
+watchpost-build-worker` (it starts again by itself) and restart Watchpost.
 Page settings (the project's display name, its release record, "hide this practice copy") go in `view.json`
 beside it, never in the entry: any field in an entry changes its fingerprint and re-runs its checks.
 
