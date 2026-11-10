@@ -31,7 +31,7 @@ describe('a saved change read as a piece of work', () => {
 
     it('takes the first of two quoted sentences and survives a message with nothing but a title', () => {
         expect(parseMessage("Title\n\nNoam 10.11 (N-1, N-2): 'stop all builds now', 'Yes, freeze now'.").asked).toBe('stop all builds now');
-        expect(parseMessage('Only a title')).toEqual({ what: 'Only a title', plan: '', asked: '', askedIds: [], wrong: '', title: '', agent: '' });
+        expect(parseMessage('Only a title')).toEqual({ what: 'Only a title', plan: '', asked: '', askedIds: [], wrong: '', title: '', agent: '', cited: [], built: [] });
         expect(parseMessage('A long sentence about the day plan.\n\nTitle: Day plan at any hour\nAgent: Desk day plan agent')).toMatchObject({ title: 'Day plan at any hour', agent: 'Desk day plan agent' });
         expect(parseMessage('')).toMatchObject({ what: '', asked: '' });
     });
@@ -86,6 +86,14 @@ describe('the Releases view', () => {
         expect(cards.map(card => [card.name, card.lane || ''])).toEqual([['Stuck one', 'Leads backlog'], ['Testing one', 'Picture'], ['Live one', 'Picture'], ['No plan item here', '']]);
         expect(tied.plan.lanes.map(lane => [lane.name, lane.today.map(t => `${t.name}:${t.state}`)])).toEqual([['Leads backlog', ['Stuck one:stuck']], ['Picture', ['Testing one:testing', 'Live one:live']]]);
         expect(tied.plan.names).toBeUndefined();
+        // a live change that only mentions "Plan 8.2" is not proof it finished 8.2 (Desk P-0145: 8.131 and 9.63 were false hits)
+        expect(tied.plan.lagging).toEqual([]);
+        const said = buildView(base([job(3, 'c', 'checking'), job(2, 'b', 'passed')],
+            { reader: reader({ b: 'Went live today. Plan 8.2\n\nBuilt: 8.2, 8.1', c: 'Not live yet\n\nBuilt: 10.1' }),
+                settings: { projects: { 'freelance-desk-watch': { plan: file, releaseLog: log } } } })).projects[0];
+        // 8.2 is said built by a live change and still in progress; 8.1 is already built; 10.1's change is not live
+        expect(said.plan.lagging).toEqual([{ item: '8.2', name: 'x', kind: 'building' }]);
+        expect(parseMessage('Fix it\n\nBuilt: 13.5, 13.6\nAlso touches Plan 13.2').cited).toEqual(['13.2', '13.5', '13.6']);
         // work an agent announced before saving anything is shown too, with its lane
         const announced = buildView({ ...base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file, laneNames: { 8: 'Picture' } } } } }),
             status: { projects: [{ id: 'freelance-desk-watch', mode: 'sandbox', live: null }], jobs: [], working: [{ project: 'freelance-desk-watch', agent: 'Desk goal agent', title: 'Quick messages', plan: '8.2', started_at: '2026-11-10T10:00:00.000Z' }, { project: 'other', agent: 'X', title: 'Y', plan: '', started_at: '2026-11-10T10:00:00.000Z' }] } }).projects[0];

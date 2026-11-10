@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
+const { builtItems } = require('./build-manager');
 
 const ACTIVE = ['pending', 'checking', 'queued', 'building', 'deploying'];
 const RANK = { broken: 0, checking: 1, ready: 2, live: 3, covered: 4 };
@@ -45,7 +46,9 @@ function parseMessage(body) {
     const wrong = cause ? clip(cause.replace(/^Root cause:\s*/i, ''), 260) : '';
     // Two optional lines an agent adds: a short everyday name for the change, and its own name.
     const line = word => clip((lines.find(text => new RegExp(`^${word}:\\s*\\S`, 'i').test(text)) || '').replace(new RegExp(`^${word}:\\s*`, 'i'), ''), 80);
-    return { what, plan, asked, askedIds, wrong, title: line('Title'), agent: line('Agent') };
+    // Every plan item the message names ("Plan 13.2" anywhere, or an explicit "Built: 13.5" line).
+    const cited = [...new Set([...String(body || '').matchAll(/\bPlan (\d+\.\d+)\b/g)].map(m => m[1]).concat(builtItems(body)).concat(plan ? [plan] : []))];
+    return { what, plan, asked, askedIds, wrong, title: line('Title'), agent: line('Agent'), cited, built: builtItems(body) };
 }
 
 // The project's own record of what really went live (one JSON object per line: commit, result, end).
@@ -87,6 +90,7 @@ function readPlan(file, names = {}) {
     const empty = () => ({ done: 0, building: 0, open: 0 });
     const total = empty();
     const lanes = new Map();
+    const ids = new Map();
     for (const line of block.split('\n')) {
         if (!/^\|\s*[A-Z]+-\d+\s*\|/.test(line)) continue;
         const cells = line.split('|').map(cell => cell.trim());
@@ -100,15 +104,21 @@ function readPlan(file, names = {}) {
         const said = laneText.replace(/^\d+(?:\.\d+)*\.\s*/, '').replace(/\s*\(.*$/, '').trim();
         if (said.length > lane.text.length) lane.text = said;
         lane[kind] += 1; total[kind] += 1;
-        lane.items[kind].push(itemName(cells.slice(3, cells.length - 4).join(' | ')));
+        const task = cells.slice(3, cells.length - 4).join(' | ');
+        lane.items[kind].push(itemName(task));
+        const itemId = (task.match(/^(\d+\.\d+)\b/) || [])[1];
+        if (itemId) ids.set(itemId, { kind, name: itemName(task) });
     }
     const items = total.done + total.building + total.open;
     if (!items) return null;
     const left = lane => lane.building + lane.open;
     const all = [...lanes.values()].map(({ key, text: said, ...counts }) => ({ key, name: names[key] || shortName(said, 34) || `Lane ${key}`, ...counts }));
     const synced = (block.match(/\(synced (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)/) || [])[1] || null;
-    return { items, total, lanes: all.filter(lane => left(lane) > 0).sort((a, b) => left(b) - left(a)), finished: all.filter(lane => left(lane) === 0).length, synced,
+    const plan = { items, total, lanes: all.filter(lane => left(lane) > 0).sort((a, b) => left(b) - left(a)), finished: all.filter(lane => left(lane) === 0).length, synced,
         names: Object.fromEntries(all.map(lane => [lane.key, lane.name])) };
+    // Item number -> its state, for the view's own use only (never sent to the page).
+    Object.defineProperty(plan, 'ids', { value: ids, enumerable: false, configurable: true });
+    return plan;
 }
 
 function loadSettings(stateDir) {
@@ -328,7 +338,19 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         }
         for (const lane of plan.lanes) lane.today = today.get(lane.key) || [];
         Object.assign(laneNames, plan.names);
+        // Items a change says it finished ("Built: X.Y"), every such change live, while the plan still says not built:
+        // shown as one line, never moved silently (Desk P-0145). A bare "Plan X.Y" mention is often other work that
+        // touched the item (8.131, 9.63 on 10.11), so it never counts.
+        const citing = new Map();
+        for (const change of changes) for (const item of change.built || []) {
+            if (!citing.has(item)) citing.set(item, []);
+            citing.get(item).push(change.state);
+        }
+        plan.lagging = [...citing].filter(([item, states]) => plan.ids.get(item) && plan.ids.get(item).kind !== 'done' && states.every(state => state === 'live'))
+            .map(([item]) => ({ item, name: plan.ids.get(item).name, kind: plan.ids.get(item).kind }))
+            .sort((a, b) => a.item.localeCompare(b.item, undefined, { numeric: true }));
         delete plan.names;
+        delete plan.ids;
     }
 
     const attention = shaped.filter(work => work.state === 'broken');

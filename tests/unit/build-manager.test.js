@@ -53,6 +53,48 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+describe('the plan follows the releases (Desk P-0145)', () => {
+    const commit = (value, ...body) => {
+        writeFileSync(join(repo, 'value'), value); git('add', '-f', '--', 'value');
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', value, ...body.flatMap(line => ['-m', line]));
+        return git('rev-parse', 'HEAD');
+    };
+    const door = (file, fail = false) => node(`require('fs').appendFileSync(${JSON.stringify(file)}, process.argv.slice(1).join('|') + '\\n'); ${fail ? 'process.exit(3)' : ''}`);
+
+    it('moves only the items a live change marks "Built:", once each, with the commit and run as the reason, then refreshes the plan table', async () => {
+        const moves = join(dir, 'moves'), refreshes = join(dir, 'refreshes');
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify({ projects: { demo: { planBuilt: { built: [...door(moves), 'built', '{item}', '--why', '{why}'], refresh: door(refreshes) } } } }));
+        commit('one', 'Half of it. Plan 13.2');
+        const two = commit('two', 'Built: 13.5, 13.6', 'Plan 13.5');
+        manager.submit({ project: 'demo', sha: two }); await drain();
+        expect(manager.live('demo').sha).toBe(two);
+        let lines = readFileSync(moves, 'utf8').trim().split('\n');
+        expect(lines.map(line => line.split('|')[1])).toEqual(['13.5', '13.6']);       // 13.2 was only cited, never moved
+        expect(lines[0]).toMatch(new RegExp(`--why\\|Live since .*change ${two.slice(0, 8)} says "Built: 13.5" and went live in release check run \\d+`));
+        expect(readFileSync(refreshes, 'utf8').trim().split('\n')).toHaveLength(1);
+
+        const three = commit('three', 'Built: 13.5 13.7');
+        manager.submit({ project: 'demo', sha: three }); await drain();
+        lines = readFileSync(moves, 'utf8').trim().split('\n');
+        expect(lines.map(line => line.split('|')[1])).toEqual(['13.5', '13.6', '13.7']); // 13.5 already moved: not again
+        expect(manager.planMarks('demo').map(mark => [mark.item, mark.result])).toEqual([['13.7', 'moved'], ['13.6', 'moved'], ['13.5', 'moved']]);
+    });
+
+    it('a failing plan door is recorded and never stops the release; no settings means nothing is run', async () => {
+        const moves = join(dir, 'moves');
+        const one = commit('one', 'Built: 2.1');
+        manager.submit({ project: 'demo', sha: one }); await drain();
+        expect(manager.live('demo').sha).toBe(one);
+        expect(existsSync(moves)).toBe(false); expect(manager.planMarks('demo')).toEqual([]);
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify({ projects: { demo: { planBuilt: { built: [...door(moves, true), '{item}'] } } } }));
+        const two = commit('two', 'Built: 2.2');
+        manager.submit({ project: 'demo', sha: two }); await drain();
+        expect(manager.job(manager.live('demo').job).status).toBe('passed');
+        expect(manager.live('demo').sha).toBe(two);
+        expect(manager.planMarks('demo').map(mark => [mark.item, mark.result])).toEqual([['2.2', 'failed']]);
+    });
+});
+
 describe('persistent exact-revision queue', () => {
     it('deduplicates, pins bytes despite moving HEAD and dirty checkout, persists the same receipt', async () => {
         const sha = save('good');

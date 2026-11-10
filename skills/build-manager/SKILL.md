@@ -21,6 +21,10 @@ time, and puts it live. You never release by hand.
    - `Agent: <your name, as Noam knows you>` (for example `Agent: Desk day plan agent`)
    - `Title: <3-5 everyday words>` (for example `Title: Day plan at any hour`)
    Noam reads these on the Releases page. No technical words in the title.
+   - `Built: <plan item>[, <plan item>]` (for example `Built: 13.5`) **only** when this change finishes that item.
+     When the change goes live, the manager moves each such item to built in the project's plan by itself, with
+     the change and the release time as the reason; you never move it by hand. A `Plan 13.2` mention alone moves
+     nothing, so a half-done item stays open.
 3. **Read what the manager tells you** before you say a change is live:
    `curl -fsS "http://127.0.0.1:6010/api/builds/inbox?terminal=$TERMFLEET_PANE_ID&ack=1"`
    or the Releases page, `http://localhost:6010/builds`. Live means the card is in "Live today".

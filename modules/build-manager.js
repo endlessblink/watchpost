@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { execFileSync, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const Database = require('better-sqlite3');
 const DEFAULT_STATE = path.join(os.homedir(), '.local/share/termfleet/watchpost-build-manager');
 const shaPattern = /^[a-f0-9]{40}$/;
@@ -33,6 +33,23 @@ const prefixes = value => value === undefined || (Array.isArray(value) && value.
 class Interrupted extends Error {}
 class Busy extends Interrupted {}
 const MAX_ATTEMPTS = 3;
+
+// Plan items a saved change says it finished, on an explicit line: "Built: 13.5" or "Built: 13.5, 13.6".
+// A "Plan 13.2" citation alone never counts: a change can cite an item that is only half done.
+function builtItems(body) {
+    const items = [];
+    for (const [, list] of String(body || '').matchAll(/^Built:\s*(.+)$/gmi)) {
+        for (const item of list.split(/[,\s]+/)) if (/^\d+\.\d+$/.test(item) && !items.includes(item)) items.push(item);
+    }
+    return items;
+}
+// A project's own tool, run quietly; never throws.
+function runQuiet(argv, cwd, timeout = 120000) {
+    return new Promise(resolve => {
+        execFile(argv[0], argv.slice(1), { cwd, timeout, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) =>
+            resolve({ ok: !error, output: `${stdout || ''}${stderr || ''}${error && !stderr ? error.message : ''}` }));
+    });
+}
 
 function git(repo, ...args) {
     return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 30000,
@@ -116,6 +133,9 @@ class BuildManager {
             CREATE TABLE IF NOT EXISTS working (
                 project TEXT NOT NULL, agent TEXT NOT NULL, title TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '',
                 started_at TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY(project,agent));
+            CREATE TABLE IF NOT EXISTS plan_marks (
+                id INTEGER PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL, sha TEXT NOT NULL, job INTEGER NOT NULL,
+                result TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
         `);
         // Server, worker and CLI open the same file at once: add columns under one write lock.
         this.db.transaction(() => {
@@ -610,7 +630,42 @@ class BuildManager {
             this.db.prepare('UPDATE jobs SET deployed=? WHERE id=?').run(deployed ? 1 : 0, job.id);
             this.finish(job.id, 'passed');
         }).immediate();
+        try { await this.markBuilt(job, project, live?.sha); } catch (error) { console.error('[Build manager] plan marks:', error.message); }
     }
+
+    // The plan follows the releases by itself (Desk promise P-0145, Noam 10.11: "prefer you tell the watchpost agent
+    // to build that"): when a version goes live, every item its changes mark "Built: X.Y" moves to built through the
+    // project's own door, with the commit and the release time as the reason. Settings: view.json, planBuilt.
+    planSetting(id) {
+        let setting;
+        try { setting = JSON.parse(fs.readFileSync(path.join(this.stateDir, 'view.json'), 'utf8')).projects?.[id]?.planBuilt; } catch { return null; }
+        const argv = value => Array.isArray(value) && value.length > 0 && value.every(x => typeof x === 'string' && !x.includes('\0'));
+        if (!setting || !argv(setting.built) || (setting.refresh !== undefined && !argv(setting.refresh))) return null;
+        return setting;
+    }
+    async markBuilt(job, project, previousSha) {
+        const setting = this.planSetting(job.project);
+        if (!setting) return [];
+        const range = previousSha && previousSha !== job.sha && ancestor(project.repo, previousSha, job.sha) ? [`${previousSha}..${job.sha}`] : ['-1', job.sha];
+        const wanted = [];
+        // Oldest change first, so each item's reason names the first change that finished it.
+        for (const entry of git(project.repo, 'log', '--reverse', '--format=%H%x00%B%x1e', ...range).split('\x1e')) {
+            const [sha, body] = entry.trim().split('\0');
+            if (sha) for (const item of builtItems(body)) if (!wanted.some(w => w.item === item)) wanted.push({ item, sha });
+        }
+        const moved = [];
+        for (const { item, sha } of wanted) {
+            if (this.db.prepare("SELECT 1 FROM plan_marks WHERE project=? AND item=? AND result='moved'").get(job.project, item)) continue;
+            const why = `Live since ${now()}: change ${short(sha)} says "Built: ${item}" and went live in release check run ${job.id} (Watchpost build manager)`;
+            const result = await runQuiet(setting.built.map(arg => arg.replace('{item}', item).replace('{why}', why)), project.repo);
+            this.db.prepare('INSERT INTO plan_marks(project,item,sha,job,result,detail,at) VALUES(?,?,?,?,?,?,?)')
+                .run(job.project, item, sha, job.id, result.ok ? 'moved' : 'failed', result.output.trim().slice(-500), now());
+            if (result.ok) moved.push(item);
+        }
+        if (moved.length && setting.refresh) await runQuiet(setting.refresh, project.repo);
+        return moved;
+    }
+    planMarks(id) { return this.db.prepare('SELECT * FROM plan_marks WHERE project=? ORDER BY id DESC LIMIT 50').all(id); }
 
     // Serial stepping (tests, --drain). The worker runs both lanes side by side.
     async tick() { return (await this.quickStep()) || (await this.fullStep()); }
@@ -701,4 +756,4 @@ class BuildManager {
     close() { clearInterval(this.timer); this.db.close(); }
 }
 
-module.exports = { BuildManager, DEFAULT_STATE, sleep };
+module.exports = { BuildManager, DEFAULT_STATE, sleep, builtItems };

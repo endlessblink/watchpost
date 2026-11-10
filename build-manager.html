@@ -94,6 +94,9 @@
         .planned { background: var(--surface); border-radius: 16px; padding: 16px 18px; margin-top: 22px; }
         .planned h3.pl { color: #8FB4E0; margin: 0 0 12px; }
         .p-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .p-lag { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13.5px; color: var(--text-2); margin: -2px 0 12px; }
+        .p-lag .ic { width: 15px; height: 15px; color: var(--act); }
+        .p-lag b { color: var(--act); font-weight: 600; }
         .p-chip { font: inherit; font-size: 13.5px; font-weight: 500; color: var(--text-2); background: var(--card); border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; transition: color .18s, box-shadow .18s; }
         .p-chip b { color: #8FB4E0; font-weight: 600; }
         .p-chip:hover { color: var(--text); }
@@ -382,6 +385,12 @@
         const lanes = plan.lanes.filter(lane => lane.open).sort((a, b) => b.open - a.open);
         const box = el('div', 'planned');
         const title = el('h3', 'pl'); title.append(icon('ring'), 'Planned, not built yet', el('em', '', String(plan.total.open))); box.append(title);
+        // Items whose changes are all live but whose plan line was never moved (Desk P-0145): one line, not a silent fix.
+        if (plan.lagging?.length) {
+            const lag = el('div', 'p-lag'); lag.append(icon('alert'), el('b', '', `${plan.lagging.length} look built, plan not updated:`),
+                el('span', '', plan.lagging.map(item => `${item.item} ${item.name}`).join(' · ')));
+            box.append(lag);
+        }
         if (!lanes.length) { box.append(el('div', 'none-yet', 'Everything in the plan is built or being built.')); return box; }
         const pick = lanes.find(lane => lane.key === plannedLane.get(projectId)) || lanes[0];
         const chips = el('div', 'p-chips');
