@@ -28,6 +28,7 @@ async function main() {
     // Two lanes side by side: a long complete run never delays the quick answer to a newly saved change.
     const lane = async step => { while (true) { if (!await step()) await sleep(1000); } };
     await Promise.all([lane(() => manager.quickStep()), lane(() => manager.fullStep()),
-        lane(async () => { await manager.notify(); return false; })]);
+        lane(async () => { await manager.notify(); return false; }),
+        lane(async () => { manager.watch(); await sleep(9000); return false; })]);
 }
 main().catch(error => { console.error(error); process.exit(1); });

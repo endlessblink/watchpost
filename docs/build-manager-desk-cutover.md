@@ -35,7 +35,9 @@ curl -fsS -m 3 -H 'Content-Type: application/json' \
 ```
 
 Keep the lines above it (backup, plan trace, done marker, `FD_NO_AUTO_RELEASE`, "only the main folder
-releases"). The manager refuses a commit that is not on the main line by itself, so the main-folder guard is a
+releases"). The Desk's main folder is not on a branch called main (on 10.11 it was on a `rebuild/…` branch), so the entry
+names no branch: the released line is whatever the main folder has checked out, as today. The manager refuses a
+commit that is not on that line by itself, so the main-folder guard is a
 second belt, not the only one. The variable that holds the terminal's id must be confirmed by the Desk owner
 (the manager accepts ids of the form `terminal-…`; an empty one is allowed and only means nobody is messaged).
 If Watchpost is down the commit is noted in a file and the next successful submission covers it, because the
@@ -62,7 +64,7 @@ construction).
 ### 3. The manager's project entry (Watchpost side, ready to add)
 
 ```json
-{ "id": "freelance-desk", "mode": "release", "branch": "main",
+{ "id": "freelance-desk", "mode": "release",
   "repo": "/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk",
   "quick": [
     { "name": "Desk parity",    "argv": ["/usr/bin/python3", "-m", "unittest", "tests.test_desk_parity"], "timeoutSeconds": 120, "env": { "PYTHONPATH": "src" } },
@@ -107,10 +109,13 @@ next step.
 
 ## Stages (each one can be stopped and undone)
 
-1. **Shadow (no risk).** Add the project entry as a *trial copy* (`mode: sandbox`, quick checks only as both
-   lanes) and add the submit line to the hook *beside* the existing `systemd-run` block. Releases work exactly as
-   today; the manager only watches and names breaking changes. Run for a day and compare its verdicts with
-   `releases.jsonl`. Undo: remove the one line.
+1. **Watch-only (no risk). APPLIED 2026-11-10 on Noam's go ("Start watch-only now").** The Desk is registered as
+   the trial project `freelance-desk-watch` (`mode: sandbox`, `watch: true`). The manager reads the newest saved
+   change of the Desk's main folder by itself every few seconds, checks a private copy (parity, hook inventory,
+   then the core suite at lowest priority) and names breaking changes on `/builds`. Nothing in the Desk was
+   changed: no hook line, no release, no restart. It knows no terminals yet, so it names the change, not the
+   terminal. Run for a day and compare its verdicts with `releases.jsonl`. Undo: remove the entry from the
+   manager's `projects.json` and restart Watchpost.
 2. **Test-only proof.** Desk owner adds `--test-only` / `--release-only`. Run `--test-only` through the manager
    on a quiet hour; compare with a normal run of the same commit.
 3. **Switch.** Wait until no `desk-release-*` unit is running (`systemctl --user list-units 'desk-release-*'`),

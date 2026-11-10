@@ -73,7 +73,7 @@ class BuildManager {
                 // A sandbox can never touch a real app; a release project must say how it goes live.
                 (release ? !deploy.length : deploy.length > 0) ||
                 (!release && [...project.quick, ...project.full].some(check => check.host)) ||
-                !prefixes(project.restartWhen) || !prefixes(project.restartUnless) ||
+                !prefixes(project.restartWhen) || !prefixes(project.restartUnless) || ![undefined, true, false].includes(project.watch) ||
                 (project.branch !== undefined && !/^[\w./-]{1,100}$/.test(project.branch))) {
                 throw new Error('Invalid project configuration');
             }
@@ -157,6 +157,20 @@ class BuildManager {
             if (!stale) this.db.prepare('INSERT INTO streams VALUES(?,?) ON CONFLICT(project) DO UPDATE SET latest=excluded.latest').run(id, sha);
             return this.job(jobId);
         }).immediate();
+    }
+
+    // Watch-only start for a project: the manager notices the newest saved change itself, so nothing in the
+    // project has to call it. No terminal is known this way; a hook that submits adds that later.
+    watch() {
+        const submitted = [];
+        for (const project of this.projects.values()) {
+            if (project.watch !== true) continue;
+            try {
+                const tip = git(project.repo, 'rev-parse', '--verify', `${project.branch || 'HEAD'}^{commit}`);
+                if (tip !== this.latestSha(project.id) && !this.latestChange(project.id, tip, project.policy)) submitted.push(this.submit({ project: project.id, sha: tip }));
+            } catch (error) { this.watchError = `${project.id}: ${error.message}`; }
+        }
+        return submitted;
     }
 
     job(id) { return this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id); }

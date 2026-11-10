@@ -358,6 +358,16 @@ describe('persistent exact-revision queue', () => {
         expect(() => new BuildManager({ stateDir: join(dir, 'other-state'), configPath: join(stateDir, 'bad.json') })).toThrow('Invalid project configuration');
     });
 
+    it('watch-only: notices the newest saved change by itself, once, and skips what was saved in between', async () => {
+        config.projects[0].watch = true; reopen();
+        save('good'); const b = save('second', 'two');
+        expect(manager.watch().map(j => j.sha)).toEqual([b]); expect(manager.watch()).toEqual([]);
+        await drain(); expect(manager.live('demo').sha).toBe(b);
+        const c = save('bad'); manager.watch(); await drain();
+        expect(manager.status().jobs[0].attribution).toContain(`first failing change: ${c}`); expect(manager.watch()).toEqual([]);
+        expect(manager.live('demo').sha).toBe(b);
+    });
+
     it('bases the quick-check choice on everything saved since the last submitted state', () => {
         const project = manager.projects.get('demo');
         project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];

@@ -27,8 +27,9 @@ goes live.
 - **One view.** `/builds` in Watchpost: what is live, what is in progress, what is blocked and by which change.
 
 Projects are either a **trial copy** (`sandbox`: checked, nothing real is released) or a **release project**
-(`release`: after the complete checks its own release command is run). Today only a trial copy of Freelance Desk
-is registered. Moving the real Desk over is described in
+(`release`: after the complete checks its own release command is run). Since 10.11.2026 the real Freelance Desk is registered in
+watch-only mode (`freelance-desk-watch`: its saved changes are checked on private copies and breaking changes
+are named; nothing is released or restarted by the manager), beside the earlier trial copy. Moving the real Desk over is described in
 [build-manager-desk-cutover.md](build-manager-desk-cutover.md) and is **not applied**.
 
 ## What is proven, and what is not
@@ -151,6 +152,8 @@ verdicts are not reused.
   only; needed when a project's own test runner needs its real tools).
 - `env` on a check adds that project's own settings; `$PRIVATE` stands for the job's private folder. The manager
   itself passes nothing project-specific.
+- `watch: true` makes the manager pick up the newest saved change of the project by itself (no hook needed; no
+  terminal is known that way).
 - `retryAlone: true` is the flaky retry list. `failurePattern` (one capture group) names failing tests; without it
   the unittest, pytest, vitest and Desk retry formats are recognized.
 
