@@ -13,7 +13,7 @@ instance does the Watchpost side and never edits the Desk.
 Read first:
 - `/media/endlessblink/data/my-projects/ai-development/devops/watchpost/docs/build-manager.md` (top section, two minutes)
 - `/media/endlessblink/data/my-projects/ai-development/devops/watchpost/docs/build-manager-desk-cutover.md`
-  (written before your new `scripts/release_queue.sh`; the idea holds, the script names are yours to map)
+  (updated 10.11 13:20 to your new single queue `scripts/release_queue.sh` / unit `desk-release-queue`)
 - Live view of what the manager already sees of the Desk (watch-only, switches nothing): http://localhost:6010/builds
 
 What the build manager does: it takes each saved change of the Desk's main folder in order, runs a quick check

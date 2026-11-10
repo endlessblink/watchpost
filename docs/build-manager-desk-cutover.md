@@ -6,8 +6,13 @@ is ready.
 
 ## In plain words
 
-Today every saved change that touches the Desk folder starts its own release run. Runs overlap, test whatever
-is newest when they start, and a change outside the Desk folder starts nothing. After the cut-over a saved change
+Until 10.11 every saved change that touches the Desk folder started its own release run and runs overlapped.
+Since 10.11 (read in the Desk main folder at 13:20, commit `dcc52ce1`) the Desk has one queue of its own:
+`scripts/hooks/post-commit` leaves the mark `.state/release-pending` and starts the single unit
+`desk-release-queue` (`scripts/release_queue.sh` around `desk_home/safe_restart.sh --after-fix`); a change that
+lands during a run gets exactly one more run on the newest state, and `.state/release-freeze` stops all of it.
+That ended the overlap, but a run still tests whatever is newest when it starts, nobody names the change that
+broke it, and a change outside the Desk folder starts nothing. After the cut-over a saved change
 only *tells the build manager*. The manager runs the Desk's own complete tests on one exact version at a time and
 then calls the Desk's own restart step for that same version. The Desk keeps everything that protects Noam during
 a restart (never under a reply, the health check after the restart, the automatic step back).
@@ -16,17 +21,19 @@ a restart (never under a reply, the health check after the restart, the automati
 
 | Today | After the cut-over |
 |---|---|
-| `scripts/hooks/post-commit` starts one `systemd-run … desk_home/safe_restart.sh --after-fix` per commit that touches `desk_home/` | The hook's last block becomes one line: submit the exact commit and the terminal to the manager (below). Every commit on the main folder is submitted, whatever it touches. |
+| `scripts/hooks/post-commit` marks `.state/release-pending` and starts the one unit `desk-release-queue` (`scripts/release_queue.sh` → `desk_home/safe_restart.sh --after-fix`) for a commit that touches `desk_home/` | The hook's last block becomes one line: submit the exact commit and the terminal to the manager (below). Every commit on the main folder is submitted, whatever it touches. |
 | `safe_restart.sh` picks whatever `HEAD` is when it gets its lock | The manager passes the exact commit; the script tests and releases that commit or refuses. |
 | `safe_restart.sh` runs the suite itself, then restarts | Two entry points of the same script: `--test-only <sha>` (the manager's complete check) and `--release-only <sha>` (the manager's release step). |
-| Order and waiting: the script's own lock, 40 minutes wait, one unit per commit | The manager's queue. The script's lock stays as a second belt. |
+| Order and waiting: the Desk's single queue unit and the script's own lock | The manager's queue. `scripts/release_queue.sh` is no longer started; the script's lock stays as a second belt. |
 | "Which commit broke it": nobody | The manager names it and fills the terminal's inbox. |
 | A commit outside `desk_home/` releases nothing | It is checked like any other; the Desk restarts only if app files changed since the last release (`restartWhen: desk_home/`, `restartUnless: desk_home/tests/`, the two rules the hook has today). |
 
 ### 1. The hook (Desk owner)
 
-Replace the block from `git diff-tree … grep '^desk_home/'` to the `systemd-run` call in
-`scripts/hooks/post-commit` with:
+Replace the block from `git diff-tree … grep '^desk_home/'` to the `systemd-run … desk-release-queue` call
+(including the `.state/release-pending` mark and the "a release run is in progress" check) in
+`scripts/hooks/post-commit` with the line below. The freeze check above it stays: while `.state/release-freeze`
+exists nothing is submitted, and the manager sees the commits by itself once the freeze is lifted.
 
 ```bash
 curl -fsS -m 3 -H 'Content-Type: application/json' \
@@ -96,7 +103,7 @@ construction).
 ### 4. Other ways a release can start today (Desk owner to route or close)
 
 Found by reading the main folder on 10.11; each must either submit to the manager or stop releasing:
-`desk_home/server.py` (the Desk's own fix queue releases saved code when a background job ends),
+`scripts/release_queue.sh` (the Desk's single queue; nothing may start it after the switch), `desk_home/server.py` (the Desk's own fix queue releases saved code when a background job ends),
 `desk_home/own_release_check.sh` (records green trees), `desk_home/release_switch.sh` (called by the script
 only), and any terminal that runs `safe_restart.sh` by hand (closed by the refusal in section 2).
 
@@ -119,10 +126,10 @@ next step.
 2. **Test-only proof.** Desk owner adds `--test-only` / `--release-only`. Run `--test-only` through the manager
    on a quiet hour; compare with a normal run of the same commit.
 3. **Switch.** Wait until no `desk-release-*` unit is running (`systemctl --user list-units 'desk-release-*'`),
-   remove the `systemd-run` block from the hook, switch the entry to `mode: release`, turn on the refusal in
+   replace the `desk-release-queue` block in the hook with the submit line, switch the entry to `mode: release`, turn on the refusal in
    `safe_restart.sh`, route the Desk's own fix queue. From here the manager is the only way to release.
 4. **Watch.** Target from Noam's open goal: live within 10 minutes of saving. `/builds` and `releases.jsonl` show
-   it. Undo of stage 3: put the `systemd-run` block back and set the entry back to `sandbox`; both are one commit
+   it. Undo of stage 3: put the `desk-release-queue` block back (revert the hook commit) and set the entry back to `sandbox`; both are one commit
    and one config line.
 
 ## Risks and how each is held

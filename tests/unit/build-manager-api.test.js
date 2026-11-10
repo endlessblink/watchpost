@@ -107,8 +107,20 @@ describe('build manager HTTP boundary', () => {
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const page = await res.text();
-        expect(page).toContain('Every saved change is checked in order');
+        expect(page).toContain('Where the work you asked for stands');
+        expect(page).toContain('/api/builds/view');
         expect(page).toContain('textContent');
         expect(page).not.toContain('innerHTML');
+    });
+
+    it('serves the plain-words view the page reads, with practice copies left out', async () => {
+        manager.status.mockReturnValue({ mode: 'sandbox', projects: [{ id: 'desk-sandbox', mode: 'sandbox', live: null }, { id: 'shop-watch', mode: 'sandbox', live: null }], jobs: [] });
+        const res = await fetch(`${base}/api/builds/view`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        const body = await res.json();
+        expect(body.practiceHidden).toBe(1);
+        expect(body.projects).toHaveLength(1);
+        expect(body.projects[0]).toMatchObject({ title: 'Shop', headline: { tone: 'idle', text: 'Nothing has been saved here yet.' }, attention: [], moving: [], rest: [] });
     });
 });

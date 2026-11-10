@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { buildView, loadSettings, agentNamer } = require('./build-manager-view');
 
 function submissionError(req) {
     if (!['127.0.0.1', 'localhost', '::1', '[::1]', 'endlessblink.tail07658e.ts.net'].includes(req.hostname)) return 'Unrecognized Watchpost host';
@@ -32,6 +33,19 @@ function submissionError(req) {
 function mountBuildManagerRoutes(app, manager) {
     app.get('/api/builds', (_req, res) => {
         res.set('Cache-Control', 'no-store').json(manager.status());
+    });
+    // The same records as pieces of work in plain words, for the Releases page (modules/build-manager-view.js).
+    let agentName = null;
+    app.get('/api/builds/view', (_req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            if (!agentName && manager.stateDir) agentName = agentNamer(manager.stateDir);
+            return res.json(buildView({ status: manager.status(), projects: manager.projects, agentName: agentName || undefined,
+                settings: manager.stateDir ? loadSettings(manager.stateDir) : undefined,
+                retryCommand: `${process.execPath} ${path.resolve(__dirname, '..', 'bin', 'watchpost-build')} retry` }));
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
+        }
     });
     app.post('/api/builds', (req, res) => {
         res.set('Cache-Control', 'no-store');
