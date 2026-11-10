@@ -172,6 +172,18 @@ describe('the Releases view', () => {
         expect(project.rest[0].runs).toBe(2);
     });
 
+    it('takes an old failed change off "Stuck" once a newer live version contains its fix (Noam 10.11: "what happens to old stuck tasks?")', () => {
+        const log = path.join(dir, 'releases.jsonl');
+        fs.writeFileSync(log, `${JSON.stringify({ commit: sha('b').slice(0, 8), result: 'live', end: '2026-11-10T11:00:00+02:00' })}\n`);
+        const settings = { projects: { 'freelance-desk-watch': { releaseLog: log } } };
+        const fixed = buildView(base([job(2, 'b', 'passed'), job(1, 'a', 'failed', { error: 'full checks failed: Core suite (exit 1)' })], { settings })).projects[0];
+        expect(fixed.attention).toHaveLength(0);
+        expect(fixed.headline.text).toBe('Nothing is broken. Everything that was saved is live.');
+        const after = buildView(base([job(2, 'b', 'failed', { error: 'full checks failed: Core suite (exit 1)' }), job(1, 'a', 'passed')],
+            { settings: { projects: { 'freelance-desk-watch': { releaseLog: path.join(dir, 'none.jsonl') } } } })).projects[0];
+        expect(after.attention.map(work => work.title)).toEqual(['Work b']);
+    });
+
     it('groups the changes that answer one request of his into one piece of work', () => {
         const same = "Noam 10.11 (N-77): 'make the plan reliable'.";
         const out = buildView(base([job(2, 'b', 'building'), job(1, 'a', 'passed')], { reader: reader({ a: `First part\n\n${same}`, b: `Second part\n\n${same}` }) }));

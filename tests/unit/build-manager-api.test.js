@@ -107,7 +107,7 @@ describe('build manager HTTP boundary', () => {
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const page = await res.text();
-        for (const column of ['Stuck', 'Moving', 'Live today']) expect(page).toContain(`'${column}'`);
+        for (const column of ['Stuck', 'Being built', 'Testing', 'Live today']) expect(page).toContain(`'${column}'`);
         expect(page).toContain('/api/builds/view');
         expect(page).toContain('textContent');
         expect(page).not.toContain('innerHTML');

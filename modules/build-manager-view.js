@@ -240,7 +240,8 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         const isLive = Boolean(liveSha && repo && reader.contains(repo, sha, liveSha));
         const release = [...log].reverse().find(row => sha.startsWith(row.commit)) || null;
         let state;
-        if (job.status === 'failed') state = 'broken';
+        // A failed change that a newer live version already contains was fixed after it: no longer stuck.
+        if (job.status === 'failed') state = isLive ? 'covered' : 'broken';
         else if (isLive) state = 'live';
         else if (ACTIVE.includes(job.status) || job.status === 'interrupted') state = 'checking';
         else if (release && release.result !== 'live') state = 'broken';
