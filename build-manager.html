@@ -44,6 +44,7 @@
         .lane { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr) 200px; gap: 18px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
         .lane:last-child { border: 0; }
         .lane-name { font-weight: 500; font-size: 15.5px; overflow-wrap: anywhere; }
+        .lane-total { display: block; font-weight: 400; font-size: 13px; color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
         .nums { display: flex; gap: 12px; justify-content: flex-end; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
         .nums span { display: flex; gap: 4px; align-items: center; min-width: 36px; }
         .nums .ic { width: 14px; height: 14px; }
@@ -345,7 +346,11 @@
                 const num = el('span', `${tone}${lane[kind] ? '' : ' z'}`); num.title = word; num.setAttribute('aria-label', `${lane[kind]} ${word}`);
                 num.append(icon(iconName), String(lane[kind])); nums.append(num);
             }
-            row.append(el('div', 'lane-name', lane.name), stack(lane, true), nums);
+            // How many tasks the lane holds in all (Noam 10.11: "add numbers to each lane so that I can see how many tasks are in each").
+            const laneName = el('div', 'lane-name', lane.name);
+            const all = lane.done + lane.building + lane.open;
+            laneName.append(el('small', 'lane-total', `${all} ${all === 1 ? 'task' : 'tasks'}`));
+            row.append(laneName, stack(lane, true), nums);
             const names = pick ? lane.items?.[pick] || [] : [];
             if (pick && !names.length) row.classList.add('dim');
             if (names.length) {

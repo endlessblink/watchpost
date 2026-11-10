@@ -35,6 +35,11 @@ html,body{height:100%;overflow:hidden}
 .stat:hover{background:var(--card)}
 .st-ready .ic{color:var(--done)} .st-blocked .ic{color:var(--pause)} .st-active .ic{color:var(--act)}
 .st-review .ic{color:var(--review)} .st-overdue .ic{color:var(--p1)}
+.totals .w{font-family:var(--f-ui);font-size:12.5px;color:var(--text-3)}
+.tt-all .ic{color:var(--text)} .tt-built .ic{color:var(--done)} .tt-building .ic{color:var(--act)} .tt-open .ic{color:var(--text-3)}
+.tt-stuck .ic{color:var(--p1)} .tt-live .ic{color:var(--accent,var(--done))}
+.tt-releases{display:contents} .tt-releases[hidden]{display:none}
+.tt-sep{width:1px;height:16px;background:var(--line);margin:0 4px}
 
 .tools{display:flex;align-items:center;gap:4px}
 .tool-gap{width:6px}
@@ -407,6 +412,8 @@ details[open]>summary::before{transform:rotate(90deg)}
   .toolbar .spacer{display:none}
   .toolbar-stats{order:3;flex:1 1 100%;justify-content:space-between}
   .stat{flex:1;justify-content:center;padding:0 6px}
+  .totals{order:4;flex-wrap:wrap;justify-content:flex-start}
+  .totals .stat{flex:0 0 auto;white-space:nowrap}
   .graph-pane{flex:0 0 auto;height:auto;min-height:0;overflow:visible}
   .graph-pane:has(#sprint-layout[hidden]){height:68vh;overflow:hidden}
   .sprint-layout{position:static}

@@ -202,6 +202,7 @@ function describe(change, byShaTitle) {
     const { job, state, attempts, release } = change;
     if (state === 'live') return { say: 'Live.', advice: '' };
     if (state === 'ready') return { say: 'Checked and fine. Waiting for its turn to go live.', advice: '' };
+    if (state === 'covered' && job.status === 'fixed') return { say: 'Its checks failed once; they pass now in a newer change, which goes live with it.', advice: '' };
     if (state === 'covered') return { say: 'Checked together with the newer change above it.', advice: '' };
     if (state === 'checking') {
         const step = { pending: 'Waiting for the quick check.', checking: 'The quick check is running.', queued: 'Quick check passed. Waiting for the full check.',
@@ -252,6 +253,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         let state;
         // A failed change that a newer live version already contains was fixed after it: no longer stuck.
         if (job.status === 'failed') state = isLive ? 'covered' : 'broken';
+        else if (job.status === 'fixed') state = isLive ? 'live' : 'covered';
         else if (isLive) state = 'live';
         else if (ACTIVE.includes(job.status) || job.status === 'interrupted') state = 'checking';
         else if (release && release.result !== 'live') state = 'broken';

@@ -511,6 +511,33 @@ class BuildManager {
         else if (blame.culprit) this.announce(target, project, blame, target.error, 'found');
     }
 
+    // A failed change whose failing checks have since passed on a newer change that contains it is fixed: it leaves
+    // "Stuck" by itself, the hunt for who broke it stops, and its agent is told once (Noam 10.11: "I want passing
+    // tests that failed be cleared automatically without another agent needing to do that").
+    sweepFixed(projectId) {
+        const project = this.projects.get(projectId);
+        if (!project) return [];
+        const cleared = [];
+        for (const job of this.db.prepare("SELECT * FROM jobs WHERE project=? AND kind='change' AND status='failed' AND spec IS NOT NULL ORDER BY id").all(projectId)) {
+            let spec;
+            try { spec = JSON.parse(job.spec); } catch { continue; }
+            if (!spec?.phase || !Array.isArray(spec.names) || !spec.names.length) continue;
+            const passers = this.db.prepare(`SELECT j.id, j.sha FROM jobs j WHERE j.project=? AND j.sha<>? AND j.kind='change' AND
+                (SELECT COUNT(DISTINCT p.name) FROM phases p WHERE p.job=j.id AND p.phase=? AND p.result='passed' AND p.name IN (${spec.names.map(() => '?').join(',')}))=?
+                ORDER BY j.id`).all(projectId, job.sha, spec.phase, ...spec.names, spec.names.length);
+            const fixer = passers.find(passer => { try { return ancestor(project.repo, job.sha, passer.sha); } catch { return false; } });
+            if (!fixer) continue;
+            this.db.transaction(() => {
+                this.db.prepare("UPDATE jobs SET status='fixed',attribution=?,finished_at=COALESCE(finished_at,?) WHERE id=? AND status='failed'")
+                    .run(`fixed later: ${fixer.sha} passed the same ${spec.phase} checks`, now(), job.id);
+                this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE kind='bisect' AND target=? AND status IN ('queued','pending')").run(now(), job.id);
+            }).immediate();
+            this.post(job.id, job.terminal, 'fixed', `Build manager: the checks that failed for your change ${short(job.sha)} in ${job.project} pass now, in the newer change ${short(fixer.sha)}. Nothing to do; it is no longer stuck. Details: /builds in Watchpost.`);
+            cleared.push(job.id);
+        }
+        return cleared;
+    }
+
     finish(id, status, error = '', attribution = 'candidate only') {
         this.db.prepare('UPDATE jobs SET status=?,error=?,attribution=?,finished_at=? WHERE id=?').run(status, error, attribution, now(), id);
     }
@@ -552,6 +579,7 @@ class BuildManager {
                 this.db.prepare("UPDATE jobs SET status='queued',phase='waiting for complete checks' WHERE id=?").run(job.id);
                 this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE project=? AND status='queued' AND kind='change' AND id<>?").run(now(), job.project, job.id);
             }).immediate();
+            this.sweepFixed(job.project);
         } catch (error) {
             if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
             else this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
@@ -559,9 +587,23 @@ class BuildManager {
         return true;
     }
 
+    // Which job the full lane runs next. While the release is green, real changes first: finding an old culprit
+    // never delays a release. While it is red (the last complete run of a change failed), changes and culprit
+    // searches take turns; otherwise steady saving starved every search for hours and nobody was told "your change
+    // broke it" (10.11: release red ~3 h, bisects 60, 63, 72, 79, 81, 82 never ran).
+    nextFull() {
+        const change = this.db.prepare("SELECT * FROM jobs WHERE status='queued' AND kind='change' ORDER BY id LIMIT 1").get();
+        const bisect = this.db.prepare("SELECT * FROM jobs WHERE status='queued' AND kind='bisect' ORDER BY id LIMIT 1").get();
+        if (!change || !bisect) return change || bisect;
+        const ranFull = "EXISTS (SELECT 1 FROM phases p WHERE p.job=jobs.id AND p.phase='full')";
+        const lastChange = this.db.prepare(`SELECT status FROM jobs WHERE project=? AND kind='change' AND finished_at IS NOT NULL AND ${ranFull} ORDER BY finished_at DESC, id DESC LIMIT 1`).get(bisect.project);
+        const red = lastChange && ['failed', 'fixed'].includes(lastChange.status);
+        const lastRun = this.db.prepare(`SELECT kind FROM jobs WHERE project=? AND finished_at IS NOT NULL AND (kind='bisect' OR ${ranFull}) ORDER BY finished_at DESC, id DESC LIMIT 1`).get(bisect.project);
+        return red && lastRun?.kind !== 'bisect' ? bisect : change;
+    }
+
     async fullStep() {
-        // Real changes first; finding an old culprit never delays a release.
-        const job = this.db.prepare("SELECT * FROM jobs WHERE status='queued' ORDER BY (kind='bisect'), id LIMIT 1").get();
+        const job = this.nextFull();
         if (!job) return false;
         this.db.prepare("UPDATE jobs SET status='building' WHERE id=?").run(job.id);
         const project = this.projects.get(job.project);
@@ -576,7 +618,7 @@ class BuildManager {
             } else {
                 const failed = await this.checks(job, project, 'full', project.full, job.snapshot, 'full');
                 if (failed.length) this.fail(job, project, 'full', failed);
-                else await this.promote(job, project);
+                else { this.sweepFixed(job.project); await this.promote(job, project); }
             }
         } catch (error) {
             if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
@@ -697,6 +739,8 @@ class BuildManager {
             if (!newer && project?.policy === job.policy && job.attempt < 3) this.requeue(job);
             else if (!newer) this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was interrupted three times and is not being tried again. Details: /builds in Watchpost.`);
         }
+        // Failures fixed while no worker ran (or before this rule existed) are cleared too.
+        for (const id of this.projects.keys()) this.sweepFixed(id);
     }
 
     // ---- telling the terminal ---------------------------------------------------------------------------------

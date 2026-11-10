@@ -53,6 +53,79 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+describe('the worker loads new code by itself', () => {
+    it('exits cleanly between steps once its code changes on disk, so it is started again on the new code', async () => {
+        const { done } = worker('serve');
+        await new Promise(r => setTimeout(r, 1500));
+        const script = join(root, 'scripts/build-manager-worker.js');
+        const later = new Date(Date.now() + 1000);
+        const { utimesSync, statSync } = await import('node:fs');
+        const before = statSync(script);
+        utimesSync(script, before.atime, later);
+        try { expect(await Promise.race([done, new Promise(r => setTimeout(() => r('still running'), 15000))])).toBe(0); }
+        finally { utimesSync(script, before.atime, before.mtime); }
+    }, 20000);
+});
+
+describe('culprit searches cannot starve', () => {
+    const queued = (sha, kind = 'change', extra = {}) => manager.db.prepare("INSERT INTO jobs(project,sha,policy,status,created_at,attempt,kind,target,spec) VALUES('demo',?,?,'queued',?,?,?,?,?)")
+        .run(sha, manager.projects.get('demo').policy, new Date().toISOString(), extra.attempt || 1, kind, extra.target || null, extra.spec || null).lastInsertRowid;
+    const finished = (sha, kind, status, at, full = true) => {
+        const id = manager.db.prepare("INSERT INTO jobs(project,sha,policy,status,created_at,finished_at,attempt,kind) VALUES('demo',?,?,?,?,?,?,?)")
+            .run(sha, manager.projects.get('demo').policy, status, at, at, 1, kind).lastInsertRowid;
+        if (full) manager.db.prepare("INSERT INTO phases(job,phase,name,attempt,result,seconds,log) VALUES(?,'full','value check',1,?,0,'')").run(id, status === 'passed' ? 'passed' : 'exit:2');
+        return id;
+    };
+    it('while the release is red, changes and searches take turns; while it is green, changes go first', () => {
+        const sha = c => c.repeat(40);
+        finished(sha('a'), 'change', 'failed', '2026-11-10T10:00:00.000Z');                 // red
+        const change = queued(sha('c')); const bisect = queued(sha('b'), 'bisect', { attempt: 2 });
+        expect(manager.nextFull().id).toBe(bisect);                                            // a change ran last: the search's turn
+        finished(sha('b'), 'bisect', 'failed', '2026-11-10T10:10:00.000Z');
+        expect(manager.nextFull().id).toBe(change);                                            // a search ran last: a change's turn
+        finished(sha('d'), 'change', 'passed', '2026-11-10T10:20:00.000Z');                 // green again
+        expect(manager.nextFull().id).toBe(change);                                            // release first
+        manager.db.prepare("UPDATE jobs SET status='superseded' WHERE id=?").run(change);
+        expect(manager.nextFull().id).toBe(bisect);                                            // nothing else waiting: the search runs
+    });
+});
+
+describe('a failure that passes later clears itself', () => {
+    it('a failed change leaves "failed" once a newer change containing it passes the same checks; its culprit hunt stops and its agent is told', async () => {
+        const good = save('good');
+        manager.submit({ project: 'demo', sha: good }); await drain();
+        const bad = save('bad');
+        const broken = manager.submit({ project: 'demo', sha: bad, terminal: T1 }); await drain();
+        expect(manager.job(broken.id).status).toBe('failed');
+        // an older failure from another line of history is never cleared by an unrelated pass
+        const fixed = save('fixed');
+        manager.submit({ project: 'demo', sha: fixed, terminal: T2 }); await drain();
+        const after = manager.job(broken.id);
+        expect(after.status).toBe('fixed');
+        expect(after.attribution).toBe(`fixed later: ${fixed} passed the same quick checks`);
+        expect(manager.db.prepare("SELECT message FROM outbox WHERE job=? AND kind='fixed'").get(broken.id).message).toMatch(/pass now, in the newer change/);
+        expect(manager.db.prepare("SELECT COUNT(*) n FROM jobs WHERE kind='bisect' AND status IN ('queued','pending')").get().n).toBe(0);
+        expect(manager.live('demo').sha).toBe(fixed);
+    });
+
+    it('a pass on a change that does not contain the failure clears nothing, and a sweep on start clears failures fixed earlier', async () => {
+        const base = save('good');
+        manager.submit({ project: 'demo', sha: base }); await drain();
+        const bad = save('bad');
+        const broken = manager.submit({ project: 'demo', sha: bad }); await drain();
+        git('checkout', '-qb', 'side', base); const side = save('side');
+        manager.submit({ project: 'demo', sha: side }).id;
+        await drain();
+        expect(manager.job(broken.id).status).toBe('failed');
+        // a pass recorded directly (as by an older worker without this rule), then the start-up sweep
+        git('checkout', '-q', '-'); const later = save('later');
+        const job = manager.submit({ project: 'demo', sha: later });
+        manager.db.prepare("INSERT INTO phases(job,phase,name,attempt,result,seconds,log) VALUES(?,?,?,1,'passed',0,'')").run(job.id, 'quick', 'value check');
+        manager.recover();
+        expect(manager.job(broken.id).status).toBe('fixed');
+    });
+});
+
 describe('the plan follows the releases (Desk P-0145)', () => {
     const commit = (value, ...body) => {
         writeFileSync(join(repo, 'value'), value); git('add', '-f', '--', 'value');
@@ -123,8 +196,10 @@ describe('persistent exact-revision queue', () => {
         const a = save('good'); const b = save('bad'); const c = save('good');
         const jobs = [a, b, c].map(sha => manager.submit({ project: 'demo', sha }));
         await drain();
-        expect(jobs.map(j => manager.job(j.id).status)).toEqual(['superseded', 'failed', 'passed']);
-        expect(manager.job(jobs[1].id).attribution).toContain('first failing change:');
+        // the failed state is cleared by itself once the newer change passes the same checks (Noam 10.11)
+        expect(jobs.map(j => manager.job(j.id).status)).toEqual(['superseded', 'fixed', 'passed']);
+        expect(manager.job(jobs[1].id).attribution).toBe(`fixed later: ${c} passed the same quick checks`);
+        expect(manager.job(jobs[1].id).error).toMatch(/^quick checks failed: value check/);   // what went wrong stays on record
         expect(manager.status().jobs.flatMap(j => j.phases).filter(p => p.phase === 'full')).toHaveLength(1);
         expect(manager.live('demo').sha).toBe(c);
     });
@@ -292,13 +367,15 @@ describe('persistent exact-revision queue', () => {
         expect(manager.submit({ project: 'demo', sha: c }).id).toBe(culprit.id);
     });
 
-    it('a real change always runs before a helper run that looks for an old culprit', async () => {
+    it('while the release is red, a waiting fix runs right after one culprit search, never behind all of them', async () => {
         config.projects[0].quick = [pass('fast')]; reopen();
         const a = save('good'); manager.submit({ project: 'demo', sha: a }); await drain();
         save('x', 'one'); save('bad'); const d = save('y', 'two');
         manager.submit({ project: 'demo', sha: d }); await manager.quickStep(); await manager.fullStep();
         const fix = save('good'); const repaired = manager.submit({ project: 'demo', sha: fix }); await manager.quickStep();
-        await manager.fullStep();
+        await manager.fullStep();                                   // the search's turn: a change ran last
+        expect(manager.db.prepare("SELECT COUNT(*) n FROM jobs WHERE kind='bisect' AND finished_at IS NOT NULL").get().n).toBe(1);
+        await manager.fullStep();                                   // then the fix
         expect(manager.job(repaired.id).status).toBe('passed'); expect(manager.live('demo').sha).toBe(fix);
     });
 

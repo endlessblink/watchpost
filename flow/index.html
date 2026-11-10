@@ -21,6 +21,18 @@
         <span class="stat st-review" title="Review / waiting on another lane"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/></svg><span id="stat-review">0</span><span class="sr"> review</span></span>
         <span class="stat st-overdue" title="Overdue: past due date"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="stat-overdue">0</span><span class="sr"> overdue</span></span>
       </span>
+      <!-- How many tasks there are in all (Noam 10.11: "another list with icons that cover amounts of tasks in general", picked B). -->
+      <span class="toolbar-stats totals" id="totals" aria-label="All tasks">
+        <span class="stat tt-all" title="All tasks in this plan"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span id="total-all">0</span><span class="w">tasks</span></span>
+        <span class="stat tt-built" title="Built (done, or built and waiting for your word)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span id="total-built">0</span><span class="w">built</span></span>
+        <span class="stat tt-building" title="Being built now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 11-2.3-5.7M20 4.5v4.5h-4.5"/></svg><span id="total-building">0</span><span class="w">being built</span></span>
+        <span class="stat tt-open" title="Not built yet"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg><span id="total-open">0</span><span class="w">not built</span></span>
+        <span class="tt-releases" id="total-releases" hidden>
+          <span class="tt-sep" aria-hidden="true"></span>
+          <span class="stat tt-stuck" title="Saved changes that did not pass their checks"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span id="total-stuck">0</span><span class="w">stuck</span></span>
+          <span class="stat tt-live" title="Changes that went live today"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span id="total-live">0</span><span class="w">live today</span></span>
+        </span>
+      </span>
       <span class="spacer"></span>
       <span class="tools">
         <button class="toolbar-toggle tb on" id="toggle-rank-labels" type="button" title="Stages: show section labels on the left" aria-label="Show stage labels">
@@ -1866,6 +1878,7 @@
     }
 
     function renderDeliveryStats(lineStates, backlogGroups, taskById) {
+      renderTotals();
       const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
       const current = lineStates.filter(line => !line.isDone && line.blockingLineIds.length === 0);
       const blocked = current.filter(line => line.state === 'blocked').length;
@@ -2860,7 +2873,35 @@
       }
     }
 
+    // The overall counts strip: this plan's tasks by state, and, when the project releases through the Watchpost
+    // build manager, what is stuck and what went live today (same numbers as the Releases board).
+    let releaseCounts = null, releaseCountsAt = 0;
+    function renderTotals() {
+      const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      const built = allTasks.filter(t => t.status === 'done' || t.status === 'review').length;
+      const building = allTasks.filter(t => t.status === 'in-progress').length;
+      set('total-all', allTasks.length);
+      set('total-built', built);
+      set('total-building', building);
+      set('total-open', allTasks.length - built - building);
+      const shown = () => {
+        const box = document.getElementById('total-releases');
+        const name = (currentProjectRoot || '').split('/').filter(Boolean).pop() || '';
+        const project = (releaseCounts || []).find(p => p.id === name);
+        if (box) box.hidden = !project;
+        if (!project) return;
+        const isToday = at => at && new Date(at).toDateString() === new Date().toDateString();
+        set('total-stuck', project.attention.length);
+        set('total-live', project.rest.filter(w => w.state === 'live' && isToday(w.liveAt)).length);
+      };
+      shown();
+      if (Date.now() - releaseCountsAt < 20000) return;
+      releaseCountsAt = Date.now();
+      fetch('/api/builds/view').then(r => r.ok ? r.json() : null).then(view => { releaseCounts = view?.projects || []; shown(); }).catch(() => {});
+    }
+
     function renderStats(tasks) {
+      renderTotals();
       const active = tasks.filter(t => t.status !== 'done');
       const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
       set('stat-ready',   active.filter(t => t.isReady).length);
