@@ -3,143 +3,319 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Build manager · Watchpost</title>
+    <title>Releases · Watchpost</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/dusk-tokens.css">
     <style>
-        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10151d; color: #e8edf5; }
-        * { box-sizing: border-box; }
-        body { max-width: 1120px; margin: auto; padding: 36px 24px; }
-        a { color: #a6c8ff; }
-        header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-        h1 { margin-bottom: 8px; font-size: 30px; }
-        h2 { font-size: 20px; margin-top: 32px; }
-        h3 { font-size: 17px; margin: 0 0 12px; overflow-wrap: anywhere; }
-        p { line-height: 1.55; }
-        .notice { border-left: 3px solid #d6b66d; color: #e8d29c; padding: 10px 16px; background: #24231f; }
-        #connection, .muted { color: #a5b2c6; }
-        #projects { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-        article { border: 1px solid #2c3748; border-radius: 10px; background: #171e29; padding: 20px; margin: 12px 0; }
-        #projects article { margin: 0; }
-        dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 18px; margin: 0; font-size: 14px; }
-        dt { color: #a5b2c6; }
-        dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-        .status { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #26354c; margin: 0 0 16px; font-size: 13px; }
-        .failed, .interrupted { background: #522e37; color: #ffc3ca; }
-        .passed { background: #203f33; color: #bbf0cf; }
-        button { background: #24334a; border: 1px solid #4b6388; border-radius: 6px; color: inherit; padding: 12px 16px; cursor: pointer; }
-        button:focus-visible, a:focus-visible { outline: 2px solid #a6c8ff; outline-offset: 4px; }
-        @media (max-width: 520px) { body { padding: 20px 16px; } header { align-items: start; } h1 { font-size: 25px; } dl { grid-template-columns: 85px minmax(0, 1fr); gap: 10px; } }
+        /* Fallback tokens: the page stays readable if the shared file does not load. */
+        :root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --card-2:#2B3040; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4;
+            --text-3:#868DA2; --accent:#7CC3B3; --accent-soft:#22332F; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A;
+            --f-ui:'Geist',system-ui,sans-serif; --f-mono:'Geist Mono',ui-monospace,monospace; color-scheme: dark; }
+        html, body { height: auto; }
+        body { background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 15px; line-height: 1.5; margin: 0; }
+        .page { max-width: 1040px; margin: 0 auto; padding: 40px 32px 96px; }
+        .back { color: var(--text-3); font-size: 13.5px; }
+        .back:hover { color: var(--text); }
+        .framed .back { display: none; }
+        .top { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 20px 0 8px; }
+        h1 { font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 600; margin: 0; }
+        .lede { color: var(--text-2); margin: 10px 0 0; max-width: 62ch; text-wrap: pretty; }
+        .fresh { color: var(--text-3); font-size: 13px; white-space: nowrap; }
+        .fresh.stale { color: var(--p1); }
+
+        .project { margin-top: 56px; }
+        .project-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+        h2 { font-size: 22px; letter-spacing: -0.01em; font-weight: 600; margin: 0; }
+        .kind { color: var(--text-3); font-size: 13.5px; }
+        .headline { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; font-size: 17px; font-weight: 500; text-wrap: pretty; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; background: var(--done); }
+        .headline.moving .dot { background: var(--act); animation: breathe 1.8s ease-in-out infinite; }
+        .headline.blocked .dot { background: var(--p1); }
+        .headline.idle .dot { background: var(--text-3); }
+        .live-now { color: var(--text-2); margin: 6px 0 0 22px; font-size: 14px; max-width: 78ch; }
+        .live-now b { color: var(--text); font-weight: 500; }
+
+        .lane { margin-top: 28px; background: var(--surface); border-radius: 18px; overflow: hidden; }
+        .lane-head, .change { display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 40px; padding: 0 28px; }
+        .lane-head { padding-top: 16px; padding-bottom: 12px; color: var(--text-3); font-size: 12.5px; }
+        .stations { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; }
+        .change { padding-top: 20px; padding-bottom: 20px; border-top: 1px solid var(--line); align-items: start; }
+        .change.quiet { padding-top: 12px; padding-bottom: 12px; }
+        .title { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; }
+        .quiet .title { color: var(--text-3); font-weight: 400; -webkit-line-clamp: 1; }
+        .meta { color: var(--text-3); font-size: 13px; margin-top: 4px; }
+        .say { margin-top: 10px; font-size: 14px; color: var(--text-2); max-width: 60ch; text-wrap: pretty; }
+        .say.bad { color: #F0A99F; }
+        .say.good { color: var(--done); }
+
+        /* The progress lane: four stops joined by one rail. */
+        .track { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); padding-top: 3px; }
+        .stop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+        .stop::before { content: ''; position: absolute; top: 10px; right: 50%; width: 100%; height: 2px; background: var(--line); }
+        .stop:first-child::before { display: none; }
+        .stop.done::before, .stop.active::before, .stop.failed::before, .stop.waiting::before { background: var(--done); }
+        .node { position: relative; z-index: 1; width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line);
+            display: grid; place-items: center; }
+        .node svg { width: 12px; height: 12px; fill: none; stroke: var(--bg); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; display: none; }
+        .stop.done .node { background: var(--done); border-color: var(--done); }
+        .stop.done .node .check, .stop.failed .node .cross { display: block; }
+        .stop.failed .node { background: var(--p1); border-color: var(--p1); }
+        .stop.active .node { border-color: var(--act); background: var(--act); animation: breathe 1.8s ease-in-out infinite; }
+        .stop.waiting .node { border-color: var(--act); border-style: dashed; }
+        .stop-note { font-size: 12.5px; color: var(--text-3); text-align: center; min-height: 18px; white-space: nowrap; }
+        .stop.active .stop-note { color: var(--act); }
+        .stop.failed .stop-note { color: #F0A99F; }
+        .stop.waiting .stop-note { color: var(--text-2); }
+        .quiet .track { opacity: .45; }
+        .meter { grid-column: 1 / -1; margin: 12px 8% 0; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+        .meter i { display: block; height: 100%; border-radius: 4px; background: var(--act); transition: width .8s cubic-bezier(.16,1,.3,1); }
+        .eta { grid-column: 1 / -1; text-align: center; margin-top: 6px; font-size: 12.5px; color: var(--text-3); }
+        @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(217,178,111,.45); } 50% { box-shadow: 0 0 0 7px rgba(217,178,111,0); } }
+
+        details { grid-column: 1 / -1; margin-top: 12px; }
+        summary { color: var(--text-3); font-size: 13px; cursor: pointer; width: max-content; list-style: none; }
+        summary::-webkit-details-marker { display: none; }
+        summary::before { content: '+ '; }
+        details[open] summary::before { content: '− '; }
+        summary:hover { color: var(--text); }
+        .facts { margin: 12px 0 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px 20px; font-size: 13px; }
+        .facts dt { color: var(--text-3); }
+        .facts dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+        .facts dd.mono { font-family: var(--f-mono); font-size: 12.5px; }
+        .more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text-3); padding: 14px 28px; text-align: left; font-size: 13.5px; }
+        .more:hover { color: var(--text); background: var(--card); }
+        .empty { padding: 28px; color: var(--text-2); border-top: 1px solid var(--line); }
+
+        @media (max-width: 860px) {
+            .page { padding: 24px 16px 72px; }
+            h1 { font-size: 28px; }
+            .top { align-items: start; flex-direction: column; gap: 8px; }
+            .lane-head { display: none; }
+            .change { grid-template-columns: minmax(0, 1fr); row-gap: 18px; padding-left: 18px; padding-right: 18px; }
+            .more, .empty { padding-left: 18px; padding-right: 18px; }
+            .stop-note { white-space: normal; font-size: 12px; }
+            .facts { grid-template-columns: 1fr; gap: 2px 0; }
+            .facts dd { margin-bottom: 8px; }
+        }
+        @media (prefers-reduced-motion: reduce) { .headline.moving .dot, .stop.active .node { animation: none; } .meter i { transition: none; } }
     </style>
 </head>
 <body>
-    <a href="/">← Watchpost</a>
-    <header><div><h1>Build manager</h1><p class="muted">Every saved change is checked in order. What passes goes live; what breaks is named.</p></div><button id="refresh" type="button">Refresh</button></header>
-    <p class="notice" id="mode">Loading…</p>
-    <p id="connection" role="status" aria-live="polite">Loading saved build status…</p>
-    <h2>Projects</h2>
-    <div id="projects"></div>
-    <h2>Recent changes</h2>
-    <div id="jobs"></div>
-    <script>
-        'use strict';
-        const projects = document.getElementById('projects');
-        const jobs = document.getElementById('jobs');
-        const connection = document.getElementById('connection');
-        let loading = false;
+<div class="page">
+    <a class="back" href="/">← Watchpost</a>
+    <div class="top">
+        <div>
+            <h1>Releases</h1>
+            <p class="lede">Every saved change is checked in order. What passes goes live. What breaks is named, with who needs to fix it.</p>
+        </div>
+        <div class="fresh" id="fresh" role="status" aria-live="polite">Loading…</div>
+    </div>
+    <main id="projects"></main>
+</div>
+<script>
+    'use strict';
+    if (window.self !== window.top) document.body.classList.add('framed');
+    const root = document.getElementById('projects');
+    const fresh = document.getElementById('fresh');
+    const ACTIVE = ['pending', 'checking', 'queued', 'building', 'deploying'];
+    const open = new Set();          // detail panels the reader opened, kept across refreshes
+    const expanded = new Set();      // projects whose older changes are shown
+    let last = null, lastOk = 0;
 
-        function text(value) {
-            if (value === null || value === undefined || value === '') return '—';
-            return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
-        }
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+    }
+    const ICONS = '<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="cross" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
-        function node(tag, content, className) {
-            const element = document.createElement(tag);
-            if (content !== undefined) element.textContent = text(content);
-            if (className) element.className = className;
-            return element;
-        }
+    function ago(value) {
+        const seconds = Math.max(0, (Date.now() - new Date(value).getTime()) / 1000);
+        if (seconds < 60) return 'just now';
+        if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+        if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+        return new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    }
+    const minutes = seconds => seconds < 90 ? 'about a minute' : `about ${Math.round(seconds / 60)} min`;
+    const title = job => job.subject || `Change ${job.sha.slice(0, 8)}`;
+    const quote = (text, max = 90) => `“${text.length > max ? `${text.slice(0, max).trimEnd()}…` : text}”`;
+    const who = terminal => terminal ? `terminal …${terminal.slice(-6)}` : '';
+    const pretty = id => id.replace(/-(watch|sandbox|copy)$/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase());
+    const sum = (job, phase) => job.phases.filter(p => p.phase === phase).reduce((total, p) => total + p.seconds, 0);
 
-        function details(rows) {
-            const list = node('dl');
-            for (const [label, value] of rows) {
-                list.append(node('dt', label), node('dd', value));
-            }
-            return list;
-        }
+    function kind(project) {
+        if (project.mode === 'release') return 'Releases go through here';
+        return project.id.endsWith('-watch') ? 'Watching only. Nothing is released from here yet.' : 'Practice copy. Nothing real is released.';
+    }
 
-        const WORDS = { pending: 'Waiting for the quick check', checking: 'Quick check running', queued: 'Waiting for the complete checks',
-            building: 'Complete checks running', deploying: 'Going live now', passed: 'Passed', failed: 'Failed',
-            superseded: 'Skipped: a newer change replaced it', interrupted: 'Interrupted' };
-        const ACTIVE = ['pending', 'checking', 'queued', 'building', 'deploying'];
-        const name = job => `${job.sha.slice(0, 8)} ${job.subject ? `“${job.subject}”` : ''}`;
-        const when = value => value ? new Date(value).toLocaleString() : '';
+    // Where a change stands on the lane: one state per stop.
+    function stops(job) {
+        const failedAt = job.error.startsWith('full') ? 2 : job.error.startsWith('going live') ? 3 : 1;
+        const at = { pending: 1, checking: 1, queued: 2, building: 2, deploying: 3 }[job.status];
+        const waiting = job.status === 'pending' || job.status === 'queued';
+        return [0, 1, 2, 3].map(index => {
+            if (job.status === 'passed') return 'done';
+            if (job.status === 'failed') return index < failedAt ? 'done' : index === failedAt ? 'failed' : 'todo';
+            if (at === undefined) return index === 0 ? 'done' : 'todo';
+            return index < at ? 'done' : index === at ? (waiting ? 'waiting' : 'active') : 'todo';
+        });
+    }
 
-        function cause(job) {
+    function failedChecks(job) {
+        const names = [...job.error.matchAll(/(?:^|: |; )([\w .-]+?) \((?:exit|timeout|spawn)/g)].map(match => match[1]);
+        if (!names.length) return 'A check';
+        return names.length === 1 ? `The check “${names[0]}”` : `${names.length} checks (${names.join(', ')})`;
+    }
+
+    function verdict(job, jobs) {
+        if (job.status === 'failed') {
             const text = job.attribution || '';
-            if (text.startsWith('first failing change')) return 'This change broke it (the change before it passed).';
-            if (text.startsWith('broken earlier by')) return `Not this change. It broke earlier, at ${text.split(' ')[3].slice(0, 8)}.`;
-            if (text.startsWith('one of')) return `${text.split(';')[0].replace(/ after .*/, '')} broke it. Working out which one.`;
-            if (text.startsWith('all checks passed')) return 'The checks passed; the step that puts it live failed.';
-            return 'Unknown: there is no earlier passing run to compare with.';
-        }
-
-        function render(data) {
-            projects.replaceChildren();
-            jobs.replaceChildren();
-            const changes = (data.jobs || []).filter(job => job.kind !== 'bisect');
-            document.getElementById('mode').textContent = data.mode === 'release'
-                ? 'Releases of the projects below go through this manager.'
-                : 'Trial mode: only private copies are checked here. No real app is released or restarted.';
-            for (const project of data.projects || []) {
-                const mine = changes.filter(job => job.project === project.id);
-                const liveJob = mine.find(job => job.id === project.live?.job);
-                const active = mine.filter(job => ACTIVE.includes(job.status)).reverse();
-                const lastFailed = mine.find(job => job.status === 'failed');
-                const blocked = lastFailed && (!liveJob || lastFailed.id > liveJob.id) && !active.length;
-                const card = node('article');
-                card.append(node('h3', project.id + (project.mode === 'sandbox' ? ' (trial copy)' : '')), details([
-                    ['Live now', project.live ? `${liveJob ? name(liveJob) : project.live.sha.slice(0, 8)}, since ${when(project.live.at)}` : 'Nothing has passed yet'],
-                    ['In progress', active.length ? active.map(job => `${name(job)}: ${WORDS[job.status]}${job.phase && ['checking', 'building'].includes(job.status) ? ` (${job.phase})` : ''}`).join('\n') : 'Nothing waiting'],
-                    ['Blocked', blocked ? `${name(lastFailed)} failed. ${cause(lastFailed)}` : 'No']
-                ]));
-                projects.append(card);
+            if (job.error.startsWith('going live')) return ['bad', 'It passed every check, but the step that puts it live failed. The previous version is still live.'];
+            if (!/checks failed/.test(job.error)) return ['bad', 'It could not be checked at all. Open the details for the reason.'];
+            const what = `${failedChecks(job)} did not pass.`;
+            if (text.startsWith('first failing change')) return ['bad', `${what} This change is the one that broke it.`];
+            if (text.startsWith('broken earlier by')) {
+                const culprit = jobs.find(other => other.sha === text.split(' ')[3].replace(';', ''));
+                return ['bad', `${what} Not because of this change: it broke earlier, at ${culprit ? quote(title(culprit), 70) : 'an earlier change'}${culprit?.terminal ? ` (${who(culprit.terminal)})` : ''}.`];
             }
-            if (!projects.childElementCount) projects.append(node('p', 'No projects are registered yet.', 'muted'));
-            for (const job of changes) {
-                const card = node('article');
-                const told = (job.notifications || []).map(n => `${n.terminal}: ${n.read_at ? 'read' : n.status === 'accepted' ? 'sent' : 'waiting in its inbox'}`).join('\n');
-                card.append(node('h3', `${job.project} · ${name(job)}`),
-                    node('span', WORDS[job.status] + (job.status === 'passed' ? (job.deployed ? ' and went live' : project(data, job).mode === 'release' ? ' (no restart needed)' : '') : ''), `status ${job.status}`),
-                    details([
-                        ['What failed', job.status === 'failed' || job.status === 'interrupted' ? job.error : ''],
-                        ['Why', job.status === 'failed' ? cause(job) : ''],
-                        ['Flaky checks', job.flaky?.length ? `${job.flaky.join(', ')} (failed once, passed when run alone)` : ''],
-                        ['From', job.terminal], ['Told', told], ['Saved', when(job.created_at)], ['Finished', when(job.finished_at)],
-                        ['Exact version', job.sha]
-                    ].filter(([, value]) => value)));
-                jobs.append(card);
-            }
-            if (!jobs.childElementCount) jobs.append(node('p', 'No changes have been submitted yet.', 'muted'));
+            if (text.startsWith('one of')) return ['bad', `${what} One of the last few changes broke it. Working out which one.`];
+            return ['bad', `${what} There is no earlier passing run to compare with, so the cause is not known yet.`];
         }
-        function project(data, job) { return (data.projects || []).find(p => p.id === job.project) || {}; }
+        if (job.status === 'interrupted') return ['', 'The check was cut off. It starts again by itself.'];
+        if (job.status === 'superseded') return ['', 'Covered by a newer change, so it was not checked on its own.'];
+        if (job.status === 'passed' && job.flaky.length) return ['good', 'Passed. One check failed once and passed when run alone, so it was counted as a hiccup.'];
+        return null;
+    }
 
-        async function refresh() {
-            if (loading) return;
-            loading = true;
-            try {
-                const response = await fetch('/api/builds', { cache: 'no-store' });
-                if (!response.ok) throw new Error(`Status request failed (${response.status})`);
-                render(await response.json());
-                connection.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 5 seconds`;
-            } catch (error) {
-                connection.textContent = `Could not refresh: ${error.message}. The last displayed status may be out of date.`;
-            } finally {
-                loading = false;
-            }
+    function note(state, index, project) {
+        const names = ['Saved', 'Quick check', 'Full check', project.mode === 'release' ? 'Live' : 'Passed'];
+        if (state === 'active') return index === 3 ? 'Going live…' : `${names[index]}…`;
+        if (state === 'waiting') return 'Next in line';
+        if (state === 'failed') return index === 3 ? 'Did not go live' : 'Did not pass';
+        return names[index];
+    }
+
+    function change(job, project, jobs, typical) {
+        const quiet = job.status === 'superseded' || job.status === 'interrupted';
+        const row = el('div', `change${quiet ? ' quiet' : ''}`);
+        const text = el('div');
+        text.append(el('div', 'title', title(job)));
+        text.append(el('div', 'meta', [`saved ${ago(job.created_at)}`, who(job.terminal)].filter(Boolean).join(' · ')));
+        const said = verdict(job, jobs);
+        if (said) text.append(el('div', `say ${said[0]}`, said[1]));
+        row.append(text);
+
+        const states = stops(job);
+        const track = el('div', 'track');
+        states.forEach((state, index) => {
+            const stop = el('div', `stop ${state}`);
+            const node = el('div', 'node'); node.innerHTML = ICONS;
+            stop.append(node, el('div', 'stop-note', note(state, index, project)));
+            track.append(stop);
+        });
+        // An honest progress bar: only while a check runs, and only when an earlier run says how long it takes.
+        const running = job.status === 'building' ? 'full' : job.status === 'checking' ? 'quick' : null;
+        if (running && typical[running] > 20) {
+            const began = new Date(job.created_at).getTime() / 1000 + (running === 'full' ? sum(job, 'quick') : 0);
+            const spent = Date.now() / 1000 - began;
+            const meter = el('div', 'meter'); const fill = el('i');
+            fill.style.width = `${Math.round(Math.min(0.96, Math.max(0.03, spent / typical[running])) * 100)}%`;
+            meter.append(fill);
+            const left = typical[running] - spent;
+            track.append(meter, el('div', 'eta', left > 45 ? `${minutes(left)} left, going by the last run` : 'Taking longer than the last run'));
         }
+        row.append(track);
 
-        document.getElementById('refresh').addEventListener('click', refresh);
-        refresh();
-        setInterval(refresh, 5000);
-    </script>
+        const more = el('details');
+        more.open = open.has(job.id);
+        more.addEventListener('toggle', () => more.open ? open.add(job.id) : open.delete(job.id));
+        more.append(el('summary', '', 'Details'));
+        const facts = el('dl', 'facts');
+        const add = (label, value, mono) => { if (!value) return; facts.append(el('dt', '', label), el('dd', mono ? 'mono' : '', value)); };
+        add('What failed', job.status === 'failed' || job.status === 'interrupted' ? job.error : '');
+        add('Time spent checking', job.phases.length ? minutes(job.phases.reduce((total, p) => total + p.seconds, 0)) : '');
+        add('Hiccups', job.flaky.join(', '));
+        add('Told', (job.notifications || []).map(n => `${who(n.terminal)}: ${n.read_at ? 'has read it' : n.status === 'accepted' ? 'message sent' : 'message is waiting for it'}`).join('\n'));
+        add('Saved', new Date(job.created_at).toLocaleString());
+        add('Finished', job.finished_at ? new Date(job.finished_at).toLocaleString() : '');
+        add('Exact version', job.sha, true);
+        more.append(facts);
+        row.append(more);
+        return row;
+    }
+
+    function render(data) {
+        root.replaceChildren();
+        const all = (data.jobs || []).filter(job => job.kind !== 'bisect');
+        // The project that is really being watched or released comes first; practice copies last.
+        const projects = [...(data.projects || [])].sort((a, b) => Number(a.id.endsWith('-sandbox')) - Number(b.id.endsWith('-sandbox')));
+        for (const project of projects) {
+            const jobs = all.filter(job => job.project === project.id);
+            const active = jobs.filter(job => ACTIVE.includes(job.status));
+            const liveJob = jobs.find(job => job.id === project.live?.job);
+            const lastDone = jobs.find(job => ['passed', 'failed'].includes(job.status));
+            const blocked = lastDone?.status === 'failed' ? lastDone : null;
+            const reference = jobs.find(job => job.status === 'passed' && sum(job, 'full') > 0);
+            const typical = { quick: reference ? sum(reference, 'quick') : 0, full: reference ? sum(reference, 'full') : 0 };
+
+            const section = el('section', 'project');
+            const head = el('div', 'project-head');
+            head.append(el('h2', '', pretty(project.id)), el('span', 'kind', kind(project)));
+            section.append(head);
+
+            let state = 'ok', line = 'Everything saved has been checked and passed.';
+            if (active.length) {
+                const current = active.at(-1);
+                state = 'moving';
+                line = `${{ pending: 'About to check', checking: 'Quick check on', queued: 'Next for the full check:', building: 'Full check on', deploying: 'Going live:' }[current.status]} ${quote(title(current), 80)}`;
+            } else if (blocked) { state = 'blocked'; line = `Blocked: ${quote(title(blocked), 80)} did not pass. Nothing newer goes live until it is fixed.`; }
+            else if (!jobs.length) { state = 'idle'; line = 'Nothing has been saved here yet.'; }
+            const headline = el('p', `headline ${state}`); headline.append(el('span', 'dot'), el('span', '', line));
+            section.append(headline);
+            const word = project.mode === 'release' ? 'Live now' : 'Last version that passed';
+            const liveLine = el('p', 'live-now');
+            if (project.live) liveLine.append(`${word}: `, el('b', '', liveJob ? title(liveJob) : 'an earlier version'), ` · ${ago(project.live.at)}`);
+            else liveLine.textContent = 'No version has passed all checks yet.';
+            section.append(liveLine);
+
+            const lane = el('div', 'lane');
+            const laneHead = el('div', 'lane-head');
+            const stations = el('div', 'stations');
+            for (const name of ['Saved', 'Quick check', 'Full check', project.mode === 'release' ? 'Live' : 'Passed']) stations.append(el('span', '', name));
+            laneHead.append(el('span', '', 'Change'), stations);
+            lane.append(laneHead);
+            const shown = expanded.has(project.id) ? jobs : jobs.slice(0, 6);
+            for (const job of shown) lane.append(change(job, project, jobs, typical));
+            if (!jobs.length) lane.append(el('div', 'empty', 'When a change is saved in this project it shows up here within a few seconds.'));
+            if (jobs.length > shown.length) {
+                const button = el('button', 'more', `Show ${jobs.length - shown.length} older changes`);
+                button.type = 'button';
+                button.addEventListener('click', () => { expanded.add(project.id); render(last); });
+                lane.append(button);
+            }
+            section.append(lane);
+            root.append(section);
+        }
+        if (!root.childElementCount) root.append(el('p', 'lede', 'No project is connected yet.'));
+    }
+
+    async function refresh() {
+        try {
+            const response = await fetch('/api/builds', { cache: 'no-store' });
+            if (!response.ok) throw new Error(String(response.status));
+            last = await response.json(); lastOk = Date.now();
+            render(last);
+            fresh.className = 'fresh'; fresh.textContent = 'Up to date';
+        } catch {
+            fresh.className = 'fresh stale';
+            fresh.textContent = lastOk ? `Lost contact ${ago(lastOk)}. Showing the last known state.` : 'Cannot reach Watchpost right now.';
+        }
+    }
+    refresh();
+    setInterval(refresh, 5000);
+</script>
 </body>
 </html>
