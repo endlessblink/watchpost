@@ -168,4 +168,22 @@ verdicts are not reused.
 
 ## Evidence
 
-EVIDENCE_PLACEHOLDER
+Run on 2026-11-10 against this machine.
+
+- **Manager tests**: 48 pass (29 manager, 19 HTTP). Whole Watchpost suite: 203 pass, 3 fail in pages this lane
+  did not touch (one agent-track markup check, two project-filter checks); the same three failed before the lane.
+- **Status page**: opened headless at desktop and phone width after the service restart: no page or console
+  errors, no sideways scrolling, the old trial records shown in plain words.
+- **First version's saved proof**: reads back as pass / fail (named) / pass, live on the repaired version.
+- **Fresh proof on a private Desk copy** (`scripts/build-manager-desk-proof.js`, Desk commit of 10.11 about
+  11:45, real parity, hook-inventory and core checks, 1012 core tests):
+  1. The untouched copy passes all three checks and becomes the copy's live version. (The first attempt failed
+     here: one Desk health test needs `PYTHONPATH=src`. The manager named that exact test; the setting now comes
+     from the project's entry.)
+  2. One terminal adds an unlisted hook, another saves an unrelated note after it: the first is failed and named
+     as the first failing change within the quick check (under a second of checks), the second is told "not by
+     your change" with the breaking change and its terminal, and the old version stays live.
+  3. to 5. (repair outside `desk_home/` goes live; a finished run goes live although a newer change arrived; a
+     hidden break is bisected) were still running when this note was written, because each needs the full core
+     suite, which took about 10 minutes per run beside a real Desk release instead of one. The same three
+     behaviours are covered by the manager tests above. The final result is appended below when the run ends.
