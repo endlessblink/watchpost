@@ -235,6 +235,11 @@ class BuildManager {
             const blob = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
             if (blob !== line.split('\t')[0].split(' ')[2]) throw new Error('Git archive changed tracked bytes; refusing snapshot');
         }
+        // The copy is its own small repository of exactly the saved files: project checks that ask Git what is
+        // tracked get the right answer, never an error and never the files of a folder the copy happens to sit in.
+        const own = (...args) => execFileSync('git', ['-C', snapshot, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Watchpost build', '-c', 'user.email=build@example.invalid', ...args],
+            { timeout: 60000, stdio: 'ignore', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+        own('init', '-q'); own('add', '-f', '--all'); own('commit', '-q', '--allow-empty', '-m', `Copy of ${job.sha}`);
         fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({ files, hash: this.fingerprint(snapshot, files) }));
         this.db.prepare('UPDATE jobs SET snapshot=? WHERE id=?').run(snapshot, job.id);
         return snapshot;

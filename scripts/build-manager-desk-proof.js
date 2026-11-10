@@ -48,7 +48,7 @@ async function main() {
     const step = (name, facts) => { proof.steps.push({ name, ...facts }); console.error(`ok: ${name}`); };
 
     // 1. The copied Desk as it is passes and becomes the live version of the copy.
-    const baseline = commit('Exact exported Desk baseline; private proof copy');
+    const baseline = git(repo, 'rev-parse', 'HEAD');  // the copy is already its own repository of exactly the saved files
     const first = submit(baseline, T2); await drain();
     assert.equal(manager.job(first.id).status, 'passed', manager.job(first.id).error);
     assert.equal(live(), baseline);

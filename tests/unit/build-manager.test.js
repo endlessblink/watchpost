@@ -368,6 +368,15 @@ describe('persistent exact-revision queue', () => {
         expect(manager.live('demo').sha).toBe(b);
     });
 
+    it('the private copy is its own repository of exactly the saved files, so checks that ask Git get the right answer', async () => {
+        const out = join(dir, 'tracked');
+        config.projects[0].quick = [{ name: 'tracked', timeoutSeconds: 5,
+            argv: ['/bin/sh', '-c', `git ls-files > ${out} && git status --porcelain >> ${out}`] }]; reopen();
+        save('good'); writeFileSync(join(repo, 'unsaved'), 'x'); const sha = save('more', 'two');
+        const job = manager.submit({ project: 'demo', sha }); await manager.quickStep();
+        expect(manager.job(job.id).status).toBe('queued'); expect(readFileSync(out, 'utf8')).toBe('two\nvalue\n');
+    });
+
     it('bases the quick-check choice on everything saved since the last submitted state', () => {
         const project = manager.projects.get('demo');
         project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];
