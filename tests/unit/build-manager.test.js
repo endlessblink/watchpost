@@ -18,12 +18,16 @@ function save(text, file = 'value') {
 function reopen() {
     manager?.close();
     writeFileSync(join(stateDir, 'projects.json'), JSON.stringify(config));
-    manager = new BuildManager({ stateDir });
+    manager = new BuildManager({ stateDir, notifier: ['false'] });
 }
+const T1 = 'terminal-aaaaaaaaaa', T2 = 'terminal-bbbbbbbbbb';
+const node = code => ['/usr/bin/node', '-e', code];
+const valueCheck = () => ({ name: 'value check', argv: node("if(require('fs').readFileSync('value','utf8')==='bad') process.exit(2)"), timeoutSeconds: 5 });
+const pass = name => ({ name, argv: ['/usr/bin/true'], timeoutSeconds: 5 });
 async function drain() { while (await manager.tick()) {} }
-function worker() {
+function worker(mode = '--drain') {
     const child = spawn('flock', ['--no-fork', '--nonblock', join(stateDir, 'worker.lock'), process.execPath,
-        join(root, 'scripts/build-manager-worker.js'), stateDir, join(stateDir, 'projects.json'), '--drain'], { stdio: 'pipe' });
+        join(root, 'scripts/build-manager-worker.js'), stateDir, join(stateDir, 'projects.json'), mode], { stdio: 'pipe' });
     children.push(child);
     const done = new Promise(resolve => child.once('close', code => resolve(code)));
     return { child, done };
@@ -66,8 +70,10 @@ describe('persistent exact-revision queue', () => {
         const a = save('a'); const b = save('b');
         manager.submit({ project: 'demo', sha: b });
         expect(manager.submit({ project: 'demo', sha: a }).status).toBe('superseded');
+        config.projects[0].branch = git('branch', '--show-current'); reopen();
+        manager.submit({ project: 'demo', sha: b });
         git('checkout', '-qb', 'other', a); const c = save('c');
-        expect(() => manager.submit({ project: 'demo', sha: c })).toThrow('Unrelated history');
+        expect(() => manager.submit({ project: 'demo', sha: c })).toThrow('not on the released line');
         await drain(); expect(manager.live('demo').sha).toBe(b);
     });
 
@@ -89,12 +95,12 @@ describe('persistent exact-revision queue', () => {
         expect(manager.job(first.id).status).toBe('passed');
     });
 
-    it('does not promote a running version when a newer candidate arrives', async () => {
+    it('puts a fully tested version live even when a newer change arrived meanwhile, then the newer one (no starvation)', async () => {
         config.projects[0].full[0] = { name: 'slow', argv: ['/usr/bin/node', '-e', 'setTimeout(()=>{},250)'], timeoutSeconds: 3 }; reopen();
         const a = save('good'); const first = manager.submit({ project: 'demo', sha: a }); await manager.tick();
         const running = manager.tick();
         const b = save('new good'); manager.submit({ project: 'demo', sha: b });
-        await running; expect(manager.job(first.id).status).toBe('superseded'); expect(manager.live('demo')).toBeNull();
+        await running; expect(manager.job(first.id).status).toBe('passed'); expect(manager.live('demo').sha).toBe(a);
         await drain(); expect(manager.live('demo').sha).toBe(b);
     });
 
@@ -125,15 +131,28 @@ describe('persistent exact-revision queue', () => {
         expect(existsSync(join(stateDir, 'demo/runs', String(rejected.id), 'source/.env'))).toBe(false);
     });
 
-    it('recovers interrupted work without automatic replay and allows an explicit new attempt', async () => {
-        const sha = save('good'); const job = manager.submit({ project: 'demo', sha });
+    it('starts interrupted checks again by itself, but never repeats an interrupted go-live without a person', async () => {
+        const sha = save('good'); const job = manager.submit({ project: 'demo', sha, terminal: T1 });
         manager.db.prepare("UPDATE jobs SET status='building' WHERE id=?").run(job.id);
         reopen(); manager.recover();
         expect(manager.job(job.id).status).toBe('interrupted');
-        const retry = manager.retry(job.id); expect(retry.attempt).toBe(2); expect(retry.id).not.toBe(job.id);
+        const again = manager.latestChange('demo', sha, job.policy); expect(again.attempt).toBe(2); expect(again.status).toBe('pending');
         expect(() => manager.retry(job.id)).toThrow('newest attempt');
-        await drain(); expect(manager.job(retry.id).status).toBe('passed');
-        expect(manager.job(job.id).status).toBe('interrupted');
+        manager.db.prepare("UPDATE jobs SET status='deploying' WHERE id=?").run(again.id);
+        reopen(); manager.recover();
+        expect(manager.job(again.id).status).toBe('interrupted'); expect(manager.latestChange('demo', sha, job.policy).id).toBe(again.id);
+        expect(manager.inbox(T1).at(-1).message).toContain('Stopped while going live');
+        const retry = manager.retry(again.id); await drain(); expect(manager.job(retry.id).status).toBe('passed');
+    });
+
+    it('gives up after three interruptions instead of looping, and says so', () => {
+        const sha = save('good'); const job = manager.submit({ project: 'demo', sha, terminal: T1 });
+        for (let i = 0; i < 3; i++) {
+            const current = manager.latestChange('demo', sha, job.policy);
+            manager.db.prepare("UPDATE jobs SET status='checking' WHERE id=?").run(current.id); manager.recover();
+        }
+        expect(manager.latestChange('demo', sha, job.policy).attempt).toBe(3);
+        expect(manager.inbox(T1).at(-1).message).toContain('interrupted three times');
     });
 
     it('reconciles a durable promotion receipt after a crash before the DB commit', async () => {
@@ -193,5 +212,157 @@ describe('persistent exact-revision queue', () => {
         await new Promise(r => setTimeout(r, 100)); first.child.kill('SIGKILL'); await first.done;
         const replacement = worker(); expect(await replacement.done).toBe(0);
         expect(manager.job(job.id).status).toBe('interrupted'); expect(manager.live('demo')).toBeNull();
+    });
+
+    // ---- the classes of failure measured on 10.11 in Freelance Desk -------------------------------------------
+
+    it('tells a later terminal that an earlier change broke the checks, and names that change and its terminal', async () => {
+        const a = save('good'); manager.submit({ project: 'demo', sha: a }); await drain();
+        const b = save('bad'); const broke = manager.submit({ project: 'demo', sha: b, terminal: T1 });
+        const c = save('unrelated', 'other'); const blocked = manager.submit({ project: 'demo', sha: c, terminal: T2 });
+        await drain();
+        expect(manager.job(broke.id).attribution).toContain(`first failing change: ${b}`);
+        expect(manager.job(blocked.id).attribution).toBe(`broken earlier by ${b}; not caused by this change`);
+        expect(manager.inbox(T1).map(m => m.message).join()).toContain('your change');
+        expect(manager.inbox(T1)).toHaveLength(1);
+        const told = manager.inbox(T2)[0].message;
+        expect(told).toContain('not by your change'); expect(told).toContain(b.slice(0, 8)); expect(told).toContain(T1);
+        expect(manager.live('demo').sha).toBe(a);
+    });
+
+    it('finds the breaking change among several untested ones by bisecting, and tells its terminal', async () => {
+        config.projects[0].quick = [pass('fast')]; reopen();
+        const a = save('good'); manager.submit({ project: 'demo', sha: a }); await drain();
+        const b = save('x', 'one'); const c = save('bad'); const d = save('y', 'two'); const e = save('z', 'three');
+        manager.submit({ project: 'demo', sha: b, terminal: T2 }); const culprit = manager.submit({ project: 'demo', sha: c, terminal: T1 });
+        manager.submit({ project: 'demo', sha: d, terminal: T2 }); const newest = manager.submit({ project: 'demo', sha: e, terminal: T2 });
+        for (let i = 0; i < 4; i++) await manager.quickStep();
+        await manager.fullStep();
+        expect(manager.job(newest.id).status).toBe('failed'); expect(manager.job(newest.id).attribution).toContain('one of 4 changes');
+        expect(manager.job(culprit.id).status).toBe('superseded');
+        await drain();
+        expect(manager.job(newest.id).attribution).toBe(`broken earlier by ${c}; not caused by this change`);
+        expect(manager.inbox(T1).map(m => m.message).join()).toContain('is blocking every later release');
+        expect(manager.inbox(T2).some(m => m.kind === 'found' && m.message.includes(c.slice(0, 8)))).toBe(true);
+        const helpers = manager.status().jobs.filter(j => j.kind === 'bisect');
+        expect(helpers.length).toBeGreaterThanOrEqual(1); expect(helpers.length).toBeLessThanOrEqual(3);
+        expect(manager.live('demo').sha).toBe(a);
+        expect(manager.submit({ project: 'demo', sha: c }).id).toBe(culprit.id);
+    });
+
+    it('a real change always runs before a helper run that looks for an old culprit', async () => {
+        config.projects[0].quick = [pass('fast')]; reopen();
+        const a = save('good'); manager.submit({ project: 'demo', sha: a }); await drain();
+        save('x', 'one'); save('bad'); const d = save('y', 'two');
+        manager.submit({ project: 'demo', sha: d }); await manager.quickStep(); await manager.fullStep();
+        const fix = save('good'); const repaired = manager.submit({ project: 'demo', sha: fix }); await manager.quickStep();
+        await manager.fullStep();
+        expect(manager.job(repaired.id).status).toBe('passed'); expect(manager.live('demo').sha).toBe(fix);
+    });
+
+    it('names the failing tests of every red check in one run, not one per run', async () => {
+        const noisy = (name, test) => ({ name, timeoutSeconds: 5, argv: node(`console.log('FAIL: ${test} (pkg.mod.Case.${test})\\nFAIL: other (pkg.mod.Case.other)');process.exit(1)`) });
+        config.projects[0].quick = [noisy('suite one', 'test_a'), noisy('suite two', 'test_b'),
+            { name: 'custom', timeoutSeconds: 5, failurePattern: '^BROKEN (\\S+)', argv: node("console.log('BROKEN widget');process.exit(1)") }]; reopen();
+        const sha = save('good'); const job = manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
+        const error = manager.job(job.id).error;
+        for (const name of ['pkg.mod.Case.test_a', 'pkg.mod.Case.test_b', 'pkg.mod.Case.other', 'widget']) expect(error).toContain(name);
+        expect(manager.inbox(T1)[0].message).toContain('pkg.mod.Case.test_a');
+    });
+
+    it('accepts a rewritten (amended) released line instead of refusing every later change', async () => {
+        const a = save('good'); const b = save('second', 'two');
+        const old = manager.submit({ project: 'demo', sha: b }); await manager.quickStep();
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--amend', '-m', 'second, reworded'); const amended = git('rev-parse', 'HEAD');
+        const fresh = manager.submit({ project: 'demo', sha: amended });
+        expect(manager.job(old.id).status).toBe('superseded');
+        await drain(); expect(manager.job(fresh.id).status).toBe('passed'); expect(manager.live('demo').sha).toBe(amended);
+        expect(a).not.toBe(amended);
+    });
+
+    it('does not put a version live whose history was rewritten while it was being tested', async () => {
+        config.projects[0].full[0] = { name: 'slow', argv: node('setTimeout(()=>{},250)'), timeoutSeconds: 3 }; reopen();
+        save('good'); const b = save('second', 'two'); const old = manager.submit({ project: 'demo', sha: b }); await manager.quickStep();
+        const running = manager.fullStep();
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--amend', '-m', 'reworded'); const amended = git('rev-parse', 'HEAD');
+        manager.submit({ project: 'demo', sha: amended }); await running;
+        expect(manager.job(old.id).status).toBe('superseded'); expect(manager.live('demo')).toBeNull();
+        await drain(); expect(manager.live('demo').sha).toBe(amended);
+    });
+
+    it('goes live through the project release step, only when the app changed, and keeps the old version when that step fails', async () => {
+        const marker = join(dir, 'deploys');
+        const deploy = { name: 'release', timeoutSeconds: 5, argv: node(`const f=require('fs');if(f.existsSync('fail-deploy'))process.exit(3);f.appendFileSync(${JSON.stringify(marker)},process.env.WATCHPOST_BUILD_SHA+'\\n')`) };
+        config.projects[0] = { ...config.projects[0], quick: [pass('fast')], full: [pass('all')], mode: 'release', deploy: [deploy], restartWhen: ['app/'], restartUnless: ['app/tests/'] }; reopen();
+        mkdirSync(join(repo, 'app/tests'), { recursive: true });
+        const a = save('one', 'app/main'); manager.submit({ project: 'demo', sha: a }); await drain();
+        const b = save('docs', 'readme'); const docs = manager.submit({ project: 'demo', sha: b }); await drain();
+        const c = save('t', 'app/tests/t'); manager.submit({ project: 'demo', sha: c }); await drain();
+        expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual([a]);
+        expect(manager.job(docs.id).status).toBe('passed'); expect(manager.job(docs.id).deployed).toBe(0);
+        expect(manager.live('demo').sha).toBe(c); expect(manager.live('demo').deployedSha).toBe(a);
+        const d = save('two', 'app/main'); manager.submit({ project: 'demo', sha: d }); await drain();
+        expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual([a, d]);
+        const e = save('x', 'fail-deploy'); save('three', 'app/main'); const f = git('rev-parse', 'HEAD');
+        const failed = manager.submit({ project: 'demo', sha: f, terminal: T1 }); await drain();
+        expect(manager.job(failed.id).status).toBe('failed'); expect(manager.job(failed.id).error).toContain('going live failed');
+        expect(manager.live('demo').sha).toBe(d); expect(manager.inbox(T1)[0].message).toContain('did not go live');
+        expect(e).not.toBe(f);
+    });
+
+    it('refuses a sandbox that could touch a real app and a release project with no release step', () => {
+        const base = config.projects[0];
+        for (const bad of [{ ...base, deploy: [pass('go')] }, { ...base, mode: 'release' }, { ...base, quick: [{ ...pass('q'), host: true }] }, { ...base, mode: 'live' }]) {
+            writeFileSync(join(stateDir, 'bad.json'), JSON.stringify({ projects: [bad] }));
+            expect(() => new BuildManager({ stateDir: join(dir, 'other-state'), configPath: join(stateDir, 'bad.json') })).toThrow('Invalid project configuration');
+        }
+    });
+
+    it('keeps every message in an inbox the terminal can read itself, whether or not the push arrived', async () => {
+        const sha = save('bad'); manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
+        for (let i = 0; i < 3; i++) await manager.notify();
+        expect(manager.status().jobs[0].notification.status).toBe('failed');
+        expect(manager.inbox(T1)).toHaveLength(1);
+        expect(manager.inbox(T1, { ack: true })).toHaveLength(1); expect(manager.inbox(T1)).toHaveLength(0);
+        expect(() => manager.inbox('someone')).toThrow('valid terminal');
+    });
+
+    it('answers a newly saved change quickly while a long complete run is still going', async () => {
+        config.projects[0].full = [{ name: 'slow', argv: node('setTimeout(()=>{},2500)'), timeoutSeconds: 10 }]; reopen();
+        const a = save('good'); const first = manager.submit({ project: 'demo', sha: a });
+        worker('--serve');
+        await until(() => manager.job(first.id).status === 'building');
+        const b = save('bad'); const second = manager.submit({ project: 'demo', sha: b });
+        await until(() => manager.job(second.id).status === 'failed');
+        expect(manager.job(first.id).status).toBe('building');
+        await until(() => manager.job(first.id).status === 'passed'); expect(manager.live('demo').sha).toBe(a);
+    }, 15000);
+
+    it('removes old private copies but keeps the live one, the newest ones and every log', async () => {
+        const shas = []; for (let i = 0; i < 7; i++) { shas.push(save(`v${i}`)); manager.submit({ project: 'demo', sha: shas[i] }); await drain(); }
+        const kept = [1, 2, 3, 4, 5, 6, 7].filter(id => existsSync(join(stateDir, 'demo/runs', String(id), 'source')));
+        expect(kept).toEqual([5, 6, 7]);
+        expect(existsSync(manager.live('demo').snapshot)).toBe(true);
+        expect(existsSync(join(stateDir, 'demo/runs/1/manifest.json'))).toBe(true);
+    });
+
+    it('gives each check only the settings its own project entry names, with a private folder of its own', async () => {
+        const out = join(dir, 'seen');
+        config.projects[0].quick = [{ name: 'env', timeoutSeconds: 5, env: { MY_SETTING: 'x', MY_DIR: '$PRIVATE/data' },
+            argv: node(`require('fs').writeFileSync(${JSON.stringify(out)},JSON.stringify([process.env.MY_SETTING,process.env.MY_DIR,process.env.HOME,process.env.FD_DATA_DIR||null]))`) }]; reopen();
+        const sha = save('good'); const job = manager.submit({ project: 'demo', sha }); await manager.quickStep();
+        const [setting, folder, home, leaked] = JSON.parse(readFileSync(out, 'utf8'));
+        expect(setting).toBe('x'); expect(folder).toBe(join(stateDir, 'demo/runs', String(job.id), 'private/data'));
+        expect(home).toBe(join(stateDir, 'demo/runs', String(job.id), 'private')); expect(leaked).toBeNull();
+        writeFileSync(join(stateDir, 'bad.json'), JSON.stringify({ projects: [{ ...config.projects[0], quick: [{ ...pass('q'), env: { 'bad name': 'x' } }] }] }));
+        expect(() => new BuildManager({ stateDir: join(dir, 'other-state'), configPath: join(stateDir, 'bad.json') })).toThrow('Invalid project configuration');
+    });
+
+    it('bases the quick-check choice on everything saved since the last submitted state', () => {
+        const project = manager.projects.get('demo');
+        project.quick.push(pass('other')); project.impact = [{ prefix: 'value', checks: ['value check'] }, { prefix: 'readme', checks: ['other'] }];
+        const a = save('good'); save('changed'); const c = save('docs', 'readme');
+        expect(manager.selectQuick(project, { sha: c }).map(x => x.name)).toEqual(['other']);
+        expect(manager.selectQuick(project, { sha: c, base: a }).map(x => x.name)).toEqual(['value check', 'other']);
     });
 });

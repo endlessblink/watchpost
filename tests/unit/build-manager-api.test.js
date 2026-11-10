@@ -12,7 +12,8 @@ describe('build manager HTTP boundary', () => {
     beforeEach(async () => {
         manager = {
             status: vi.fn(() => ({ mode: 'sandbox', projects: [], jobs: [] })),
-            submit: vi.fn(input => ({ id: 7, status: 'queued', ...input }))
+            submit: vi.fn(input => ({ id: 7, status: 'queued', ...input })),
+            inbox: vi.fn((terminal, options) => { if (terminal !== 'terminal-1234567890') throw new Error('A valid terminal is required'); return [{ id: 1, message: 'm', ack: options.ack }]; })
         };
         const app = express();
         app.use(express.json());
@@ -93,12 +94,20 @@ describe('build manager HTTP boundary', () => {
         expect(await res.json()).toEqual({ error: 'Unknown project' });
     });
 
+    it('lets a terminal read and acknowledge its own messages, and refuses a bad terminal name', async () => {
+        const read = await fetch(`${base}/api/builds/inbox?terminal=terminal-1234567890`);
+        expect(await read.json()).toEqual({ messages: [{ id: 1, message: 'm', ack: false }] });
+        const acked = await (await fetch(`${base}/api/builds/inbox?terminal=terminal-1234567890&ack=1`)).json();
+        expect(acked.messages[0].ack).toBe(true);
+        expect((await fetch(`${base}/api/builds/inbox?terminal=x`)).status).toBe(400);
+    });
+
     it('serves the sandbox status page from its fixed location', async () => {
         const res = await fetch(`${base}/builds`);
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toContain('text/html');
         const page = await res.text();
-        expect(page).toContain('Sandbox only — Desk production is unchanged');
+        expect(page).toContain('Every saved change is checked in order');
         expect(page).toContain('textContent');
         expect(page).not.toContain('innerHTML');
     });

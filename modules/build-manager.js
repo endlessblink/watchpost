@@ -1,4 +1,9 @@
 'use strict';
+// One release desk for every project (design and sources: docs/build-manager.md).
+// Order comes from Git ancestry. Two lanes: a quick lane that answers every saved change within minutes, and a
+// full lane that tests the newest quick-passed change and puts it live. A passing full run always goes live
+// (bors: "the batch that is running, and the one that is waiting"); a failing run names the change that broke it,
+// by the recorded results of earlier changes or by bisecting the changes in between.
 
 const fs = require('fs');
 const path = require('path');
@@ -9,8 +14,21 @@ const Database = require('better-sqlite3');
 const DEFAULT_STATE = path.join(os.homedir(), '.local/share/termfleet/watchpost-build-manager');
 const shaPattern = /^[a-f0-9]{40}$/;
 const terminalPattern = /^terminal-[a-z0-9-]{10,150}$/;
+const ACTIVE = "('pending','checking','queued','building','deploying')";
+const LOCK_BUSY = 75;
+const KEEP_SNAPSHOTS = 3;
+const FAILURE_PATTERNS = [
+    /^FAILED again: (\S+)/gm,                       // Desk retry runner
+    /^(?:FAIL|ERROR): \S+ \(([\w.]+)\)/gm,          // Python unittest
+    /^FAILED (\S+)/gm,                              // pytest summary
+    /^\s*(?:×|✗|FAIL) +(\S.{0,120})$/gm,            // vitest / jest
+];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+const short = sha => String(sha).slice(0, 8);
+const now = () => new Date().toISOString();
+const prefixes = value => value === undefined || (Array.isArray(value) && value.every(x => typeof x === 'string' && x));
+class Interrupted extends Error {}
 
 function git(repo, ...args) {
     return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 30000,
@@ -21,26 +39,45 @@ function ancestor(repo, older, newer) {
     catch (error) { if (error.status === 1) return false; throw error; }
 }
 function commandValid(command) {
-    return command && typeof command.name === 'string' && /^[\w .-]{1,80}$/.test(command.name) &&
+    if (!(command && typeof command.name === 'string' && /^[\w .-]{1,80}$/.test(command.name) &&
         Array.isArray(command.argv) && command.argv.length > 0 && command.argv.every(x => typeof x === 'string' && !x.includes('\0')) &&
-        Number.isInteger(command.timeoutSeconds) && command.timeoutSeconds > 0 && command.timeoutSeconds <= 3600;
+        Number.isInteger(command.timeoutSeconds) && command.timeoutSeconds > 0 && command.timeoutSeconds <= 3600)) return false;
+    // Project-specific settings belong to the project's entry, not to the manager. "$PRIVATE" is the job's private folder.
+    if (command.env !== undefined && !(command.env && typeof command.env === 'object' && !Array.isArray(command.env) &&
+        Object.entries(command.env).every(([key, value]) => /^[A-Z_][A-Z0-9_]{0,60}$/.test(key) && typeof value === 'string' && !value.includes('\0')))) return false;
+    if (command.failurePattern !== undefined) {
+        if (typeof command.failurePattern !== 'string' || command.failurePattern.length > 200) return false;
+        try { new RegExp(command.failurePattern, 'gm'); } catch { return false; }
+    }
+    return true;
 }
 
 class BuildManager {
-    constructor({ stateDir = DEFAULT_STATE, configPath = path.join(stateDir, 'projects.json') } = {}) {
+    constructor({ stateDir = DEFAULT_STATE, configPath = path.join(stateDir, 'projects.json'), notifier = ['termfleet-team', 'send'] } = {}) {
         this.stateDir = path.resolve(stateDir);
         this.configPath = path.resolve(configPath);
+        this.notifier = notifier;
+        this.active = new Set();
+        this.running = { quick: false, full: false };
+        this.exclusive = null;
         fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
         const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : { projects: [] };
         this.projects = new Map();
         for (const project of config.projects) {
-            if (!/^[a-z0-9-]{1,60}$/.test(project.id) || project.mode !== 'sandbox' ||
+            const deploy = project.deploy || [];
+            const release = project.mode === 'release';
+            if (!/^[a-z0-9-]{1,60}$/.test(project.id) || !['sandbox', 'release'].includes(project.mode) ||
                 !path.isAbsolute(project.repo) || !Array.isArray(project.quick) || !project.quick.length ||
-                !Array.isArray(project.full) || !project.full.length ||
-                ![...project.quick, ...project.full].every(commandValid) || this.projects.has(project.id)) {
-                throw new Error('Invalid sandbox project configuration');
+                !Array.isArray(project.full) || !project.full.length || !Array.isArray(deploy) ||
+                ![...project.quick, ...project.full, ...deploy].every(commandValid) || this.projects.has(project.id) ||
+                // A sandbox can never touch a real app; a release project must say how it goes live.
+                (release ? !deploy.length : deploy.length > 0) ||
+                (!release && [...project.quick, ...project.full].some(check => check.host)) ||
+                !prefixes(project.restartWhen) || !prefixes(project.restartUnless) ||
+                (project.branch !== undefined && !/^[\w./-]{1,100}$/.test(project.branch))) {
+                throw new Error('Invalid project configuration');
             }
-            for (const checks of [project.quick, project.full]) {
+            for (const checks of [project.quick, project.full, deploy]) {
                 if (new Set(checks.map(check => check.name)).size !== checks.length) throw new Error('Check names must be unique within each phase');
             }
             project.repo = fs.realpathSync(project.repo);
@@ -65,8 +102,26 @@ class BuildManager {
                 id INTEGER PRIMARY KEY, job INTEGER NOT NULL UNIQUE, terminal TEXT NOT NULL,
                 message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
                 error TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS outbox (
+                id INTEGER PRIMARY KEY, job INTEGER NOT NULL, terminal TEXT NOT NULL, kind TEXT NOT NULL,
+                message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT '', read_at TEXT, created_at TEXT NOT NULL, UNIQUE(job,terminal,kind));
         `);
+        // Server, worker and CLI open the same file at once: add columns under one write lock.
+        this.db.transaction(() => {
+            const add = (table, columns) => {
+                const have = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
+                for (const [name, ddl] of columns) if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
+            };
+            add('jobs', [['kind', "TEXT NOT NULL DEFAULT 'change'"], ['base', 'TEXT'], ['target', 'INTEGER'], ['spec', 'TEXT'],
+                ['subject', "TEXT NOT NULL DEFAULT ''"], ['deployed', 'INTEGER NOT NULL DEFAULT 0']]);
+            add('phases', [['detail', "TEXT NOT NULL DEFAULT '[]'"]]);
+            this.db.exec(`INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,attempts,error,created_at)
+                SELECT job,terminal,'result',message,status,attempts,error,'' FROM notices`);
+        }).immediate();
     }
+
+    // ---- submitting -------------------------------------------------------------------------------------------
 
     submit({ project: id, sha, terminal = '' }) {
         const project = this.projects.get(id);
@@ -74,48 +129,78 @@ class BuildManager {
             throw new Error('A registered project, full commit SHA, and valid terminal are required');
         }
         if (git(project.repo, 'rev-parse', '--verify', `${sha}^{commit}`) !== sha) throw new Error('Unknown commit');
+        // Only the released line releases: a commit on an agent's private branch can never go live.
+        const tip = git(project.repo, 'rev-parse', '--verify', `${project.branch || 'HEAD'}^{commit}`);
+        if (sha !== tip && !ancestor(project.repo, sha, tip)) throw new Error('This change is not on the released line of the project');
+        const subject = git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120);
         return this.db.transaction(() => {
-            const existing = this.db.prepare('SELECT * FROM jobs WHERE project=? AND sha=? AND policy=? ORDER BY attempt DESC LIMIT 1').get(id, sha, project.policy);
+            const existing = this.latestChange(id, sha, project.policy);
             if (existing) return existing;
             const stream = this.db.prepare('SELECT latest FROM streams WHERE project=?').get(id);
-            let stale = false;
+            let stale = false, rewritten = false;
             if (stream && stream.latest !== sha) {
                 stale = ancestor(project.repo, sha, stream.latest);
-                if (!stale && !ancestor(project.repo, stream.latest, sha)) throw new Error('Unrelated history: reconcile with the registered stream first');
+                if (!stale && !ancestor(project.repo, stream.latest, sha)) {
+                    // An amended or rebased line would otherwise refuse every later change, silently and forever.
+                    if (sha !== tip) throw new Error('Unrelated history: reconcile with the registered stream first');
+                    rewritten = true;
+                }
             }
             const status = stale ? 'superseded' : 'pending';
-            const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,finished_at) VALUES(?,?,?,?,?,?,?)')
-                .run(id, sha, project.policy, terminal, status, new Date().toISOString(), stale ? new Date().toISOString() : null);
+            const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,finished_at,base,subject) VALUES(?,?,?,?,?,?,?,?,?)')
+                .run(id, sha, project.policy, terminal, status, now(), stale ? now() : null, rewritten ? null : stream?.latest || null, subject);
+            const jobId = Number(result.lastInsertRowid);
+            if (rewritten) {
+                this.db.prepare("UPDATE jobs SET status='superseded',error='The saved history was rewritten',finished_at=? WHERE project=? AND status IN ('pending','queued') AND id<>?")
+                    .run(now(), id, jobId);
+            }
             if (!stale) this.db.prepare('INSERT INTO streams VALUES(?,?) ON CONFLICT(project) DO UPDATE SET latest=excluded.latest').run(id, sha);
-            return this.job(Number(result.lastInsertRowid));
+            return this.job(jobId);
         }).immediate();
     }
 
     job(id) { return this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id); }
+    latestChange(project, sha, policy) {
+        return this.db.prepare("SELECT * FROM jobs WHERE project=? AND sha=? AND policy=? AND kind='change' ORDER BY attempt DESC LIMIT 1").get(project, sha, policy);
+    }
+    nextAttempt(project, sha, policy) {
+        return (this.db.prepare('SELECT MAX(attempt) AS n FROM jobs WHERE project=? AND sha=? AND policy=?').get(project, sha, policy).n || 0) + 1;
+    }
+    latestSha(project) { return this.db.prepare('SELECT latest FROM streams WHERE project=?').get(project)?.latest || null; }
+
     retry(id) {
         return this.db.transaction(() => {
             const job = this.job(id);
-            if (!job || !['failed', 'interrupted'].includes(job.status)) throw new Error('Only failed or interrupted jobs can be explicitly retried');
+            if (!job || job.kind !== 'change' || !['failed', 'interrupted'].includes(job.status)) throw new Error('Only failed or interrupted jobs can be explicitly retried');
             const project = this.projects.get(job.project);
-            const latest = this.db.prepare('SELECT latest FROM streams WHERE project=?').get(job.project)?.latest;
-            const attempt = this.db.prepare('SELECT MAX(attempt) AS n FROM jobs WHERE project=? AND sha=? AND policy=?').get(job.project, job.sha, job.policy).n;
-            if (latest !== job.sha || project?.policy !== job.policy || job.attempt !== attempt) throw new Error('Only the newest attempt of the current revision and policy can be retried');
-            const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,attempt) VALUES(?,?,?,?,?,?,?)')
-                .run(job.project, job.sha, job.policy, job.terminal, 'pending', new Date().toISOString(), attempt + 1);
-            return this.job(Number(result.lastInsertRowid));
+            if (this.latestSha(job.project) !== job.sha || project?.policy !== job.policy || this.latestChange(job.project, job.sha, job.policy).id !== job.id) {
+                throw new Error('Only the newest attempt of the current revision and policy can be retried');
+            }
+            return this.requeue(job);
         }).immediate();
     }
+    requeue(job) {
+        const result = this.db.prepare('INSERT INTO jobs(project,sha,policy,terminal,status,created_at,attempt,base,subject) VALUES(?,?,?,?,?,?,?,?,?)')
+            .run(job.project, job.sha, job.policy, job.terminal, 'pending', now(), this.nextAttempt(job.project, job.sha, job.policy), job.base, job.subject);
+        return this.job(Number(result.lastInsertRowid));
+    }
+
     live(id) {
         try { return JSON.parse(fs.readFileSync(path.join(this.stateDir, id, 'live.json'), 'utf8')); }
         catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     }
     status() {
-        return { mode: 'sandbox', projects: [...this.projects.values()].map(p => ({ id: p.id,
-            latest: this.db.prepare('SELECT latest FROM streams WHERE project=?').get(p.id)?.latest || null, live: this.live(p.id) })),
-        jobs: this.db.prepare('SELECT * FROM jobs ORDER BY id DESC LIMIT 100').all().map(job => ({ ...job,
-            flaky: JSON.parse(job.flaky), phases: this.db.prepare('SELECT * FROM phases WHERE job=? ORDER BY id').all(job.id),
-            notification: this.db.prepare('SELECT status,attempts,error FROM notices WHERE job=?').get(job.id) || null })) };
+        return { mode: [...this.projects.values()].some(p => p.mode === 'release') ? 'release' : 'sandbox',
+            projects: [...this.projects.values()].map(p => ({ id: p.id, mode: p.mode, latest: this.latestSha(p.id), live: this.live(p.id) })),
+            jobs: this.db.prepare('SELECT * FROM jobs ORDER BY id DESC LIMIT 100').all().map(job => {
+                const notifications = this.db.prepare('SELECT terminal,kind,message,status,attempts,error,read_at FROM outbox WHERE job=? ORDER BY id').all(job.id);
+                return { ...job, flaky: JSON.parse(job.flaky),
+                    phases: this.db.prepare('SELECT * FROM phases WHERE job=? ORDER BY id').all(job.id).map(p => ({ ...p, detail: JSON.parse(p.detail) })),
+                    notification: notifications[0] || null, notifications };
+            }) };
     }
+
+    // ---- exact copies -----------------------------------------------------------------------------------------
 
     snapshot(job, project, root = path.join(this.stateDir, job.project, 'runs', String(job.id))) {
         fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -158,37 +243,85 @@ class BuildManager {
         if (this.fingerprint(snapshot, manifest.files) !== manifest.hash) throw new Error('Checked source changed during checks; refusing promotion');
     }
 
-    async command(job, phase, command, attempt, snapshot) {
+    // Every job used to keep a whole copy of the project for ever. Logs and results stay; old copies go.
+    prune(projectId) {
+        const keep = new Set(this.db.prepare(`SELECT id FROM jobs WHERE project=? AND status IN ${ACTIVE}`).all(projectId).map(row => row.id));
+        for (const row of this.db.prepare(`SELECT id FROM jobs WHERE project=? AND status NOT IN ${ACTIVE} ORDER BY id DESC LIMIT ?`).all(projectId, KEEP_SNAPSHOTS)) keep.add(row.id);
+        const live = this.live(projectId);
+        if (live) keep.add(live.job);
+        const runs = path.join(this.stateDir, projectId, 'runs');
+        if (!fs.existsSync(runs)) return;
+        for (const name of fs.readdirSync(runs)) {
+            if (/^\d+$/.test(name) && !keep.has(Number(name))) fs.rmSync(path.join(runs, name, 'source'), { recursive: true, force: true });
+        }
+    }
+
+    // ---- running one command ----------------------------------------------------------------------------------
+
+    // A retry "alone" holds both lanes: nothing else of the manager's runs beside it.
+    async gate(lane) { while (this.exclusive && this.exclusive !== lane) await sleep(100); }
+    async alone(lane) {
+        await this.gate(lane);
+        this.exclusive = lane;
+        const other = lane === 'quick' ? 'full' : 'quick';
+        while (this.running[other]) await sleep(100);
+    }
+
+    failures(log, pattern) {
+        let text = '';
+        try {
+            const size = fs.statSync(log).size, length = Math.min(size, 512 * 1024);
+            const buffer = Buffer.alloc(length), fd = fs.openSync(log, 'r');
+            try { fs.readSync(fd, buffer, 0, length, size - length); } finally { fs.closeSync(fd); }
+            text = buffer.toString('utf8');
+        } catch { return []; }
+        const names = new Set();
+        for (const regex of pattern ? [new RegExp(pattern, 'gm')] : FAILURE_PATTERNS) {
+            regex.lastIndex = 0;
+            for (const match of text.matchAll(regex)) names.add(String(match[1] ?? match[0]).trim().slice(0, 160));
+        }
+        return [...names].slice(0, 20);
+    }
+
+    async command(job, phase, command, attempt, snapshot, lane, host = false) {
         const root = path.dirname(snapshot);
         const privateDir = path.join(root, 'private');
         fs.mkdirSync(privateDir, { recursive: true, mode: 0o700 });
         const log = path.join(root, `${phase}-${digest(command.name).slice(0, 12)}-${attempt}.log`);
+        await this.gate(lane);
+        this.running[lane] = true;
         const fd = fs.openSync(log, 'w', 0o600);
         const started = Date.now();
+        const identity = { WATCHPOST_BUILD_SHA: job.sha, WATCHPOST_BUILD_PROJECT: job.project,
+            WATCHPOST_BUILD_REPO: this.projects.get(job.project)?.repo || '', WATCHPOST_BUILD_JOB: String(job.id) };
+        const own = Object.fromEntries(Object.entries(command.env || {}).map(([key, value]) => [key, value.replaceAll('$PRIVATE', privateDir)]));
         const result = await new Promise(resolve => {
             // Independent watchdog survives worker death and bounds orphan lock ownership.
-            const child = spawn('flock', ['--no-fork', '--nonblock', path.join(this.stateDir, 'phase.lock'),
+            const child = spawn('flock', ['--no-fork', '--nonblock', '-E', String(LOCK_BUSY), path.join(this.stateDir, `phase-${lane}.lock`),
                 'timeout', '--kill-after=2s', `${command.timeoutSeconds}s`, ...command.argv], {
                 cwd: snapshot, detached: true, stdio: ['ignore', fd, fd],
-                env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: privateDir, TMPDIR: privateDir,
-                    XDG_RUNTIME_DIR: privateDir, PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1',
-                    FD_DATA_DIR: privateDir, FD_WORK_FOLDER: privateDir, FD_DISABLE_NOTIFICATIONS: '1', CI: '1',
-                    WATCHPOST_BUILD_SHA: job.sha, WATCHPOST_BUILD_PROJECT: job.project } });
-            this.activeChild = child;
-            child.once('error', () => resolve('spawn_error'));
-            child.once('close', (code, signal) => resolve([124, 137].includes(code) ? 'timeout' : code === 0 ? 'passed' : `exit:${code ?? signal}`));
+                env: host ? { ...process.env, ...own, ...identity } : { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: privateDir, TMPDIR: privateDir,
+                    XDG_RUNTIME_DIR: privateDir, PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', CI: '1', ...own, ...identity } });
+            this.active.add(child);
+            child.once('error', () => { this.active.delete(child); resolve('spawn_error'); });
+            child.once('close', (code, signal) => { this.active.delete(child);
+                resolve(code === LOCK_BUSY ? 'lock_busy' : [124, 137].includes(code) ? 'timeout' : code === 0 ? 'passed' : `exit:${code ?? signal}`); });
         });
-        this.activeChild = null;
+        this.running[lane] = false;
         fs.closeSync(fd);
-        this.db.prepare('INSERT INTO phases(job,phase,name,attempt,result,seconds,log) VALUES(?,?,?,?,?,?,?)')
-            .run(job.id, phase, command.name, attempt, result, (Date.now() - started) / 1000, log);
-        return result;
+        const detail = result === 'passed' || result === 'lock_busy' ? [] : this.failures(log, command.failurePattern);
+        this.db.prepare('INSERT INTO phases(job,phase,name,attempt,result,seconds,log,detail) VALUES(?,?,?,?,?,?,?,?)')
+            .run(job.id, phase, command.name, attempt, result, (Date.now() - started) / 1000, log, JSON.stringify(detail));
+        return { result, detail };
     }
+    killActive() { for (const child of this.active) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } } }
 
     selectQuick(project, job) {
-        const parent = git(project.repo, 'rev-list', '--parents', '-n', '1', job.sha).split(' ')[1];
-        if (!parent) return project.quick;
-        const changed = git(project.repo, 'diff', '--no-renames', '--name-only', parent, job.sha).split('\n');
+        // Everything saved since the last state this manager saw, not only the last commit.
+        let from = job.base && job.base !== job.sha && ancestor(project.repo, job.base, job.sha) ? job.base : null;
+        if (!from) from = git(project.repo, 'rev-list', '--parents', '-n', '1', job.sha).split(' ')[1];
+        if (!from) return project.quick;
+        const changed = git(project.repo, 'diff', '--no-renames', '--name-only', from, job.sha).split('\n');
         const map = project.impact || [];
         if (!map.length || changed.some(file => !map.some(rule => file.startsWith(rule.prefix)))) return project.quick;
         const names = new Set(map.filter(rule => changed.some(file => file.startsWith(rule.prefix))).flatMap(rule => rule.checks));
@@ -196,90 +329,213 @@ class BuildManager {
         return selected.length ? selected : project.quick;
     }
 
-    async checks(job, project, phase, snapshot) {
-        const checks = phase === 'quick' ? this.selectQuick(project, job) : project.full;
+    // Runs every check (never stops at the first red one) and returns all that failed, with the failing test names.
+    async checks(job, project, phase, list, snapshot, lane) {
         const failed = [];
         const flaky = JSON.parse(this.job(job.id).flaky);
-        for (const check of checks) {
+        for (const check of list) {
             this.db.prepare('UPDATE jobs SET phase=? WHERE id=?').run(`${phase}: ${check.name}`, job.id);
-            let result = await this.command(job, phase, check, 1, snapshot);
-            if (result !== 'passed' && check.retryAlone === true && result !== 'spawn_error') {
-                result = await this.command(job, phase, check, 2, snapshot);
-                if (result === 'passed') flaky.push(`${phase}: ${check.name}`);
+            const host = project.mode === 'release' && check.host === true;
+            let outcome = await this.command(job, phase, check, 1, snapshot, lane, host);
+            if (outcome.result !== 'passed' && outcome.result !== 'lock_busy' && check.retryAlone === true && outcome.result !== 'spawn_error') {
+                await this.alone(lane);
+                try { outcome = await this.command(job, phase, check, 2, snapshot, lane, host); } finally { this.exclusive = null; }
+                if (outcome.result === 'passed') flaky.push(`${phase}: ${check.name}`);
             }
-            if (result !== 'passed') failed.push(`${check.name} (${result})`);
+            if (outcome.result === 'lock_busy') throw new Interrupted('Another build worker still holds this lane');
+            if (outcome.result !== 'passed') failed.push({ name: check.name, ...outcome });
         }
         this.db.prepare('UPDATE jobs SET flaky=? WHERE id=?').run(JSON.stringify(flaky), job.id);
-        if (failed.length) throw new Error(`${phase} checks failed: ${failed.join('; ')}`);
-        this.verifySnapshot(snapshot);
+        if (!failed.length) this.verifySnapshot(snapshot);
+        return failed;
     }
 
-    attributionFor(job, phase, project) {
-        const parent = git(project.repo, 'rev-list', '--parents', '-n', '1', job.sha).split(' ')[1];
-        if (!parent) return 'candidate only; no checked parent';
-        const parentJob = this.db.prepare('SELECT * FROM jobs WHERE project=? AND sha=? AND policy=? ORDER BY attempt DESC LIMIT 1').get(job.project, parent, job.policy);
-        if (!parentJob) return 'candidate only; parent was not checked';
-        const checks = phase === 'quick' ? this.selectQuick(project, job) : project.full;
-        const passed = checks.every(check => this.db.prepare('SELECT result FROM phases WHERE job=? AND phase=? AND name=? ORDER BY attempt DESC LIMIT 1')
-            .get(parentJob.id, phase, check.name)?.result === 'passed');
-        return passed ? `first failing change: ${job.sha}; parent ${parent} passed the same ${phase} checks` :
-            `candidate only; parent ${parent} has no passing result for the same checks`;
+    // ---- naming the change that broke it ----------------------------------------------------------------------
+
+    verdict(job, sha, phase, names) {
+        const results = names.map(name => this.db.prepare(`SELECT p.result FROM phases p JOIN jobs j ON j.id=p.job
+            WHERE j.project=? AND j.sha=? AND j.policy=? AND p.phase=? AND p.name=? ORDER BY p.id DESC LIMIT 1`).get(job.project, sha, job.policy, phase, name)?.result);
+        if (results.every(result => result === 'passed')) return 'pass';
+        return results.some(result => result && result !== 'passed') ? 'fail' : 'unknown';
+    }
+
+    // Walk back from the failed change to the last change that passed the same checks. The breaking change is the
+    // oldest one after it that is known to fail; changes in between with no result are suspects until bisected.
+    blame(job, project, phase, names) {
+        const chain = [];
+        let good = null;
+        for (const sha of git(project.repo, 'rev-list', '--first-parent', '-n', '200', job.sha).split('\n')) {
+            const verdict = sha === job.sha ? 'fail' : this.verdict(job, sha, phase, names);
+            if (verdict === 'pass') { good = sha; break; }
+            chain.push({ sha, verdict });
+        }
+        if (!good) return { text: 'candidate only; no earlier passing result for the same checks' };
+        chain.reverse();
+        const suspects = chain.slice(0, chain.findIndex(entry => entry.verdict === 'fail') + 1).map(entry => entry.sha);
+        if (suspects.length > 1) return { good, suspects, text: `one of ${suspects.length} changes after ${good}; narrowing down` };
+        const culprit = suspects[0];
+        return { good, culprit, text: culprit === job.sha ? `first failing change: ${culprit}; parent ${good} passed the same ${phase} checks`
+            : `broken earlier by ${culprit}; not caused by this change` };
+    }
+
+    post(jobId, terminal, kind, message) {
+        if (!terminal) return;
+        this.db.prepare('INSERT OR IGNORE INTO outbox(job,terminal,kind,message,created_at) VALUES(?,?,?,?,?)').run(jobId, terminal, kind, message.slice(0, 1500), now());
+    }
+
+    announce(job, project, blame, error, kind = 'result') {
+        const name = sha => { const found = this.latestChange(job.project, sha, job.policy);
+            return `${short(sha)} "${found?.subject || git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120)}"`; };
+        if (blame.culprit === job.sha) {
+            this.post(job.id, job.terminal, kind, `Build manager: your change ${name(job.sha)} broke ${job.project}. ${error}. It did not go live. Fix it and save again. Details: /builds in Watchpost.`);
+        } else if (blame.culprit) {
+            const owner = this.latestChange(job.project, blame.culprit, job.policy);
+            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} is blocked, and not by your change ${name(job.sha)}. It broke at ${name(blame.culprit)}${owner?.terminal ? ` from ${owner.terminal}` : ''}. ${error}. Details: /builds in Watchpost.`);
+            // One message to the terminal that broke it, however many later changes it blocks.
+            if (owner?.terminal && !this.db.prepare('SELECT 1 FROM outbox WHERE job=?').get(owner.id)) this.post(owner.id, owner.terminal, 'culprit', `Build manager: your change ${name(blame.culprit)} broke ${job.project} and is blocking every later release. ${error}. Fix it and save again. Details: /builds in Watchpost.`);
+        } else if (blame.suspects) {
+            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. One of ${blame.suspects.length} recent changes broke it; working out which. Details: /builds in Watchpost.`);
+        } else {
+            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. No earlier passing run to compare with. Details: /builds in Watchpost.`);
+        }
+    }
+
+    fail(job, project, phase, failed) {
+        const error = `${phase} checks failed: ${failed.map(f => `${f.name} (${f.result}${f.detail.length ? `: ${f.detail.slice(0, 8).join(', ')}${f.detail.length > 8 ? ` +${f.detail.length - 8} more` : ''}` : ''})`).join('; ')}`;
+        const names = failed.map(f => f.name);
+        const blame = this.blame(job, project, phase, names);
+        this.db.prepare('UPDATE jobs SET spec=? WHERE id=?').run(JSON.stringify({ phase, names }), job.id);
+        this.finish(job.id, 'failed', error, blame.text);
+        this.announce(this.job(job.id), project, blame, error);
+        if (blame.suspects) this.scheduleBisect(job, blame);
+    }
+
+    scheduleBisect(target, blame) {
+        const unknown = blame.suspects.slice(0, -1);
+        const sha = unknown[Math.floor((unknown.length - 1) / 2)];
+        const spec = this.job(target.id).spec;
+        this.db.prepare("INSERT INTO jobs(project,sha,policy,status,created_at,attempt,kind,target,spec,subject) VALUES(?,?,?,'queued',?,?,'bisect',?,?,?)")
+            .run(target.project, sha, target.policy, now(), this.nextAttempt(target.project, sha, target.policy), target.id, spec, `Finding what broke build ${target.id}`);
+    }
+
+    // After a bisect step: either the breaking change is known now, or the next middle change is tested.
+    reblame(targetId) {
+        const target = this.job(targetId);
+        const project = this.projects.get(target?.project);
+        if (!target || target.status !== 'failed' || !target.spec || project?.policy !== target.policy) return;
+        const { phase, names } = JSON.parse(target.spec);
+        const blame = this.blame(target, project, phase, names);
+        this.db.prepare('UPDATE jobs SET attribution=? WHERE id=?').run(blame.text, targetId);
+        if (blame.suspects) this.scheduleBisect(target, blame);
+        else if (blame.culprit) this.announce(target, project, blame, target.error, 'found');
     }
 
     finish(id, status, error = '', attribution = 'candidate only') {
-        this.db.prepare('UPDATE jobs SET status=?,error=?,attribution=?,finished_at=? WHERE id=?')
-            .run(status, error, attribution, new Date().toISOString(), id);
-        const job = this.job(id);
-        if (job.terminal && ['failed', 'interrupted'].includes(status)) {
-            this.db.prepare('INSERT OR IGNORE INTO notices(job,terminal,message) VALUES(?,?,?)').run(id, job.terminal,
-                `Watchpost build ${id}: ${job.project} ${job.sha} ${status}. ${error}. Attribution: ${attribution}. View /builds in Watchpost.`);
-        }
+        this.db.prepare('UPDATE jobs SET status=?,error=?,attribution=?,finished_at=? WHERE id=?').run(status, error, attribution, now(), id);
+    }
+    // A build that could not be judged at all (bad copy, changed policy, stopped worker) still tells its terminal.
+    problem(job, status, error) {
+        this.finish(job.id, status, error);
+        if (job.kind === 'change') this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
+    }
+    requirePolicy(project, job) {
+        if (!project || project.policy !== job.policy) throw new Error('Check policy changed; submit again under current policy');
     }
 
-    async tick() {
-        let job = this.db.prepare("SELECT * FROM jobs WHERE status='pending' ORDER BY id LIMIT 1").get();
-        if (job) {
-            this.db.prepare("UPDATE jobs SET status='checking',phase='snapshot' WHERE id=?").run(job.id);
-            try {
-                const project = this.projects.get(job.project);
-                if (!project || project.policy !== job.policy) throw new Error('Check policy changed; submit again under current policy');
-                const snapshot = this.snapshot(job, project);
-                await this.checks(job, project, 'quick', snapshot);
-                this.db.prepare("UPDATE jobs SET status='queued',phase='waiting for complete checks' WHERE id=?").run(job.id);
-                this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE project=? AND status='queued' AND id<>?")
-                    .run(new Date().toISOString(), job.project, job.id);
-            } catch (error) { this.finish(job.id, 'failed', error.message,
-                error.message.startsWith('quick checks failed:') ? this.attributionFor(job, 'quick', this.projects.get(job.project)) : 'candidate only'); }
-            return true;
-        }
-        job = this.db.prepare("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").get();
+    // ---- the two lanes ----------------------------------------------------------------------------------------
+
+    async quickStep() {
+        const job = this.db.prepare("SELECT * FROM jobs WHERE status='pending' ORDER BY id LIMIT 1").get();
         if (!job) return false;
-        this.db.prepare("UPDATE jobs SET status='building' WHERE id=?").run(job.id);
+        this.db.prepare("UPDATE jobs SET status='checking',phase='snapshot' WHERE id=?").run(job.id);
+        const project = this.projects.get(job.project);
         try {
-            const project = this.projects.get(job.project);
-            if (!project || project.policy !== job.policy) throw new Error('Check policy changed; submit again under current policy');
-            await this.checks(job, project, 'full', job.snapshot);
+            this.requirePolicy(project, job);
+            const snapshot = this.snapshot(job, project);
+            const failed = await this.checks(job, project, 'quick', this.selectQuick(project, job), snapshot, 'quick');
+            if (failed.length) { this.fail(job, project, 'quick', failed); return true; }
             this.db.transaction(() => {
-                const newer = this.db.prepare("SELECT id FROM jobs WHERE project=? AND id>? AND status IN ('pending','checking','queued','building') LIMIT 1").get(job.project, job.id);
-                if (newer) { this.finish(job.id, 'superseded'); return; }
-                const receipt = { mode: 'sandbox', sha: job.sha, policy: job.policy, snapshot: job.snapshot, job: job.id, at: new Date().toISOString() };
-                const target = path.join(this.stateDir, job.project, 'live.json');
-                fs.writeFileSync(`${target}.tmp`, JSON.stringify(receipt, null, 2), { mode: 0o600 });
-                const fd = fs.openSync(`${target}.tmp`, 'r');
-                try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-                fs.renameSync(`${target}.tmp`, target);
-                const directory = fs.openSync(path.dirname(target), 'r');
-                try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-                this.finish(job.id, 'passed');
+                this.db.prepare("UPDATE jobs SET status='queued',phase='waiting for complete checks' WHERE id=?").run(job.id);
+                this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE project=? AND status='queued' AND kind='change' AND id<>?").run(now(), job.project, job.id);
             }).immediate();
-        } catch (error) { this.finish(job.id, 'failed', error.message,
-            error.message.startsWith('full checks failed:') ? this.attributionFor(job, 'full', this.projects.get(job.project)) : 'candidate only'); }
+        } catch (error) { this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message); }
         return true;
     }
 
+    async fullStep() {
+        // Real changes first; finding an old culprit never delays a release.
+        const job = this.db.prepare("SELECT * FROM jobs WHERE status='queued' ORDER BY (kind='bisect'), id LIMIT 1").get();
+        if (!job) return false;
+        this.db.prepare("UPDATE jobs SET status='building' WHERE id=?").run(job.id);
+        const project = this.projects.get(job.project);
+        try {
+            this.requirePolicy(project, job);
+            if (job.kind === 'bisect') {
+                const { phase, names } = JSON.parse(job.spec);
+                const snapshot = this.snapshot(job, project);
+                const failed = await this.checks(job, project, phase, project[phase].filter(check => names.includes(check.name)), snapshot, 'full');
+                this.finish(job.id, failed.length ? 'failed' : 'passed', failed.map(f => `${f.name} (${f.result})`).join('; '), `helper run for build ${job.target}`);
+                this.reblame(job.target);
+            } else {
+                const failed = await this.checks(job, project, 'full', project.full, job.snapshot, 'full');
+                if (failed.length) this.fail(job, project, 'full', failed);
+                else await this.promote(job, project);
+            }
+        } catch (error) { this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message); }
+        this.prune(job.project);
+        return true;
+    }
+
+    needsDeploy(project, live, job) {
+        const from = live?.deployedSha;
+        if (!project.restartWhen || !from || !ancestor(project.repo, from, job.sha)) return true;
+        return git(project.repo, 'diff', '--no-renames', '--name-only', from, job.sha).split('\n').some(file =>
+            project.restartWhen.some(prefix => file.startsWith(prefix)) && !(project.restartUnless || []).some(prefix => file.startsWith(prefix)));
+    }
+
+    // A version that passed the complete checks goes live even when newer changes are already waiting:
+    // otherwise steady saving would mean nothing ever goes live.
+    async promote(job, project) {
+        const latest = this.latestSha(job.project);
+        if (job.sha !== latest && !ancestor(project.repo, job.sha, latest)) return this.finish(job.id, 'superseded', 'The saved history was rewritten');
+        const live = this.live(job.project);
+        if (live && live.sha !== job.sha && ancestor(project.repo, job.sha, live.sha)) return this.finish(job.id, 'superseded', 'A newer version is already live');
+        let deployed = false;
+        if (project.deploy?.length && this.needsDeploy(project, live, job)) {
+            this.db.prepare("UPDATE jobs SET status='deploying',phase='going live' WHERE id=?").run(job.id);
+            for (const step of project.deploy) {
+                const outcome = await this.command(job, 'deploy', step, 1, job.snapshot, 'full', true);
+                if (outcome.result === 'lock_busy') throw new Interrupted('Another build worker still holds this lane');
+                if (outcome.result !== 'passed') {
+                    const error = `going live failed: ${step.name} (${outcome.result}${outcome.detail.length ? `: ${outcome.detail.slice(0, 8).join(', ')}` : ''})`;
+                    this.finish(job.id, 'failed', error, 'all checks passed; the release step itself failed');
+                    this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} passed every check but did not go live. ${error}. Details: /builds in Watchpost.`);
+                    return;
+                }
+            }
+            deployed = true;
+        }
+        this.db.transaction(() => {
+            const receipt = { mode: project.mode, sha: job.sha, policy: job.policy, snapshot: job.snapshot, job: job.id, at: now(),
+                deployed, deployedSha: deployed || !project.deploy?.length ? job.sha : live?.deployedSha || null };
+            const target = path.join(this.stateDir, job.project, 'live.json');
+            fs.writeFileSync(`${target}.tmp`, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+            const fd = fs.openSync(`${target}.tmp`, 'r');
+            try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+            fs.renameSync(`${target}.tmp`, target);
+            const directory = fs.openSync(path.dirname(target), 'r');
+            try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+            this.db.prepare('UPDATE jobs SET deployed=? WHERE id=?').run(deployed ? 1 : 0, job.id);
+            this.finish(job.id, 'passed');
+        }).immediate();
+    }
+
+    // Serial stepping (tests, --drain). The worker runs both lanes side by side.
+    async tick() { return (await this.quickStep()) || (await this.fullStep()); }
+
     recover() {
-        // Caller must hold worker.lock and first wait until orphaned phases release phase.lock.
-        for (const job of this.db.prepare("SELECT * FROM jobs WHERE status IN ('checking','building')").all()) {
+        // Caller must hold worker.lock and first wait until orphaned phases release the lane locks.
+        for (const job of this.db.prepare("SELECT * FROM jobs WHERE status IN ('checking','building','deploying')").all()) {
             const receipt = this.live(job.project);
             const project = this.projects.get(job.project);
             let reconciled = false;
@@ -290,27 +546,52 @@ class BuildManager {
                         .get(job.id, check.name)?.result === 'passed');
                 } catch { /* Preserve uncertain evidence; never replay a promotion. */ }
             }
-            this.finish(job.id, reconciled ? 'passed' : 'interrupted', reconciled ? '' : 'Worker stopped during checks or promotion; explicit retry required');
+            if (reconciled) { this.finish(job.id, 'passed'); continue; }
+            if (job.status === 'deploying') {
+                // Going live is the one step that is never repeated without a person asking.
+                this.problem(job, 'interrupted', 'Stopped while going live; check the app, then retry this build');
+                continue;
+            }
+            // Checks run on a private copy, so running them again is safe. Waiting for a person here left the
+            // newest change stuck after every restart of the machine.
+            this.finish(job.id, 'interrupted', 'Worker stopped during checks; started again automatically');
+            if (job.kind === 'bisect') { this.reblame(job.target); continue; }
+            const newer = this.db.prepare(`SELECT id FROM jobs WHERE project=? AND kind='change' AND id>? AND status IN ${ACTIVE} LIMIT 1`).get(job.project, job.id);
+            if (!newer && project?.policy === job.policy && job.attempt < 3) this.requeue(job);
+            else if (!newer) this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was interrupted three times and is not being tried again. Details: /builds in Watchpost.`);
         }
     }
 
+    // ---- telling the terminal ---------------------------------------------------------------------------------
+
+    // Push is best effort (TermFleet may refuse a background sender). The message stays in the inbox either way,
+    // where the terminal's own hook, or a person, reads it.
     async notify() {
-        const notice = this.db.prepare("SELECT * FROM notices WHERE status='pending' AND attempts<3 ORDER BY id LIMIT 1").get();
+        const notice = this.db.prepare("SELECT * FROM outbox WHERE status='pending' AND attempts<3 AND read_at IS NULL ORDER BY id LIMIT 1").get();
         if (!notice) return;
         const result = await new Promise(resolve => {
             let diagnostic = '';
-            const child = spawn('termfleet-team', ['send', notice.terminal, '--observe', notice.message], { stdio: ['ignore', 'ignore', 'pipe'] });
+            const child = spawn(this.notifier[0], [...this.notifier.slice(1), notice.terminal, '--observe', notice.message], { stdio: ['ignore', 'ignore', 'pipe'] });
             child.stderr.on('data', bytes => { diagnostic = (diagnostic + bytes.toString()).slice(0, 600); });
             const timeout = setTimeout(() => child.kill('SIGKILL'), 10000);
             child.once('error', error => { clearTimeout(timeout); resolve(error.message); });
             child.once('close', code => { clearTimeout(timeout); resolve(code === 0 ? '' : diagnostic.trim() || `exit ${code}`); });
         });
-        this.db.prepare('UPDATE notices SET status=?,attempts=attempts+1,error=? WHERE id=?')
+        this.db.prepare('UPDATE outbox SET status=?,attempts=attempts+1,error=? WHERE id=?')
             .run(result ? (notice.attempts >= 2 ? 'failed' : 'pending') : 'accepted', result, notice.id);
     }
 
+    inbox(terminal, { ack = false } = {}) {
+        if (typeof terminal !== 'string' || !terminalPattern.test(terminal)) throw new Error('A valid terminal is required');
+        return this.db.transaction(() => {
+            const messages = this.db.prepare('SELECT id,job,kind,message,created_at FROM outbox WHERE terminal=? AND read_at IS NULL ORDER BY id').all(terminal);
+            if (ack && messages.length) this.db.prepare('UPDATE outbox SET read_at=? WHERE terminal=? AND read_at IS NULL AND id<=?').run(now(), terminal, messages.at(-1).id);
+            return messages;
+        }).immediate();
+    }
+
     retryNotice(id) {
-        const result = this.db.prepare("UPDATE notices SET status='pending',attempts=0,error='' WHERE job=? AND status='failed'").run(id);
+        const result = this.db.prepare("UPDATE outbox SET status='pending',attempts=0,error='' WHERE job=? AND status='failed'").run(id);
         if (!result.changes) throw new Error('No failed notification for this job');
         return { job: id, notification: 'pending' };
     }

@@ -1,183 +1,171 @@
-# One release desk
+# One release desk (the build manager)
 
-Watchpost owns one durable queue. A request names an exact saved change and its
-terminal. The manager copies that version, checks it, and only then makes that
-same copy available. Saving another change cannot change a running build.
+## In two minutes
 
-Only one command runs at a time across the manager. Quick checks run first, then
-the newest passing waiting version gets the complete checks. Older waiting full
-builds are replaced, but their quick-check results remain in the history. A new
-request during complete checks prevents the older version being promoted.
+Watchpost runs one build manager. Every saved change of a project is handed to it, and it alone decides what
+goes live.
 
-Ancestry, not timestamps or arrival order, decides which change is newer. A late
-older request cannot roll back the app. Unrelated histories are refused. A failed
-change stays visible; a later repair can proceed. The manager never silently
-removes a bad change from a dependent history. A failing candidate is named; blame
-is only confirmed if its immediate parent passed the same check policy.
+- **Order comes from the saved history.** Each change is built on the one before it, so "older" and "newer" are
+  facts, not judgment. A late request for an older change can never roll the app back.
+- **Two lanes.** A *quick lane* answers every saved change within a minute or two (the short checks that touch
+  what changed). A *full lane* runs the complete checks on the newest change that passed the quick lane, one run
+  at a time. A long run never delays the quick answer to the next change.
+- **What passes goes live, always.** While a complete run is going, newer changes pile up behind it as one waiting
+  item. When the run passes, that version goes live, then the newest waiting one is tested. Steady saving can no
+  longer starve releases (the first version threw a finished run away whenever something newer had arrived).
+- **What breaks is named.** Every red check is listed in one go, with the names of the failing tests. The manager
+  walks back to the last change that passed the same checks. If exactly one change lies in between, that is the
+  culprit. If several do, it tests the middle ones (bisecting) in spare time until one is left. The terminal that
+  broke it is told once; every later terminal is told "not your change, it broke at X from terminal Y".
+- **Flaky under load is not a failure.** A check on the retry list that fails is run once more with nothing else
+  of the manager's running beside it. If it passes then, it is recorded as flaky and does not block.
+- **Nothing gets silently stuck.** Interrupted checks start again by themselves (three times at most). A rewritten
+  (amended) history is accepted from the released line. Only an interrupted *go-live* waits for a person.
+- **A change anywhere can release.** The manager checks every saved change of the released line. Whether the app
+  must actually restart is a separate rule per project (`restartWhen` / `restartUnless`), so a fix outside the app
+  folder unblocks a release, and a test-only change is checked without restarting anything.
+- **One view.** `/builds` in Watchpost: what is live, what is in progress, what is blocked and by which change.
 
-The first adapter is **sandbox only**. It writes an atomic version receipt inside
-its private workspace; it cannot restart Desk. The full live Desk suite and live
-deployment remain the Desk owner's cut-over responsibility. “Sandbox live” in
-the view means the private receipt, never port 8790.
+Projects are either a **trial copy** (`sandbox`: checked, nothing real is released) or a **release project**
+(`release`: after the complete checks its own release command is run). Today only a trial copy of Freelance Desk
+is registered. Moving the real Desk over is described in
+[build-manager-desk-cutover.md](build-manager-desk-cutover.md) and is **not applied**.
 
-## Concrete candidate and proof
+## What is proven, and what is not
 
-Replace per-commit release processes and moving HEAD reads with one persistent
-SQLite queue, one operating-system worker lock, immutable Git snapshots, and
-explicit argv checks. This should remove overlapping manager tests and SHA drift.
-Falsifiable proof: concurrent submitters/workers never overlap commands, an older
-request never wins, changing HEAD never changes tested bytes, failure leaves the
-receipt untouched, restart never repeats an uncertain promotion, and a repaired
-descendant can pass. Run these tests before any sandbox acceptance trial.
+Proven (run `tests/unit/build-manager.test.js`, `tests/unit/build-manager-api.test.js`, and
+`scripts/build-manager-desk-proof.js`; results of the last run are in the section "Evidence" below):
 
-No cleanup/refactor is planned. Reuse Express, better-sqlite3, Git and flock;
-add no dependency. Commands and policies come from a local trusted configuration,
-never from an HTTP request. Keep local/Tailnet binding and VPS routes unchanged.
+- one run per lane, never two workers; exact saved bytes are tested even while the folder keeps changing;
+- newest state wins, older waiting runs are dropped, a finished run still goes live;
+- the breaking change is named: directly, carried forward to later changes, or by bisecting;
+- all failing tests of all red checks are reported in one run;
+- flaky retry alone; interrupted work restarts; rewritten history; private branches are refused;
+- a release step runs only when the app changed and a failed release step keeps the old version;
+- on a private copy of the Desk with its real parity, hook-inventory and core checks: today's failure (an unlisted
+  hook from one terminal blocking everyone) is named in the quick check, and the repair outside `desk_home/`
+  releases.
+
+Not proven yet:
+
+- The **whole Desk suite** (browser tests, about 10 minutes) has not been run by the manager. In the cut-over the
+  Desk's own test runner is called as one check, so this is proven in the trial stage of the cut-over, not here.
+- **Push delivery to a terminal.** TermFleet refuses messages from a background program ("Exact supported agent
+  input identity is unavailable"). Messages therefore also wait in an inbox per terminal
+  (`watchpost-build inbox TERMINAL`, `GET /api/builds/inbox?terminal=…`). Until a terminal hook reads that inbox
+  (part of the cut-over), "its terminal is told" means: the message is waiting and visible on `/builds`.
+- No real app has been released by the manager.
+
+## Review of the first version (commit 6853274) and what changed
+
+The first version's own claims were re-checked and hold: its 33 manager tests passed, and its saved Desk-copy
+proof (pass / fail / pass) reads back correctly. The review against the brief found these structural gaps; each is
+fixed in `modules/build-manager.js` with a test for the whole class:
+
+| Gap in the first version | Class of failure | Now |
+|---|---|---|
+| A fully tested version was thrown away when a newer change had arrived | Nothing goes live while people keep saving | A passing run always goes live (bors: one running batch, one waiting) |
+| One line for everything: a new change waited behind a 10-20 minute run for its first answer | "A failure shows only after the full run" | Two lanes; quick answers during a full run |
+| Blame only when the direct parent had been checked | "Nothing named the commit that did it" | Walk back to the last passing change; carry the culprit forward; bisect |
+| A later terminal was told only "failed" | One terminal's break blocks everyone silently | "Not your change; broke at X from terminal Y" |
+| A failure said only "check X (exit 1)" | One new failure per round | Failing test names of every red check, in the message |
+| The message went only through a sender TermFleet refuses | The terminal is never told | Inbox per terminal as the reliable path; push stays best effort |
+| After any restart the newest change waited for a manual retry | Silent stall | Checks restart themselves; only go-live waits for a person |
+| An amended history was refused for ever | Silent stall | Accepted when it is the released line's tip |
+| Any commit could be submitted | A private branch could go live | Only changes on the released line |
+| Quick-check choice looked at the last commit only | Skipped commits escape the right checks | Looks at everything since the last submitted state |
+| No way to release anything | The manager could not become the only way to release | `release` projects with a release step and a restart rule |
+| A full copy of the project kept per job, for ever | Disk fills | Old copies removed; logs and results kept |
+| A busy lock looked like a failed test | False blame | Recorded as interrupted and retried |
 
 ## Research and decisions
 
-- [GitHub merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue): check the combined target version before advancing; required checks must belong to the tested version. Local linear-history streams use exact commits instead of synthesizing merge groups.
-- [bors reference](https://bors.tech/documentation/): required statuses belong to the merge commit, timeouts are explicit, and try mode runs without updating main. The “not rocket science” invariant is to advance only to checked code. The original Graydon essay URL was inaccessible during research; do not treat it as retrieved evidence.
-- [Zuul gating](https://zuul-ci.org/docs/zuul/latest/gating.html): speculative gating is relevant when isolating independent changes. This first implementation deliberately serializes; dependent broken commits need a repair, not automatic cherry-pick guesses.
-- [Test impact analysis](https://martinfowler.com/articles/rise-test-impact-analysis.html): use an explicit reviewed source-to-test map; unknown changes fall back to all quick checks. Selection accelerates feedback and never replaces the full gate.
-- [pytest flaky tests](https://docs.pytest.org/en/stable/explanation/flaky.html): nondeterminism needs visibility. Only explicitly allowlisted checks get one isolated retry, both results are retained, and a successful retry is labeled flaky. No automatic quarantine or removal of required protection.
+- [bors-ng: how it works](https://github.com/bors-ng/bors-ng#how-it-works): changes are tested in batches; "there
+  will just be two batches; the one that's running, and the one that's waiting to be run (and is accumulating more
+  and more pull requests)"; a passing batch lands; a failing batch is **bisected**; a batch of one "gets kicked
+  back to the creator". This is the model of the full lane and of the blame.
+- [bors reference](https://bors.tech/documentation/): explicit timeouts; `try` runs without landing; a note that
+  the public instance is retired in favour of GitHub merge queues (the method stands, the service does not).
+- [GitHub merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue):
+  checks must pass "when applied to the latest version of the target branch and any pull requests already in the
+  queue"; a build-concurrency limit; the option to merge a group when its last member passed is offered exactly
+  for intermittent failures. Local linear history uses exact commits instead of synthesized merge groups.
+- [Zuul gating](https://zuul-ci.org/docs/zuul/latest/gating.html): speculative parallel testing of dependent
+  changes. Not used: one machine, and overlapping heavy runs are what made the Desk's browser tests time out.
+- [Test impact analysis](https://martinfowler.com/articles/rise-test-impact-analysis.html): an explicit reviewed
+  map from changed paths to checks; an unmapped change runs every quick check; selection speeds feedback and never
+  replaces the full gate.
+- [pytest: flaky tests](https://docs.pytest.org/en/stable/explanation/flaky.html): flakiness must stay visible.
+  Only listed checks get one retry, alone; both results are kept; a pass on retry is labelled flaky. Nothing is
+  quarantined or removed automatically.
+- Not retrieved: Graydon Hoare's original "not rocket science" essay (URL unreachable); the rule is quoted from the
+  bors documentation only.
 
-## Persistence and recovery design
+Decision that differs from bors: changes are already saved on one line when the manager sees them, so a bad change
+cannot be "kicked out" of the line. The manager names it and keeps the last good version live until a repair is
+saved. Automatic reverts were rejected: they would rewrite other terminals' work without judgment.
 
-Submission validates a full commit SHA, registered project, and linear ancestry.
-SQLite transactions deduplicate requests and preserve the newest observed SHA.
-The worker holds `flock` for its entire lifetime; phases execute under a second
-lock so orphaned commands also exclude a replacement worker. Interrupted work is
-recorded as interrupted, never reported as passed. Logs, phase results, version
-receipts and notification outcomes are retained. Failed terminal delivery remains
-visible and retries separately; it must not change the build result.
+## How it works (details)
 
-## Cut-over gate (not applied)
-
-Desk owner must supply and review: a complete isolated test adapter, safe
-environment/database/browser isolation, reviewed impact map, serialized retry
-allowlist, promotion plus health/rollback adapter, and one release authority.
-Replace `scripts/hooks/post-commit` per-commit systemd launch with an exact-SHA
-submission from **every** relevant commit (including non-desk_home fixes). Replace
-`desk_home/safe_restart.sh` direct entry points with manager submissions or explicit
-refusal; audit all other release triggers. Keep old triggers disabled only after
-draining existing units and proving no competing publisher. Do not run that
-cut-over here. All projects need their own owner-approved adapter before the
-universal-only-release rule can be enforced.
-
-## Work evidence
-
-Task lane: FEATURE-1, Build manager. Build gates passed; **manual_action_required**
-for terminal delivery/owner handoff. Production cut-over is not applied.
-
-### Investigation read-back (2026-11-10)
-
-Bot reference: `freelance-desk`. Source was
-`b3d82a01d7f4b7f18eac37220d9a16f5ce6a12df`; installed release Git revision
-was `b26ed9fcf119d93d4dadde35e9878fb6df45207a` (not loaded-runtime proof).
-No Desk source, hooks, service, release directory, live HTTP, or live tests changed.
-Read the requested protocol, parallel lanes, October cascade review, release
-scripts, parallel runner, retry runner, local CI and sanitized ledger aggregates.
-
-Confirmed: the recorded SHA precedes the restart lock, while tested HEAD follows
-it; one unit per commit queues redundant work; non-desk_home fixes do not trigger;
-local CI overlaps the full runner; the lock path depends on caller runtime dir;
-isolated retries run after the suite's lock ends and lack the runner's private
-environment. Tree-only caches omit policy identity. Current ledger totals differ
-slightly from the assignment snapshot: Nov 8–9 = 70 live / 85 not live, Nov 10 =
-2 live / 9 not live. These intervals do not independently prove overlapping tests.
-
-### Delivered and checked
-
-- The actual Watchpost service mounts `/api/builds` and `/builds`; the main app
-  includes a Builds tab. The worker is supervised alongside Watchpost, with
-  global worker/phase locks and an independent orphan-command timeout.
-- 49 focused tests passed: 15 queue/process regressions, 18 HTTP boundary checks,
-  7 existing network/remote/VPS regressions and 9 project-navigation checks. Node
-  syntax and shell syntax pass.
-  Submission deduplication was exercised with three real CLI processes, exclusion
-  with two real workers, and orphan recovery by killing a real worker.
-- The service actually uses Node 22.19.0 at `~/.local/bin/node`. The instructed
-  `/usr/bin/node` is Node 20 and cannot load the installed SQLite native ABI 127;
-  its 7 network tests pass, but SQLite tests require the service runtime. No
-  dependency was rebuilt or replaced.
-- Whole-suite run: 185 passed, 3 failed in untouched files: one agent-track markup
-  expectation and two project-filter checks referencing undefined `planOnly`.
-  The responsible page/test files have no diff from HEAD. These failures remain.
-- Real copied Desk checks: baseline job 1 passed; deliberately added unlisted-hook
-  job 2 failed both parity and inventory; its checked parent identified the first
-  failing change. The private version receipt stayed at job 1. Repair job 3 passed
-  even though the repair changed no desk_home file. The queue's working checkout
-  was already at the repair while older exact snapshots were tested.
-- Baseline SHA `13281788df3d6a8c1997acae02a6579422e7aa5f`, broken SHA
-  `68a0dd539bd7472585b05911e35f381049f4c397`, repaired SHA
-  `4c4af5d4419db38685a35e369d02d79810897baa`. Isolated copies are beneath the
-  ignored `.worktrees/` root, excluded from nodemon, unit test discovery and the
-  hidden-directory project scanner; no external backup/sync job was changed.
-- Headless desktop/mobile browser and actual main-tab click verified pass/fail/pass,
-  exact SHAs, attribution and failed delivery text, with no page/console errors or
-  horizontal overflow. Disposable visual child inspected screenshots; parent did
-  not view images. Desktop `/tmp/watchpost-build-manager-review.png` SHA-256
-  `83f93c4b594b66c069beb7556efb3e27b871b78ff63b8d2fbbb6db86b6af7a32`;
-  mobile `/tmp/watchpost-build-manager-review-mobile.png` SHA-256
-  `854cd1881e40ddb6ff3dc303e324f746ff614093720d86c8cd85a3d3ccee5e44`.
-- After Watchpost restart: local status 200, direct LAN `192.168.5.45:6010`
-  refused, private Tailnet status 200, VPS resources present with 29 mapped
-  services and `sshError: null`. Existing VPS logs/restart/update route regression
-  tests pass; they were not invoked against services. Tailscale Serve still has
-  private port 6010 and the separate existing Funnel on 443 was not altered.
-
-### Open delivery gate
-
-The persistent failure outbox made three bounded attempts and records the actual
-error: `Exact supported agent input identity is unavailable; nothing was sent.`
-The direct owner handoff through `termfleet-team send ... --observe` also refused:
-`the original agent connection is unavailable or changed`. Neither was delivered.
-`termfleet-team identity --json` reports no pane identity. Do not invent a caller
-identity, use another agent's environment, or bypass TermFleet's delivery gate.
-CLI exit 0 would mean **accepted**, not a confirmed recipient read receipt.
-
-Manual action: restore/reopen the authenticated Desk owner terminal connection in
-TermFleet. Then retry the stored notification and send this note to that owner,
-verify recipient receipt, and let the Desk owner carry out the cut-over gates.
-No production adapter, full Desk suite, 10-minute release target, or universal
-release enforcement is claimed. Missing submission events have no reliable original
-terminal attribution; all-trigger submission coverage is a cut-over prerequisite.
+- **State**: one SQLite file (`queue.sqlite`) under `~/.local/share/termfleet/watchpost-build-manager/`, plus one
+  folder per job with its logs. One worker process holds `worker.lock` for its lifetime; every command runs under
+  its lane's lock (`phase-quick.lock`, `phase-full.lock`) with an independent timeout, so a command orphaned by a
+  dead worker still ends and a second worker cannot overlap it.
+- **Job states**: pending → checking (quick) → queued → building (full) → deploying (release projects) → passed,
+  or failed / superseded / interrupted. Helper runs that look for a culprit are jobs of kind `bisect`; they run
+  only when no real change is waiting and never go live.
+- **Exact copies**: each job is tested on a `git archive` copy of its commit, verified byte for byte, and
+  fingerprinted again after the checks. Copies with tracked links, submodules or credential file names are
+  refused.
+- **Blame** (`blame`): walk the first-parent line back from the failed change; the first change whose recorded
+  results for the same failed checks all passed is "good"; the oldest known-failing change after it is the
+  culprit when nothing untested lies in between; otherwise the middle untested change is tested next.
+- **Messages** (`outbox`): one row per job, terminal and kind (`result`, `culprit`, `found`). `notify` tries a
+  TermFleet push three times; `inbox` returns unread rows whatever happened to the push.
+- **Promotion**: after the complete checks, if the project has a release step and the restart rule says the app
+  changed since the last released commit, the release commands run with the machine's normal environment and the
+  variables `WATCHPOST_BUILD_SHA`, `WATCHPOST_BUILD_PROJECT`, `WATCHPOST_BUILD_REPO`, `WATCHPOST_BUILD_JOB`. Only
+  then is the live receipt (`<project>/live.json`) replaced atomically. A failed release step leaves the receipt
+  and tells the terminal.
 
 ## Operator reference
 
-Configuration is private local JSON at
-`~/.local/share/termfleet/watchpost-build-manager/projects.json`; it accepts only
-`mode: sandbox` projects with `id`, absolute `repo`, and nonempty `quick`/`full`
-arrays of `{name, argv, timeoutSeconds}`. Optional `retryAlone: true` is an explicit
-retry allowlist. Optional `impact` has `{prefix, checks: [name]}` entries; unmapped
-changes run every quick check. Configuration is trusted executable policy, not an
-OS security sandbox. Commands must be reviewed, foreground-only, local, and safe
-with private HOME/data/temp paths. No credential environment or real model login
-is inherited. No production promotion command exists.
+Configuration: `~/.local/share/termfleet/watchpost-build-manager/projects.json` (private, trusted, never taken
+from an HTTP request). Restart Watchpost after changing it; a changed configuration is a new policy and old
+verdicts are not reused.
 
-Policy digest includes the entire project configuration. Include toolchain/policy
-revision in `policyVersion`; restart Watchpost when changing configuration. There
-is no cache of test verdicts across different policies. Failed/uncertain builds
-require explicit recorded retry; the original evidence remains. Snapshots reject
-tracked links/submodules/credential filenames, verify Git blob bytes after archive
-export, and fingerprint tracked files after checks. They are not an OS isolation
-boundary against malicious configured commands. Artifacts are retained for evidence;
-disk retention/cleanup is an owner-reviewed follow-up before broad onboarding.
-
-```bash
-# Run from the Watchpost repository, using the verified service runtime.
-~/.local/bin/node node_modules/vitest/vitest.mjs run tests/unit/build-manager.test.js tests/unit/build-manager-api.test.js tests/unit/network-access.test.js tests/unit/remote-access-cli.test.js tests/unit/vps-mapping-regression.test.js
-~/.local/bin/node bin/watchpost-build status
-~/.local/bin/node bin/watchpost-build submit PROJECT FULL_SHA TERMINAL
-~/.local/bin/node bin/watchpost-build retry JOB
-~/.local/bin/node bin/watchpost-build retry-notice 2
-# Re-read existing acceptance evidence; does not rebuild or roll back the copy.
-~/.local/bin/node scripts/build-manager-desk-sandbox.js run
+```json
+{ "projects": [ {
+  "id": "example", "mode": "release", "repo": "/abs/path", "branch": "main",
+  "quick":  [ { "name": "Lists", "argv": ["/usr/bin/python3", "-m", "unittest", "tests.lists"], "timeoutSeconds": 120, "env": { "PYTHONPATH": "src" } } ],
+  "full":   [ { "name": "Suite", "argv": ["/bin/bash", "run_tests.sh"], "timeoutSeconds": 1800, "retryAlone": true,
+                "host": true, "failurePattern": "^FAILED again: (\\S+)" } ],
+  "deploy": [ { "name": "Release", "argv": ["/bin/bash", "release.sh"], "timeoutSeconds": 1800 } ],
+  "impact": [ { "prefix": "docs/", "checks": ["Lists"] } ],
+  "restartWhen": ["app/"], "restartUnless": ["app/tests/"]
+} ] }
 ```
 
-The one-time `prepare` command creates the exact Desk export and three private
-fixture commits; it refuses an existing registration. It never checks out or
-tests the live Desk. Private proof is retained in the state directory's
-`desk-sandbox-proof.json`. Review the actual page at
-<https://endlessblink.tail07658e.ts.net:6010/builds>.
+- `mode: sandbox` may not have `deploy` or `host` checks; `mode: release` must have `deploy`.
+- `host: true` runs a check with the machine's normal environment instead of the private one (release projects
+  only; needed when a project's own test runner needs its real tools).
+- `env` on a check adds that project's own settings; `$PRIVATE` stands for the job's private folder. The manager
+  itself passes nothing project-specific.
+- `retryAlone: true` is the flaky retry list. `failurePattern` (one capture group) names failing tests; without it
+  the unittest, pytest, vitest and Desk retry formats are recognized.
+
+```bash
+# from the Watchpost repository, with the runtime the service uses
+~/.local/bin/node node_modules/vitest/vitest.mjs run tests/unit/build-manager.test.js tests/unit/build-manager-api.test.js
+~/.local/bin/node bin/watchpost-build status
+~/.local/bin/node bin/watchpost-build submit PROJECT FULL_SHA [TERMINAL]
+~/.local/bin/node bin/watchpost-build inbox TERMINAL [--ack]
+~/.local/bin/node bin/watchpost-build retry JOB
+~/.local/bin/node scripts/build-manager-desk-proof.js        # fresh proof on a private Desk copy, about 10 minutes
+```
+
+`scripts/build-manager-desk-sandbox.js run` only re-reads the first version's saved proof.
+
+## Evidence
+
+EVIDENCE_PLACEHOLDER

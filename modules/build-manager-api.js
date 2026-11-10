@@ -43,6 +43,15 @@ function mountBuildManagerRoutes(app, manager) {
             return res.status(400).json({ error: err.message });
         }
     });
+    // A terminal reads its own messages here (its hook, or a person); ack=1 marks them read.
+    app.get('/api/builds/inbox', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            return res.json({ messages: manager.inbox(req.query.terminal, { ack: req.query.ack === '1' }) });
+        } catch (err) {
+            return res.status(400).json({ error: err.message });
+        }
+    });
     app.get('/builds', (_req, res) => {
         res.set('Cache-Control', 'no-store').sendFile(path.resolve(__dirname, '..', 'build-manager.html'));
     });

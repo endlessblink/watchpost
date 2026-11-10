@@ -32,12 +32,12 @@
 </head>
 <body>
     <a href="/">← Watchpost</a>
-    <header><div><h1>Build manager</h1><p class="muted">One saved version at a time, with a record of every check.</p></div><button id="refresh" type="button">Refresh</button></header>
-    <p class="notice">Sandbox only — Desk production is unchanged</p>
+    <header><div><h1>Build manager</h1><p class="muted">Every saved change is checked in order. What passes goes live; what breaks is named.</p></div><button id="refresh" type="button">Refresh</button></header>
+    <p class="notice" id="mode">Loading…</p>
     <p id="connection" role="status" aria-live="polite">Loading saved build status…</p>
     <h2>Projects</h2>
     <div id="projects"></div>
-    <h2>Build history</h2>
+    <h2>Recent changes</h2>
     <div id="jobs"></div>
     <script>
         'use strict';
@@ -66,28 +66,61 @@
             return list;
         }
 
+        const WORDS = { pending: 'Waiting for the quick check', checking: 'Quick check running', queued: 'Waiting for the complete checks',
+            building: 'Complete checks running', deploying: 'Going live now', passed: 'Passed', failed: 'Failed',
+            superseded: 'Skipped: a newer change replaced it', interrupted: 'Interrupted' };
+        const ACTIVE = ['pending', 'checking', 'queued', 'building', 'deploying'];
+        const name = job => `${job.sha.slice(0, 8)} ${job.subject ? `“${job.subject}”` : ''}`;
+        const when = value => value ? new Date(value).toLocaleString() : '';
+
+        function cause(job) {
+            const text = job.attribution || '';
+            if (text.startsWith('first failing change')) return 'This change broke it (the change before it passed).';
+            if (text.startsWith('broken earlier by')) return `Not this change. It broke earlier, at ${text.split(' ')[3].slice(0, 8)}.`;
+            if (text.startsWith('one of')) return `${text.split(';')[0].replace(/ after .*/, '')} broke it. Working out which one.`;
+            if (text.startsWith('all checks passed')) return 'The checks passed; the step that puts it live failed.';
+            return 'Unknown: there is no earlier passing run to compare with.';
+        }
+
         function render(data) {
             projects.replaceChildren();
             jobs.replaceChildren();
+            const changes = (data.jobs || []).filter(job => job.kind !== 'bisect');
+            document.getElementById('mode').textContent = data.mode === 'release'
+                ? 'Releases of the projects below go through this manager.'
+                : 'Trial mode: only private copies are checked here. No real app is released or restarted.';
             for (const project of data.projects || []) {
+                const mine = changes.filter(job => job.project === project.id);
+                const liveJob = mine.find(job => job.id === project.live?.job);
+                const active = mine.filter(job => ACTIVE.includes(job.status)).reverse();
+                const lastFailed = mine.find(job => job.status === 'failed');
+                const blocked = lastFailed && (!liveJob || lastFailed.id > liveJob.id) && !active.length;
                 const card = node('article');
-                card.append(node('h3', project.id), details([
-                    ['Latest saved', project.latest], ['Sandbox live', project.live?.sha], ['Checked', project.live?.at]
+                card.append(node('h3', project.id + (project.mode === 'sandbox' ? ' (trial copy)' : '')), details([
+                    ['Live now', project.live ? `${liveJob ? name(liveJob) : project.live.sha.slice(0, 8)}, since ${when(project.live.at)}` : 'Nothing has passed yet'],
+                    ['In progress', active.length ? active.map(job => `${name(job)}: ${WORDS[job.status]}${job.phase && ['checking', 'building'].includes(job.status) ? ` (${job.phase})` : ''}`).join('\n') : 'Nothing waiting'],
+                    ['Blocked', blocked ? `${name(lastFailed)} failed. ${cause(lastFailed)}` : 'No']
                 ]));
                 projects.append(card);
             }
-            if (!projects.childElementCount) projects.append(node('p', 'No sandbox projects are registered yet.', 'muted'));
-            for (const job of [...(data.jobs || [])].reverse()) {
+            if (!projects.childElementCount) projects.append(node('p', 'No projects are registered yet.', 'muted'));
+            for (const job of changes) {
                 const card = node('article');
-                card.append(node('h3', `${job.project} · Build ${job.id}`), node('span', job.status, `status ${job.status}`), details([
-                    ['Exact commit', job.sha], ['Current step', job.phase], ['Failure', job.error],
-                    ['Cause', job.error ? job.attribution : ''], ['From terminal', job.terminal], ['Flaky checks', job.flaky?.length ? job.flaky.join(', ') : 'None'],
-                    ['Notification', job.notification ?? job.notified], ['Saved', job.created_at], ['Finished', job.finished_at]
-                ]));
+                const told = (job.notifications || []).map(n => `${n.terminal}: ${n.read_at ? 'read' : n.status === 'accepted' ? 'sent' : 'waiting in its inbox'}`).join('\n');
+                card.append(node('h3', `${job.project} · ${name(job)}`),
+                    node('span', WORDS[job.status] + (job.status === 'passed' ? (job.deployed ? ' and went live' : project(data, job).mode === 'release' ? ' (no restart needed)' : '') : ''), `status ${job.status}`),
+                    details([
+                        ['What failed', job.status === 'failed' || job.status === 'interrupted' ? job.error : ''],
+                        ['Why', job.status === 'failed' ? cause(job) : ''],
+                        ['Flaky checks', job.flaky?.length ? `${job.flaky.join(', ')} (failed once, passed when run alone)` : ''],
+                        ['From', job.terminal], ['Told', told], ['Saved', when(job.created_at)], ['Finished', when(job.finished_at)],
+                        ['Exact version', job.sha]
+                    ].filter(([, value]) => value)));
                 jobs.append(card);
             }
-            if (!jobs.childElementCount) jobs.append(node('p', 'No builds have been submitted yet.', 'muted'));
+            if (!jobs.childElementCount) jobs.append(node('p', 'No changes have been submitted yet.', 'muted'));
         }
+        function project(data, job) { return (data.projects || []).find(p => p.id === job.project) || {}; }
 
         async function refresh() {
             if (loading) return;
