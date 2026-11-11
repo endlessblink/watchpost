@@ -57,6 +57,20 @@ Noam's second yes (same limits), run after the clean-environment fix. Result in 
   unreadable verdicts it waits for Noam. Tests use captured Codex-style output (stop-hook lines and a token count on
   the second stream, the answer only in the file). A third paid run needs Noam's yes.
 
+## Real-agent trial 3, 11.11.2026: PASSED (on sign-in; Claude about $0.26 of plan usage, Codex 35,651 tokens)
+
+Noam's yes in this session ("Yes, run it"), after the sign-in rule and the judge fix. Result in `real-agents-trial-3.json`:
+
+- Sign-in checked by each CLI before it started and recorded: builder **Claude on claude.ai (first party, Max
+  plan)**, judge **Codex logged in using ChatGPT**. No provider key reached either agent.
+- **Real Claude built the slug helper on the first attempt** (23 s), the hidden test and the project's tests passed,
+  **real Codex judged it and answered PASS**, the factory read that verdict from Codex's answer file, and the change
+  **joined** the private copy's main line. Whole run 70 s, one attempt.
+- Usage: Claude reported about $0.26 (its own estimate on the signed-in plan, not a charge); Codex 35,651 tokens, no
+  dollar figure.
+- Seen in Codex's answer: it tried to record completion in TermFleet (its own instructions) and its read-only sandbox
+  refused; nothing was written. Not a factory problem, but the judge prompt could tell it not to.
+
 ## Sign-in source of the real-agent trials
 
 Neither real-agent trial (1 or 2) recorded which sign-in its agents used. No provider key was set in this machine's
@@ -68,9 +82,9 @@ dollar figures in both trials ($0.91, $0.78) are Claude's own usage estimates, n
 
 | Piece | What the proofs used | Never run for real |
 |---|---|---|
-| Builder | Real Claude: trial 1 blocked by inherited session settings; trial 2 built three times and passed the automatic tests (see above). Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
+| Builder | Real Claude: trial 1 blocked by inherited session settings; trial 2 built three times and passed the automatic tests; trial 3 built and joined (see above). Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
 | Planner | Every plan was written as data by this Claude session; the factory has no planner agent | A planner agent of any kind |
-| Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real. Real Codex ran as the AI judge in trial 2, but no readable verdict was captured (see above) | A readable Codex verdict |
+| Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real. Real Codex ran as the AI judge in trial 2 (no readable verdict) and in trial 3 (PASS, read correctly) | — |
 | Designer | Stage 9: a script writing two HTML files | A real designer agent |
 | QA | Stage 9: a script that greps the copy for a title | Codex (or any agent) driving the running app in a browser |
 | Reviewer | Stage 9: a script that always says yes | Codex reviewing a risky change |

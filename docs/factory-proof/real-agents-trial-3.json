@@ -1,0 +1,83 @@
+{
+  "trial": "one small task with real agents on a private copy (Noam yes 11.11, relayed by local_b3b89bcb, checked in its transcript)",
+  "at": "2026-11-11T15:55:11.416Z",
+  "checkout": "a6dc9fd",
+  "totalSeconds": 70,
+  "roles": {
+    "planner": "this Claude session (plan written as data)",
+    "builder": "claude -p (Claude Code 2.1.288 (Claude Code)), $1.5 cap per attempt",
+    "checker": "automatic: hidden test + project tests (code, no AI)",
+    "judge": "codex exec, read-only (codex-cli 0.164.0)"
+  },
+  "runs": [
+    {
+      "id": 1,
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "joined",
+      "error": "",
+      "seconds": 22.572,
+      "spend": 0.2599742,
+      "signin": "claude.ai (firstParty, max)"
+    }
+  ],
+  "verdicts": [
+    {
+      "run": 1,
+      "checker": "codex",
+      "result": "passed",
+      "reasons": []
+    }
+  ],
+  "costs": [
+    {
+      "task": "TASK-2",
+      "run": 1,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.2599742
+    }
+  ],
+  "builderSpendUsd": 0.26,
+  "judgeSaid": [
+    "codex said PASS. Answer: The review passed. Automatic approval review rejected recording completion in TermFleet because it considered the ledger update outside the read-only review scope; the completion records remain blocked.\nPASS || Last output: hook: Stop Completed / hook: Stop Completed / tokens used / 35,651"
+  ],
+  "signins": [
+    "builder claude: claude.ai (firstParty, max)",
+    "judge codex: Logged in using ChatGPT"
+  ],
+  "usageNote": "dollar figures are the CLI usage estimate on the signed-in account, not money charged",
+  "codexCost": "not measurable in dollars: the Codex CLI prints only tokens (tokens used); dollars are on the OpenAI usage page",
+  "questions": [],
+  "checkOutput": [
+    "  warn    No \"release\": changes stop at \"checked and ready\" and never go live by themselves.",
+    "  ok      Protected from builders: tests/, .watchpost/factory.json.",
+    "  warn    This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can.",
+    "  ok      Limits: 3 builder(s), 20 min and $5 per task, $25 per day, stop after 3 failed attempts.",
+    "  ok      Private copies (.worktrees/) are ignored by git.",
+    "  ok      Quick check ran green in 2s.",
+    "READY: the factory can run on this project.",
+    ""
+  ],
+  "planOutput": "{\"slug\":\"TASK-2\"}",
+  "runOutput": [
+    "TASK-2: passed",
+    ""
+  ],
+  "runLogs": [
+    {
+      "run": 1,
+      "tail": "\":[{\"input_tokens\":2,\"output_tokens\":69,\"cache_read_input_tokens\":55827,\"cache_creation_input_tokens\":289,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":289},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-sonnet-5-5\":{\"inputTokens\":14,\"outputTokens\":998,\"cacheReadInputTokens\":338911,\"cacheCreationInputTokens\":45546,\"webSearchRequests\":0,\"costUSD\":0.2599742,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-sonnet-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":7,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"The slug helper is built and saved on its own branch, and I've marked the request done. I tested it on a few sample inputs, but I couldn't see the factory's own checks.\\n\\nNext I'm doing: nothing further.\",\"ttft_ms\":2830,\"type\":\"result\",\"duration_ms\":17645,\"uuid\":\"57e40704-c915-4af1-83f1-77aca83e9f13\",\"ttft_stream_ms\":2199,\"time_to_request_ms\":1487,\"first_content_frame_ms\":2200,\"queued_turn_count\":0,\"result_index\":0}\n"
+    }
+  ],
+  "checks": {
+    "settingsReady": true,
+    "builtByRealClaude": true,
+    "judgedByRealCodex": true,
+    "joined": true,
+    "underFiveDollars": true,
+    "atMostThreeAttempts": true
+  },
+  "passed": true
+}
