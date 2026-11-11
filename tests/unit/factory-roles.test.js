@@ -122,6 +122,16 @@ describe('QA and reviewer', () => {
         expect(checker.check(id2).reasons[0]).toMatch(/refused, codex-qa built this change/);
     });
 
+    it('a "no" for style alone does not block; a named scenario or a real-risk tag does', () => {
+        verdict('qa', { pass: false, findings: ['naming: the variable could be clearer', 'scenario 9: not a scenario of this task'] });
+        const id = built('TASK-1', { 'web/index.html': '<h1>t</h1>' });
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+        expect(store.db.prepare("SELECT detail FROM events WHERE kind='finding-ignored'").get().detail).toMatch(/naming: the variable could be clearer/);
+        verdict('review', { pass: false, findings: ['readability: long function', 'bug: charges twice when retried'] });
+        const id2 = built('TASK-2', { 'billing/charge.js': 'charge()' });
+        expect(checker.check(id2).reasons).toEqual(['review (codex-review) found: bug: charges twice when retried']);
+    });
+
     it('reviewers run only after the tests pass', () => {
         verdict('qa', { pass: true, findings: [] });
         settings.check.full = 'exit 1';

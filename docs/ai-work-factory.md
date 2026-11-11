@@ -68,7 +68,9 @@ Rules decide, AI does the creative and judgment work. `modules/factory/roles.js`
   stricter; the rule runs again on the files actually changed.
 - **Designer** (`designer` in settings): screen tasks get mockups and wait for Noam's pick on the board.
 - **QA** (`qa`) and **reviewer** (`review`): run only after every automatic check passed, side by side; each
-  writes a yes/no verdict file; no file = no. They judge only real breakage, never style, and may not be the builder.
+  writes a yes/no verdict file; no file = no. A "no" counts only for findings that name a broken scenario ("scenario N:", QA)
+  or carry a real-risk tag ("bug:", "security:", "money:", "data:", "irreversible:", reviewer); anything else is logged and
+  ignored, so a style-only "no" never blocks. They may not be the builder.
   A "no" goes back to the builder with the finding; risky changes still wait for Noam's yes.
 - **Real cost:** every agent's own report (`total_cost_usd`) is kept per role and shown on the board.
 - **Intake:** an idea's risk label is its strictest task; an idea the planner calls unclear pauses and asks Noam.

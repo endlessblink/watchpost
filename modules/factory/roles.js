@@ -102,8 +102,8 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
         const verdict = path.join(workdir, `${role}.json`);
         fs.rmSync(verdict, { force: true });
         const prompt = role === 'qa'
-            ? `You are QA for task ${run.task} ("${contract.title}"). Start the app from the folder FACTORY_COPY and use it like a person would (a headless browser for screens). Check each scenario in FACTORY_SCENARIOS. Write FACTORY_VERDICT as JSON {"pass": true|false, "findings": ["scenario N: what broke and how to see it"]}. Fail only for a scenario that does not work. Never fail for style, naming or readability.`
-            : `You are the reviewer for task ${run.task} ("${contract.title}"), a risky change. Read the change in FACTORY_COPY (compare with base ${contract.base.slice(0, 10)}). Write FACTORY_VERDICT as JSON {"pass": true|false, "findings": [...]}. Fail only for: a bug that breaks behaviour, a security hole, money or data at risk, an action that cannot be undone. Never fail for style, naming or readability.`;
+            ? `You are QA for task ${run.task} ("${contract.title}"). Start the app from the folder FACTORY_COPY and use it like a person would (a headless browser for screens). Check each scenario in FACTORY_SCENARIOS. Write FACTORY_VERDICT as JSON {"pass": true|false, "findings": ["scenario N: what broke and how to see it"]}. Fail only for a scenario that does not work, and start each finding with "scenario N:"; findings that do not name a scenario are ignored. Never fail for style, naming or readability.`
+            : `You are the reviewer for task ${run.task} ("${contract.title}"), a risky change. Read the change in FACTORY_COPY (compare with base ${contract.base.slice(0, 10)}). Write FACTORY_VERDICT as JSON {"pass": true|false, "findings": [...]}. Fail only for: a bug that breaks behaviour, a security hole, money or data at risk, an action that cannot be undone. Start every finding with its tag: "bug:", "security:", "money:", "data:" or "irreversible:"; findings without a tag are ignored. Never fail for style, naming or readability.`;
         const argv = toArgv(agent.argv).map(a => a.replace('{brief}', prompt).replace('{task}', run.task));
         return { role, agent, verdict, argv, log: path.join(workdir, `${role}.log`), env: { FACTORY_COPY: copy, FACTORY_VERDICT: verdict,
             FACTORY_SCENARIOS: path.join(workdir, 'scenarios.json'), FACTORY_TASK: run.task, FACTORY_ROLE: role, FACTORY_BRIEF_TEXT: prompt } };
@@ -118,11 +118,18 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
         try { v = JSON.parse(fs.readFileSync(j.verdict, 'utf8')); } catch { /* fail closed below */ }
         const out = fs.existsSync(j.log) ? fs.readFileSync(j.log, 'utf8') : '';
         recordCost(store, { project, task: run.task, run: run.id, role: j.role, agent: j.agent.name, usd: Number(v?.costUsd) || costFromOutput(out) });
-        const pass = !!v && v.pass === true;
         const findings = Array.isArray(v?.findings) ? v.findings.map(String) : [];
+        // Rule, not trust: a "no" counts only for findings that name a broken scenario (QA) or a real-risk tag
+        // (reviewer). Anything else (style, naming, readability) is kept as a note and does not block.
+        const counts = f => (j.role === 'qa' ? /^scenario (\d+)\b/i.test(f) && Number(f.match(/^scenario (\d+)/i)[1]) >= 1 && Number(f.match(/^scenario (\d+)/i)[1]) <= Math.max(scenarios.length, 1)
+            : /^(bug|security|money|data|irreversible)\b/i.test(f));
+        const blocking = findings.filter(counts);
+        const ignored = findings.filter(f => !counts(f));
+        if (ignored.length) store.event(project, run.task, 'finding-ignored', `${j.role} ${j.agent.name}: ${ignored.join('; ').slice(0, 500)}`);
+        const pass = !!v && (v.pass === true || blocking.length === 0);
         verdicts.push({ role: j.role, agent: j.agent.name, pass, findings });
         if (!v) reasons.push(`${j.role} (${j.agent.name}) gave no verdict: ${out.trim().split('\n').slice(-2).join(' / ').slice(0, 200)}`);
-        else if (!pass) reasons.push(`${j.role} (${j.agent.name}) found: ${findings.join('; ').slice(0, 600) || 'no details given'}`);
+        else if (!pass) reasons.push(`${j.role} (${j.agent.name}) found: ${blocking.join('; ').slice(0, 600)}`);
     }
     return { reasons, verdicts };
 }
