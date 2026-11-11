@@ -111,6 +111,17 @@ describe('factory check', () => {
         expect(levels(r, 'warn')).toContain('Known broken test');
     });
 
+    it('a program the setup step makes is a warning, and --run runs the setup to prove it', () => {
+        const s = { ...good, setup: 'mkdir -p .venv/bin && printf "#!/bin/sh\\nexit 0\\n" > .venv/bin/py && chmod +x .venv/bin/py', check: { quick: '.venv/bin/py -q', full: '.venv/bin/py' } };
+        write('.watchpost/factory.json', JSON.stringify(s));
+        const r = settings.inspect(dir);
+        expect(r.ready).toBe(true);
+        expect(levels(r, 'warn')).toContain('which the setup step makes');
+        const ran = settings.inspect(dir, { run: true });
+        expect(levels(ran, 'missing')).toBe('');
+        expect(levels(ran, 'ok')).toContain('Quick check ran green');
+    });
+
     it('--run reports a red quick check', () => {
         write('.watchpost/factory.json', JSON.stringify({ ...good, check: { quick: 'exit 3', full: 'true' } }));
         const r = settings.inspect(dir, { run: true });

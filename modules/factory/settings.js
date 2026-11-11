@@ -129,12 +129,25 @@ function inspect(dir, { run = false } = {}) {
     if (fs.existsSync(planFile)) ok(`Plan file found: ${settings.plan}.`);
     else missing(`Plan file not found: ${settings.plan}. The plan file is the one task list.`);
 
+    let setupRan = false;
     const need = (f, why) => {
         const v = field(settings, f);
         if (v === undefined || v === null || v === '') { missing(`No "${f}": ${why}`); return null; }
         if (!commandOk(v)) return null;
         const prog = firstProgram(v);
-        if (!programExists(prog, dir)) { missing(`"${f}" calls "${prog}", which is not installed or not found.`); return null; }
+        if (!programExists(prog, dir)) {
+            // A program inside the project (e.g. .venv/bin/python) is made by the setup step on every fresh copy.
+            const madeBySetup = f !== 'setup' && settings.setup && prog && !path.isAbsolute(prog) && prog.includes('/') && !prog.startsWith('..');
+            if (madeBySetup && !run) { warn(`"${f}" calls "${prog}", which the setup step makes (not run here; use --run to try it).`); return v; }
+            if (!madeBySetup) { missing(`"${f}" calls "${prog}", which is not installed or not found.`); return null; }
+            if (!setupRan) {
+                setupRan = true;
+                const s = toArgv(settings.setup);
+                const r = spawnSync(s[0], s.slice(1), { cwd: dir, encoding: 'utf8', timeout: 10 * 60 * 1000 });
+                if (r.status !== 0) missing(`The setup step failed (exit ${r.status}): ${(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' / ')}`);
+            }
+            if (!programExists(prog, dir)) { missing(`"${f}" calls "${prog}", which the setup step did not make.`); return null; }
+        }
         ok(`"${f}" set (${prog}).`);
         return v;
     };

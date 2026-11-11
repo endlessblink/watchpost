@@ -86,7 +86,16 @@ class Dispatcher {
             `Expected to change: ${contract.touches.join(', ') || '(not stated)'}.`,
             `Record progress in the JSON file named by FACTORY_PROGRESS: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
             'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
+            ...this.lessons(task),
         ].join('\n');
+    }
+    // A retry learns from the attempts before it: why each was stopped or rejected (failure messages only; the
+    // hidden checks themselves stay hidden).
+    lessons(task) {
+        const earlier = this.runs(task).filter(r => r.error);
+        if (!earlier.length) return [];
+        return ['', `This is attempt ${earlier.length + 1}. Earlier attempts were not accepted:`,
+            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), 'Fix exactly these problems.'];
     }
     start(task) {
         const contract = loadContract(this.store, this.project, task);

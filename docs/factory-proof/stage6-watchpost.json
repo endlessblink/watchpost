@@ -1,0 +1,82 @@
+{
+  "trial": "factory stage 6, first project: idea to live on Watchpost (private live copy), no hand in between",
+  "at": "2026-11-11T11:52:13.206Z",
+  "checkout": "bed4a9e",
+  "seconds": 104,
+  "idea": {
+    "id": "TASK-1775",
+    "words": "I want plain durations everywhere: \"90 seconds\" should read \"1 min 30 s\", not raw seconds."
+  },
+  "plan": [
+    {
+      "key": "duration",
+      "title": "Plain duration helper (seconds to \"1 min 30 s\")",
+      "touches": [
+        "modules/plain-duration.js"
+      ],
+      "done": [
+        {
+          "name": "durations read plainly",
+          "run": "node hidden-checks/plain-duration.check.js"
+        }
+      ],
+      "id": "TASK-1776",
+      "hiddenChecks": [
+        "hidden-checks/plain-duration.check.js"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "task": "TASK-1776",
+      "attempt": 1,
+      "builder": "ollama-qwen2.5",
+      "status": "joined",
+      "error": "",
+      "seconds": 12.062
+    }
+  ],
+  "verdicts": [
+    {
+      "result": "passed",
+      "checker": "watchpost-checker",
+      "reasons": [],
+      "task": "TASK-1776",
+      "attempt": 1
+    }
+  ],
+  "releases": [
+    {
+      "sha": "717c8947e542396c3f4d8b7fa86f8208a5d2d824",
+      "result": "live",
+      "detail": "healthy for 0.5 min (10 checks); done: TASK-1776"
+    }
+  ],
+  "builtFile": "module.exports = {\n  plainDuration(seconds) {\n    let hours = Math.floor(seconds / 3600);\n    seconds %= 3600;\n    let minutes = Math.floor(seconds / 60);\n    seconds %= 60;\n\n    let result = [];\n    if (hours > 0) result.push(`${hours} h`);\n    if (minutes > 0) result.push(`${minutes} min`);\n    if (seconds > 0) result.push(`${seconds} s`);\n\n    return result.join(' ').trim() || '0 s';\n  }\n};\n",
+  "numbers": {
+    "project": "watchpost",
+    "tasksFinished": 1,
+    "noTouchShare": 1,
+    "doneClaims": 1,
+    "falseDoneRate": 0,
+    "releasesLive": 1,
+    "releasesUndone": 0,
+    "releasesFailed": 0,
+    "costPerTask": 0,
+    "minutesPerTask": 0.2,
+    "questionsPerDay": 0,
+    "openQuestions": 0
+  },
+  "checks": {
+    "ideaKeptInHisWords": true,
+    "taskHadContractBeforeWork": true,
+    "builtByLocalAi": true,
+    "checkedByAnotherAgent": true,
+    "joinedToMainLine": true,
+    "releasedAndHealthy": true,
+    "liveRunsTheNewCode": true,
+    "planShowsDone": true,
+    "noQuestionsToNoam": true
+  },
+  "passed": true
+}

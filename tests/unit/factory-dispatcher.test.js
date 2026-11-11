@@ -125,6 +125,15 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
     });
 
+    it('a retry is told why the earlier attempt was not accepted', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        d.step(); await settle();
+        const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'));
+        expect(brief).toContain('This is attempt 2. Earlier attempts were not accepted:');
+        expect(brief).toContain('- attempt 1: builder ended: exit 3');
+    });
+
     it('three failed attempts stop for Noam', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
