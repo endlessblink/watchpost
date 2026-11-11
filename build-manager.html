@@ -52,6 +52,11 @@
         /* One story in both tabs: a card names its lane; a lane lists what moved today. */
         .lane-tag { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 13px; font-weight: 500; color: #8FB4E0; background: rgba(143,180,224,.12); padding: 4px 10px; border-radius: 999px; max-width: 100%; }
         .lane-tag .ic { width: 14px; height: 14px; }
+        /* Plan item numbers, the same on a card and in the plan lists (Noam 11.11). */
+        .tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+        .tags .lane-tag { margin-top: 0; }
+        .no { font-variant-numeric: tabular-nums; font-size: 12.5px; font-weight: 600; color: var(--text-2); background: var(--surface); border: 1px solid var(--line); padding: 2px 7px; border-radius: 6px; }
+        li > .no { font-size: 11.5px; padding: 0 5px; margin-right: 7px; }
         .lane-today { grid-column: 1 / -1; display: grid; gap: 6px; }
         .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
         .chip { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--card); }
@@ -236,10 +241,19 @@
         return node;
     }
 
+    // The lane and the plan item numbers a change names, matching the numbers in the plan lists.
+    function planTags(work) {
+        const items = work.items || [];
+        if (!work.lane && !items.length) return [];
+        const row = el('div', 'tags');
+        if (work.lane) { const tag = el('div', 'lane-tag'); tag.title = 'Its place in the plan'; tag.append(icon('lines'), work.lane); row.append(tag); }
+        for (const item of items) { const no = el('span', 'no', item); no.title = `Plan item ${item}`; row.append(no); }
+        return [row];
+    }
+    const numbered = (name, number) => { const line = el('li'); if (number) line.append(el('span', 'no', number)); line.append(name); return line; };
     function card(work) {
         const box = el('article', `card${work.state === 'broken' ? ' bad' : ''}${work.state === 'covered' ? ' quiet' : ''}`);
-        box.append(el('div', 'name', work.name), agent(work.by));
-        if (work.lane) { const tag = el('div', 'lane-tag'); tag.title = 'Its place in the plan'; tag.append(icon('lines'), work.lane); box.append(tag); }
+        box.append(el('div', 'name', work.name), agent(work.by), ...planTags(work));
         const answer = el('div', 'said'); answer.setAttribute('role', 'status');
         const recent = said.get(work.key);
         if (recent && Date.now() - recent[1] < 9000) answer.textContent = recent[0];
@@ -301,8 +315,7 @@
     // Work an agent says it is doing, before anything is saved.
     function buildingCard(work) {
         const box = el('article', 'card');
-        box.append(el('div', 'name', work.name), agent(work.by));
-        if (work.lane) { const tag = el('div', 'lane-tag'); tag.title = 'Its place in the plan'; tag.append(icon('lines'), work.lane); box.append(tag); }
+        box.append(el('div', 'name', work.name), agent(work.by), ...planTags(work));
         const foot = el('div', 'foot'); const mark = el('b', 'wk'); mark.append(icon('pen'), 'Being built');
         foot.append(mark, el('span', '', `started ${ago(work.startedAt)}`));
         box.append(foot);
@@ -356,7 +369,7 @@
             if (names.length) {
                 const [, iconName, tone] = KINDS.find(([kind]) => kind === pick);
                 const list = el('ul', 'lane-items');
-                for (const name of names) { const line = el('li'); line.append(icon(iconName, tone), name); list.append(line); }
+                names.forEach((name, at) => { const line = numbered(name, lane.numbers?.[pick]?.[at]); line.prepend(icon(iconName, tone)); list.append(line); });
                 row.append(list);
             }
             if (lane.today?.length && !pick) {
@@ -406,7 +419,7 @@
             chips.append(chip);
         }
         const list = el('ul', 'p-items');
-        for (const name of pick.items?.open || []) list.append(el('li', '', name));
+        (pick.items?.open || []).forEach((name, at) => list.append(numbered(name, pick.numbers?.open?.[at])));
         box.append(chips, list);
         return box;
     }

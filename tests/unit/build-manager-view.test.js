@@ -71,8 +71,8 @@ describe('the Releases view', () => {
             '<!-- one-source-plan:end -->', '| PLAN-9999 | 9. After | 9.9 after the table | Planned | P1 | - |'].join('\n'));
         const plan = view.readPlan(file, { 10: 'Leads backlog' });
         expect(plan).toEqual({ names: { 1: 'Inventory', 8: 'One complete picture of what he…', 10: 'Leads backlog' }, items: 6, total: { done: 3, building: 1, open: 2 }, finished: 1, synced: '2026-11-10 17:14', lanes: [
-            { key: '10', name: 'Leads backlog', done: 0, building: 0, open: 2, items: { done: [], building: [], open: ['Thin list', 'z'] } },
-            { key: '8', name: 'One complete picture of what he…', done: 2, building: 1, open: 0, items: { done: ['a | b', 'y'], building: ['x'], open: [] } }] });
+            { key: '10', name: 'Leads backlog', done: 0, building: 0, open: 2, items: { done: [], building: [], open: ['Thin list', 'z'] }, numbers: { done: [], building: [], open: ['10.1', '10.2'] } },
+            { key: '8', name: 'One complete picture of what he…', done: 2, building: 1, open: 0, items: { done: ['a | b', 'y'], building: ['x'], open: [] }, numbers: { done: ['8.1', '8.20'], building: ['8.2'], open: [] } }] });
         expect(view.readPlan(path.join(dir, 'missing.md'))).toBeNull();
         const out = buildView(base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file } } } }));
         expect(out.projects[0].plan.items).toBe(6);
@@ -83,6 +83,8 @@ describe('the Releases view', () => {
             { reader: reader({ a: 'No plan item here', b: 'Went live today. Plan 8.2\n\nTitle: Live one', c: 'Being tested. Plan 8.1\n\nTitle: Testing one', d: 'Broke. Plan 10.1\n\nTitle: Stuck one' }),
                 settings: { projects: { 'freelance-desk-watch': { plan: file, laneNames: { 8: 'Picture', 10: 'Leads backlog' }, releaseLog: log } } } })).projects[0];
         const cards = [...tied.attention, ...tied.moving, ...tied.rest];
+        expect(cards.every(card => Array.isArray(card.items) && card.items.every(item => /^\d+\.\d+$/.test(item)))).toBe(true);
+        expect(cards.find(card => card.lane === 'Leads backlog').items.length).toBeGreaterThan(0);   // its numbers show on the card (Noam 11.11)
         expect(cards.map(card => [card.name, card.lane || ''])).toEqual([['Stuck one', 'Leads backlog'], ['Testing one', 'Picture'], ['Live one', 'Picture'], ['No plan item here', '']]);
         expect(tied.plan.lanes.map(lane => [lane.name, lane.today.map(t => `${t.name}:${t.state}`)])).toEqual([['Leads backlog', ['Stuck one:stuck']], ['Picture', ['Testing one:testing', 'Live one:live']]]);
         expect(tied.plan.names).toBeUndefined();
@@ -97,7 +99,7 @@ describe('the Releases view', () => {
         // work an agent announced before saving anything is shown too, with its lane
         const announced = buildView({ ...base([job(2, 'b', 'passed')], { settings: { projects: { 'freelance-desk-watch': { plan: file, laneNames: { 8: 'Picture' } } } } }),
             status: { projects: [{ id: 'freelance-desk-watch', mode: 'sandbox', live: null }], jobs: [], working: [{ project: 'freelance-desk-watch', agent: 'Desk goal agent', title: 'Quick messages', plan: '8.2', started_at: '2026-11-10T10:00:00.000Z' }, { project: 'other', agent: 'X', title: 'Y', plan: '', started_at: '2026-11-10T10:00:00.000Z' }] } }).projects[0];
-        expect(announced.building).toEqual([{ key: 'working Desk goal agent', name: 'Quick messages', by: 'Desk goal agent', startedAt: '2026-11-10T10:00:00.000Z', lane: 'Picture' }]);
+        expect(announced.building).toEqual([{ key: 'working Desk goal agent', name: 'Quick messages', by: 'Desk goal agent', startedAt: '2026-11-10T10:00:00.000Z', items: ['8.2'], lane: 'Picture' }]);
         expect(buildView(base([job(2, 'b', 'passed')])).projects[0].plan).toBeNull();
     });
 

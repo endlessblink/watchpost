@@ -99,7 +99,7 @@ function readPlan(file, names = {}) {
         const laneText = cells[2] || '';
         const number = (laneText.match(/^(\d+)\./) || [])[1];
         const key = number || laneText || 'Other';
-        if (!lanes.has(key)) lanes.set(key, { key, text: '', ...empty(), items: { done: [], building: [], open: [] } });
+        if (!lanes.has(key)) lanes.set(key, { key, text: '', ...empty(), items: { done: [], building: [], open: [] }, numbers: { done: [], building: [], open: [] } });
         const lane = lanes.get(key);
         const said = laneText.replace(/^\d+(?:\.\d+)*\.\s*/, '').replace(/\s*\(.*$/, '').trim();
         if (said.length > lane.text.length) lane.text = said;
@@ -107,6 +107,8 @@ function readPlan(file, names = {}) {
         const task = cells.slice(3, cells.length - 4).join(' | ');
         lane.items[kind].push(itemName(task));
         const itemId = (task.match(/^(\d+\.\d+)\b/) || [])[1];
+        // Its number, beside the name, so the plan and the cards can be matched by eye (Noam 11.11).
+        lane.numbers[kind].push(itemId || '');
         if (itemId) ids.set(itemId, { kind, name: itemName(task) });
     }
     const items = total.done + total.building + total.open;
@@ -293,7 +295,9 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
         // The manager repeats only the newest attempt of the newest saved change; older ones are covered by it.
         const retryJob = lead.state === 'broken' && lead.job.status === 'failed' && project.latest === lead.sha ? lead.job.id : null;
         const item = {
-            key: work.key, state: lead.state, by, name: given('title') || shortName(lead.what), why, retryJob, title: lead.what, asked: lead.asked, plan: lead.plan, wrong: lead.wrong,
+            key: work.key, state: lead.state, by, name: given('title') || shortName(lead.what), why, retryJob, title: lead.what, asked: lead.asked, plan: lead.plan || lead.cited[0] || '', wrong: lead.wrong,
+            // Every plan item the change names, so the card shows the same numbers as the plan (Noam 11.11).
+            items: [...lead.cited].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
             say: told.say, advice: told.advice, savedAt: work.changes.at(-1).savedAt, stops: stops(lead.state, lead.job),
             liveAt: lead.state === 'live' ? (lead.release?.result === 'live' ? lead.release.at : liveAt) : null,
             failed: failed.map(item => ({ check: item.check, tests: item.tests })),
@@ -371,6 +375,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
     return {
         id: project.id, title: setting.title || pretty(project.id),
         building: (tools.working || []).map(row => ({ key: `working ${row.agent}`, name: row.title, by: row.agent, startedAt: row.started_at,
+            items: /^\d+\.\d+$/.test(row.plan || '') ? [row.plan] : [],
             lane: plan ? laneNames[(row.plan || '').split('.')[0]] || '' : '' })),
         role: project.mode === 'release' ? 'Every change here goes live through this page.' : 'Watchpost checks every saved change here. The project still puts changes live by itself.',
         headline, liveNow: liveTitle ? { title: liveTitle, name: shortName(liveTitle), at: liveAt } : null,
