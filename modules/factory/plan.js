@@ -26,6 +26,16 @@ class Plan {
         this.mtime = null;
         return this.task(id)?.status;
     }
+    // Append a task the way Watchpost's task API does (next free number). Returns its id.
+    addTask(title, body = '', { prefix = 'TASK', lane = 'AI Work Factory' } = {}) {
+        const text = fs.readFileSync(this.file, 'utf8');
+        let max = 0;
+        for (const m of text.matchAll(new RegExp(`${prefix}-(\\d+)`, 'g'))) max = Math.max(max, Number(m[1]));
+        const id = `${prefix}-${max + 1}`;
+        fs.appendFileSync(this.file, `\n### ${id}: ${title.slice(0, 80)}\n\n**Priority**: P1\n**Status**: Todo\n**Lane**: ${lane}\n\n${body}\n`);
+        this.mtime = null;
+        return id;
+    }
     // The task's section in the plan file, for the builder's brief.
     section(id) {
         const text = fs.readFileSync(this.file, 'utf8');

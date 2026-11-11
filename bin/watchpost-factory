@@ -12,7 +12,16 @@ function usage() {
 
   check [DIR] [--run] [--json]   Say exactly what DIR is missing before the factory can run on it
                                  (--run also runs its quick check)
+  entry DIR [--home H]           Print the build-manager entry made from DIR's settings file
+  release DIR [SHA] [--home H]   Put SHA (or $WATCHPOST_BUILD_SHA) live, watch health, undo by itself when
+                                 unhealthy. Exit 0 live, 1 undone or failed, 75 busy (another release running)
   help                           This text`);
+}
+const option = name => { const i = rest.indexOf(name); if (i < 0) return null; const v = rest[i + 1]; rest.splice(i, 2); return v; };
+function project(dir) {
+    const { settings: s, problems } = settings.load(dir);
+    if (!s || problems.length) throw new Error(`settings file not usable: ${problems.join(' ')}`);
+    return s;
 }
 
 async function main() {
@@ -22,6 +31,26 @@ async function main() {
         const result = settings.inspect(path.resolve(rest[0] || '.'), { run });
         console.log(json ? JSON.stringify(result, null, 2) : settings.format(result));
         return result.ready ? 0 : 1;
+    }
+    case 'entry': {
+        const home = option('--home');
+        const dir = path.resolve(rest[0] || '.');
+        console.log(JSON.stringify(require('../modules/factory/release').buildManagerEntry(project(dir), dir, { factoryHome: home }), null, 2));
+        return 0;
+    }
+    case 'release': {
+        const home = option('--home');
+        const dir = path.resolve(rest[0] || '.');
+        const sha = rest[1] || process.env.WATCHPOST_BUILD_SHA || process.env.FACTORY_SHA;
+        if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error('release needs a full commit id');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        try {
+            const r = await require('../modules/factory/release').releaseAndWatch({ store, project: s.name, repo: dir, settings: s, sha });
+            console.log(`${r.result}: ${r.detail}`);
+            return r.result === 'live' ? 0 : r.result === 'busy' ? 75 : 1;
+        } finally { store.close(); }
     }
     case undefined: case 'help': case '--help': usage(); return 0;
     default: console.error(`Unknown command: ${cmd}`); usage(); return 2;

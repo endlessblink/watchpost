@@ -33,20 +33,28 @@ case "${1:-}" in
     SHA="${2:-${FACTORY_SHA:-${WATCHPOST_BUILD_SHA:-}}}"
     [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "release needs a full commit id" >&2; exit 2; }
     git cat-file -e "${SHA}^{commit}" 2>/dev/null || { [ -n "${WATCHPOST_SOURCE_REPO:-}" ] && git fetch -q "$WATCHPOST_SOURCE_REPO" "$SHA"; }
-    PREV="$(git rev-parse HEAD)"
-    if [ "$PREV" = "$SHA" ]; then echo "already live: $SHA"; exit 0; fi
-    git merge-base --is-ancestor "$PREV" "$SHA" || { echo "refusing: $SHA does not build on the live $PREV" >&2; exit 3; }
-    git merge --ff-only -q "$SHA"
-    echo "$PREV $SHA $(date -Iseconds) released" >> "$LOG"
+    # What is running is what was last released (the folder may already hold newer saved code).
+    LIVE_SHA="$( (grep -E ' (released|undo)$' "$LOG" 2>/dev/null || true) | tail -1 | cut -d' ' -f2)"
+    [ -n "$LIVE_SHA" ] || LIVE_SHA="$(git rev-parse "${SHA}^" 2>/dev/null || true)"
+    if [ "$LIVE_SHA" = "$SHA" ]; then echo "already live: $SHA"; exit 0; fi
+    if [ -n "$LIVE_SHA" ] && ! git merge-base --is-ancestor "$LIVE_SHA" "$SHA"; then echo "refusing: $SHA does not build on the live $LIVE_SHA" >&2; exit 3; fi
+    HEAD_SHA="$(git rev-parse HEAD)"
+    if [ "$HEAD_SHA" != "$SHA" ]; then
+      if git merge-base --is-ancestor "$HEAD_SHA" "$SHA"; then git merge --ff-only -q "$SHA"
+      else echo "busy: the live folder already holds newer saved changes than $SHA; they go live with their own release" >&2; exit 75; fi
+    fi
+    echo "$LIVE_SHA $SHA $(date -Iseconds) released" >> "$LOG"
     restart_and_wait
     echo "live: $SHA"
     ;;
   rollback)
     [ -s "$LOG" ] || { echo "nothing to undo" >&2; exit 4; }
     read -r PREV SHA _ STATE < <(grep ' released$' "$LOG" | tail -1)
-    [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "refusing: newer changes are live on top of $SHA; a person must decide" >&2; exit 5; }
+    [ -n "${SHA:-}" ] || { echo "nothing to undo" >&2; exit 4; }
+    [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "refusing: newer changes are saved on top of $SHA; a person must decide" >&2; exit 5; }
+    RANGE="${PREV:+${PREV}..}${SHA}"; [ -n "$PREV" ] || RANGE="${SHA}^..${SHA}"
     git -c user.name="${GIT_AUTHOR_NAME:-Watchpost factory}" -c user.email="${GIT_AUTHOR_EMAIL:-factory@localhost}" \
-      revert --no-edit "${PREV}..${SHA}" >/dev/null
+      revert --no-edit "$RANGE" >/dev/null
     sed -i "s/^${PREV} ${SHA} \(.*\) released$/${PREV} ${SHA} \1 undone/" "$LOG"
     echo "$SHA $(git rev-parse HEAD) $(date -Iseconds) undo" >> "$LOG"
     restart_and_wait

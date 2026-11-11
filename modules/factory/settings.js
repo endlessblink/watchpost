@@ -72,7 +72,7 @@ function validate(s) {
     if (s.watch !== undefined && s.watch !== null) {
         if (typeof s.watch !== 'object') p.push('"watch" must be an object: { command, minutes, everySeconds }.');
         else {
-            if (s.watch.minutes !== undefined && !(s.watch.minutes > 0 && s.watch.minutes <= 240)) p.push('"watch.minutes" must be between 1 and 240.');
+            if (s.watch.minutes !== undefined && !(s.watch.minutes > 0 && s.watch.minutes <= 40)) p.push('"watch.minutes" must be more than 0 and at most 40 (release and watch must fit the build manager\'s one-hour step).');
             if (s.watch.everySeconds !== undefined && !(s.watch.everySeconds >= 1 && s.watch.everySeconds <= 3600)) p.push('"watch.everySeconds" must be between 1 and 3600.');
         }
     }
