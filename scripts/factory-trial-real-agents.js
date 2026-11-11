@@ -48,7 +48,7 @@ sh('git', ['add', '-A']); sh('git', ['commit', '-qm', 'plan']);
 
 const builder = { name: 'claude', argv: ['/home/endlessblink/.npm-global/bin/claude', '-p', '--output-format', 'json', '--max-budget-usd', String(PER_ATTEMPT_USD), '--permission-mode', 'acceptEdits', '--add-dir', '{runDir}',
     '--allowedTools', 'Read', 'Edit', 'Write', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(node:*)', 'Bash(cat:*)', '--', '{brief}'] };
-const checker = { name: 'codex', judge: ['codex', 'exec', '--skip-git-repo-check', '-s', 'read-only', '{prompt}'] };
+const checker = { name: 'codex', judge: ['codex', 'exec', '--skip-git-repo-check', '-s', 'read-only', '-o', '{answerFile}', '{prompt}'] };
 fs.writeFileSync(path.join(root, 'builder.json'), JSON.stringify(builder));
 fs.writeFileSync(path.join(root, 'checker.json'), JSON.stringify(checker));
 const run = factory('run', repo, '--release', 'none', '--builder', path.join(root, 'builder.json'), '--checker', path.join(root, 'checker.json'));

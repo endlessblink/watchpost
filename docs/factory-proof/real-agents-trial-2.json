@@ -1,0 +1,148 @@
+{
+  "trial": "one small task with real agents on a private copy (Noam yes 11.11, relayed by local_b3b89bcb, checked in its transcript)",
+  "at": "2026-11-11T15:38:40.403Z",
+  "checkout": "a2b80db",
+  "totalSeconds": 475,
+  "roles": {
+    "planner": "this Claude session (plan written as data)",
+    "builder": "claude -p (Claude Code 2.1.288 (Claude Code)), $1.5 cap per attempt",
+    "checker": "automatic: hidden test + project tests (code, no AI)",
+    "judge": "codex exec, read-only (codex-cli 0.164.0)"
+  },
+  "runs": [
+    {
+      "id": 1,
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "rejected",
+      "error": "judge (codex) did not pass it: tokens used / 35,260",
+      "seconds": 21.615,
+      "spend": 0.260055
+    },
+    {
+      "id": 2,
+      "task": "TASK-2",
+      "attempt": 2,
+      "builder": "claude",
+      "status": "rejected",
+      "error": "judge (codex) did not pass it: tokens used / 35,149",
+      "seconds": 26.665,
+      "spend": 0.2731666
+    },
+    {
+      "id": 3,
+      "task": "TASK-2",
+      "attempt": 3,
+      "builder": "claude",
+      "status": "rejected",
+      "error": "judge (codex) did not pass it: tokens used / 35,116",
+      "seconds": 21.556,
+      "spend": 0.24293700000000001
+    }
+  ],
+  "verdicts": [
+    {
+      "run": 1,
+      "checker": "codex",
+      "result": "rejected",
+      "reasons": [
+        "judge (codex) did not pass it: tokens used / 35,260"
+      ]
+    },
+    {
+      "run": 2,
+      "checker": "codex",
+      "result": "rejected",
+      "reasons": [
+        "judge (codex) did not pass it: tokens used / 35,149"
+      ]
+    },
+    {
+      "run": 3,
+      "checker": "codex",
+      "result": "rejected",
+      "reasons": [
+        "judge (codex) did not pass it: tokens used / 35,116"
+      ]
+    }
+  ],
+  "costs": [
+    {
+      "task": "TASK-2",
+      "run": 1,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.260055
+    },
+    {
+      "task": "TASK-2",
+      "run": 2,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.2731666
+    },
+    {
+      "task": "TASK-2",
+      "run": 3,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.24293700000000001
+    }
+  ],
+  "builderSpendUsd": 0.7762,
+  "judgeSaid": [
+    "codex ran: hook: Stop / hook: Stop Completed / hook: Stop Completed / hook: Stop Completed / tokens used / 35,260",
+    "codex ran: hook: Stop / hook: Stop Completed / hook: Stop Completed / hook: Stop Completed / tokens used / 35,149",
+    "codex ran: hook: Stop / hook: Stop Completed / hook: Stop Completed / hook: Stop Completed / tokens used / 35,116"
+  ],
+  "codexCost": "not measurable in dollars: the Codex CLI prints only tokens (tokens used); dollars are on the OpenAI usage page",
+  "questions": [
+    {
+      "task": "TASK-2",
+      "kind": "attempts",
+      "question": "TASK-2 stopped: 3 failed attempts; last: judge (codex) did not pass it: tokens used / 35,116. Retry, change the task, or drop it?",
+      "status": "open"
+    }
+  ],
+  "checkOutput": [
+    "  warn    No \"release\": changes stop at \"checked and ready\" and never go live by themselves.",
+    "  ok      Protected from builders: tests/, .watchpost/factory.json.",
+    "  warn    This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can.",
+    "  ok      Limits: 3 builder(s), 20 min and $5 per task, $25 per day, stop after 3 failed attempts.",
+    "  ok      Private copies (.worktrees/) are ignored by git.",
+    "  ok      Quick check ran green in 0s.",
+    "READY: the factory can run on this project.",
+    ""
+  ],
+  "planOutput": "{\"slug\":\"TASK-2\"}",
+  "runOutput": [
+    "TASK-2: rejected — judge (codex) did not pass it: tokens used / 35,260",
+    "TASK-2: rejected — judge (codex) did not pass it: tokens used / 35,149",
+    "TASK-2: rejected — judge (codex) did not pass it: tokens used / 35,116",
+    ""
+  ],
+  "runLogs": [
+    {
+      "run": 1,
+      "tail": "ations\":[{\"input_tokens\":2,\"output_tokens\":65,\"cache_read_input_tokens\":55806,\"cache_creation_input_tokens\":307,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":307},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-sonnet-5-5\":{\"inputTokens\":14,\"outputTokens\":1000,\"cacheReadInputTokens\":339275,\"cacheCreationInputTokens\":45543,\"webSearchRequests\":0,\"costUSD\":0.260055,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-sonnet-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":7,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"The slug helper is finished and saved, and I've marked the request done. It turns \\\"Hello World!\\\" into \\\"hello-world\\\". I couldn't see the factory's own check, so whether it passes is still unknown.\",\"ttft_ms\":2237,\"type\":\"result\",\"duration_ms\":16819,\"uuid\":\"b0048705-0206-4555-b842-ed159329b974\",\"ttft_stream_ms\":1654,\"time_to_request_ms\":898,\"first_content_frame_ms\":1655,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "run": 2,
+      "tail": "tokens\":68,\"cache_read_input_tokens\":56672,\"cache_creation_input_tokens\":310,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":310},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-sonnet-5-5\":{\"inputTokens\":16,\"outputTokens\":1622,\"cacheReadInputTokens\":399173,\"cacheCreationInputTokens\":44270,\"webSearchRequests\":0,\"costUSD\":0.2731666,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":63,\"canonicalModel\":\"claude-sonnet-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":8,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"The slug helper is finished and saved on the task branch. I ran it on a few samples this time: accents were removed, runs of other characters became a single dash, and nothing was left at either end. I've marked the request as done.\",\"ttft_ms\":3271,\"type\":\"result\",\"duration_ms\":21598,\"uuid\":\"49f635e6-ae33-4a24-89c9-773e824eb71b\",\"ttft_stream_ms\":2480,\"time_to_request_ms\":799,\"first_content_frame_ms\":2480,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "run": 3,
+      "tail": ":2,\"output_tokens\":71,\"cache_read_input_tokens\":56121,\"cache_creation_input_tokens\":286,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":286},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-sonnet-5-5\":{\"inputTokens\":12,\"outputTokens\":1060,\"cacheReadInputTokens\":287665,\"cacheCreationInputTokens\":43695,\"webSearchRequests\":0,\"costUSD\":0.24293700000000001,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":42,\"canonicalModel\":\"claude-sonnet-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":6,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"The slug helper is written and saved, and all three of your items are now marked off. I couldn't run the factory's own checker, so whether it passes is unconfirmed. My own quick checks gave clean web-safe slugs.\",\"ttft_ms\":2640,\"type\":\"result\",\"duration_ms\":16732,\"uuid\":\"eb77a1e4-f57f-4782-bd5d-06feafe2ebe3\",\"ttft_stream_ms\":1778,\"time_to_request_ms\":906,\"first_content_frame_ms\":1778,\"queued_turn_count\":0,\"result_index\":0}\n"
+    }
+  ],
+  "checks": {
+    "settingsReady": true,
+    "builtByRealClaude": true,
+    "judgedByRealCodex": true,
+    "joined": false,
+    "underFiveDollars": true,
+    "atMostThreeAttempts": true
+  },
+  "passed": false
+}

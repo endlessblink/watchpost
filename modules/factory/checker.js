@@ -32,7 +32,8 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
     // An agent (the AI judge) gets a clean environment; project commands keep the machine's.
     const fullEnv = agent ? require('./agent-env').agentEnv(env, { allow }) : { ...process.env, ...env };
     const r = spawnSync(argv[0], argv.slice(1), { cwd, env: fullEnv, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024 });
-    return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n') };
+    return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n'),
+        stdout: (r.stdout || '').trim() };
 }
 // A fresh copy of exactly one saved change, outside the builder's folder.
 function freshCopy(repo, sha, dir) {
@@ -113,12 +114,19 @@ class Checker {
         if (contract.judge && !reasons.length) {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
             const prompt = `You are the independent checker. Decide only this, answer PASS or FAIL on the last line: ${contract.judge}`;
-            const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt));
-            const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured' };
+            // The verdict is read from the judge's answer only: a file it writes its final message to ({answerFile}),
+            // else its main output. Progress and token lines (Codex prints them on the second stream) never count.
+            const answerFile = path.join(this.store.projectDir(this.project), 'check', `judge-${run.id}.txt`);
+            fs.rmSync(answerFile, { force: true });
+            const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt).replace('{answerFile}', answerFile));
+            const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured', stdout: '' };
+            const answer = (fs.existsSync(answerFile) ? fs.readFileSync(answerFile, 'utf8') : r.stdout || '').trim();
+            const lastLine = answer.split('\n').map(l => l.trim()).filter(Boolean).pop() || '';
+            const said = /\bFAIL\b/i.test(lastLine) ? 'FAIL' : /\bPASS\b/i.test(lastLine) ? 'PASS' : 'no verdict';
             // Keep what the judge said at the end (Codex prints its token use there) and any cost it reports.
-            this.store.event(this.project, run.task, 'judge', `${this.checker.name} ${r.ok ? 'ran' : 'failed'}: ${r.tail.split('\n').slice(-6).join(' / ').slice(0, 800)}`);
+            this.store.event(this.project, run.task, 'judge', `${this.checker.name} said ${said}${r.ok ? '' : ` (exit ${r.exit})`}. Answer: ${answer.slice(-800)} || Last output: ${r.tail.split('\n').slice(-4).join(' / ').slice(0, 300)}`);
             roles.recordCost(this.store, { project: this.project, task: run.task, run: run.id, role: 'judge', agent: this.checker.name, usd: roles.costFromOutput(r.tail) });
-            if (!r.ok || !/PASS\W*$/.test(r.tail.trim())) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
+            if (!r.ok || said !== 'PASS') reasons.push(`judge (${this.checker.name}) ${said === 'FAIL' ? 'said FAIL' : r.ok ? 'gave no PASS or FAIL' : `failed to run (exit ${r.exit})`}: ${(answer || r.tail).split('\n').filter(Boolean).slice(-3).join(' / ').slice(0, 400)}`);
         }
         // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
         let reviewed = [];

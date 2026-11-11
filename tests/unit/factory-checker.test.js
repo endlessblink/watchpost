@@ -53,6 +53,27 @@ describe('independent checker', () => {
         expect(gist(tail)).toBe('TypeError: slug is not a function');
     });
 
+    it('reads the AI judge\'s verdict from its answer, not from progress or token lines after it', () => {
+        const contractWithJudge = () => {
+            const file = path.join(require('../../modules/factory/contract.js').contractDir(store, 'demo', 'TASK-1'), 'contract.json');
+            const c = JSON.parse(fs.readFileSync(file, 'utf8')); c.judge = 'Is it plain JavaScript?'; fs.writeFileSync(file, JSON.stringify(c));
+        };
+        const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        contractWithJudge();
+        // Like Codex: the answer on the main output, then progress and "tokens used" lines on the second stream.
+        checker.checker = { name: 'codex', judge: ['bash', '-c', 'echo "Looks fine."; echo PASS; echo "tokens used" >&2; echo "35,260" >&2'] };
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+        expect(store.db.prepare("SELECT detail FROM events WHERE kind='judge'").get().detail).toMatch(/^codex said PASS/);
+    });
+
+    it('a judge that writes its answer to a file is read from the file; FAIL there fails the check', () => {
+        const id = built('TASK-2', { 'src/TASK-2.txt': 'TASK-2 works' });
+        const file = path.join(require('../../modules/factory/contract.js').contractDir(store, 'demo', 'TASK-2'), 'contract.json');
+        const c = JSON.parse(fs.readFileSync(file, 'utf8')); c.judge = 'Is it plain JavaScript?'; fs.writeFileSync(file, JSON.stringify(c));
+        checker.checker = { name: 'codex', judge: ['bash', '-c', 'printf "It reads a file.\\nFAIL\\n" > "$0"; echo PASS', '{answerFile}'] };
+        expect(checker.check(id).reasons[0]).toMatch(/judge \(codex\) said FAIL: It reads a file\. \/ FAIL/);
+    });
+
     it('refuses to check its own work', () => {
         const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' }, { builder: 'codex' });
         expect(() => checker.check(id)).toThrow(/may not check its own work/);
