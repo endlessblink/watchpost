@@ -1103,10 +1103,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1812: Factory stage 8: install kit, one command per project
+### ~~TASK-1812~~: Factory stage 8: install kit, one command per project (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1813, TASK-1814
@@ -1126,10 +1126,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1814: Factory: stage 8 proof, fresh project onboarded under 15 minutes
+### ~~TASK-1814~~: Factory: stage 8 proof, fresh project onboarded under 15 minutes (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1812
@@ -1146,4 +1146,87 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 **Dependencies**: none
 **Passes when**: tests/unit/project-archive-filter.test.js and tests/unit/agent-tracks-regression.test.js pass; then remove them from knownBroken in .watchpost/factory.json. Red since 2026-11-06. Flow page is being edited by another lane: coordinate first.
+
+
+
+### ~~TASK-1816~~: Factory stage 9: roles, rule router, reviewers and real cost (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1817, TASK-1818, TASK-1819, TASK-1820, TASK-1821, TASK-1822
+**Passes when**: one proof shows: rules route screen/code/risky; a screen task waits for the mockup pick; QA and reviewer reject sends work back with the reason; real cost per role on the board. Noam approved 11.11 ("Add them and build").
+
+
+
+### ~~TASK-1817~~: Factory: rule router (screen, code, risky) from settings paths (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: none
+**Passes when**: Unit tests: kind from touched and from changed files; stricter wins; planner label never loosens it.
+
+
+
+### ~~TASK-1818~~: Factory: intake risk label and pause for vague ideas (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: TASK-1817
+**Passes when**: Unit tests: idea gets the highest kind of its tasks; a plan marked unclear asks Noam and starts nothing.
+
+
+
+### ~~TASK-1819~~: Factory: design gate, screen tasks wait for the mockup pick (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: TASK-1817
+**Passes when**: Unit tests: no builder starts a screen task before Noam picks a mockup.
+
+
+
+### ~~TASK-1820~~: Factory: QA and reviewers after the test gate, in parallel, yes/no only (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: TASK-1817
+**Passes when**: Unit tests: they run only after tests pass; a "no" goes back to the builder with the finding; QA/reviewer may not be the builder.
+
+
+
+### ~~TASK-1821~~: Factory: real cost per role from the agents' own reports (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: TASK-1820
+**Passes when**: Unit tests: cost read from agent output, stored per role, shown on the board.
+
+
+
+### ~~TASK-1822~~: Factory: stage 9 proof across the roles (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1816
+**Dependencies**: TASK-1818, TASK-1819, TASK-1820, TASK-1821
+**Passes when**: Proof output in docs/factory-proof/stage9-roles.json.
 
