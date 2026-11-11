@@ -122,7 +122,7 @@ class Checker {
         }
         if (contract.judge && !reasons.length) {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
-            const prompt = `You are the independent checker. Decide only this: ${contract.judge}\nEnd your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
+            const prompt = `You are the independent checker. Only read: do not run commands that change, record or report anything anywhere. Decide only this: ${contract.judge}\nEnd your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             // The verdict is read from the judge's answer only: a file it writes its final message to ({answerFile}),
             // else its main output. Progress and token lines (Codex prints them on the second stream) never count.
             const answerFile = path.join(this.store.projectDir(this.project), 'check', `judge-${run.id}.txt`);
