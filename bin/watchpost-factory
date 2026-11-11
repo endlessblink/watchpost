@@ -115,7 +115,7 @@ async function main() {
                 const q = store.openQuestions(s?.name || null);
                 if (json) { console.log(JSON.stringify({ metrics: m, questions: q }, null, 2)); return 0; }
                 const pct = x => (x === null ? '-' : `${Math.round(x * 100)}%`);
-                console.log(`Factory: ${m.project}\n  finished tasks ${m.tasksFinished}, live with no touch from Noam ${pct(m.noTouchShare)}\n  false "done" ${pct(m.falseDoneRate)} of ${m.doneClaims} claims\n  releases: ${m.releasesLive} live, ${m.releasesUndone} undone by themselves, ${m.releasesFailed} failed\n  per task: $${m.costPerTask ?? '-'} and ${m.minutesPerTask ?? '-'} min\n  questions to Noam: ${m.questionsPerDay}/day, ${m.openQuestions} open`);
+                console.log(`Factory: ${m.project}\n  finished tasks ${m.tasksFinished}, live with no touch from Noam ${pct(m.noTouchShare)}\n  false "done" ${pct(m.falseDoneRate)} of ${m.doneClaims} claims\n  releases: ${m.releasesLive} live, ${m.releasesUndone} undone by themselves, ${m.releasesFailed} failed\n  per task: ${m.tokensPerTask ?? '-'} tokens (the CLIs' own dollar estimate: $${m.costPerTask ?? '-'}) and ${m.minutesPerTask ?? '-'} min\n  questions to Noam: ${m.questionsPerDay}/day, ${m.openQuestions} open`);
                 for (const x of q) console.log(`  ${x.safety ? 'STOP' : 'ask '} ${x.project} ${x.task} ${x.question}`);
                 return 0;
             }

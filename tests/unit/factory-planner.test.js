@@ -36,6 +36,12 @@ describe('plan rules', () => {
         expect(vetShape({ tasks: [task({ done: [{ name: 'all', run: 'node --test tests/' }] })] }, { words: WORDS })[0]).toMatch(/own test files/);
         expect(vetShape({ tasks: [task({ serves: 'F9' })] }, { words: WORDS })[0]).toMatch(/does not have/);
     });
+    it('a Python check may name its test file by module (python3 -m unittest tests.plan.test_add)', () => {
+        const py = task({ hidden: [{ path: 'tests/plan/test_add.py', content: 'import unittest\n' }], done: [{ name: 'sum', run: 'PYTHONPATH=src python3 -m unittest tests.plan.test_add' }] });
+        expect(vetShape({ tasks: [py] }, { words: WORDS })).toEqual([]);
+        const other = task({ hidden: [{ path: 'tests/plan/test_add.py', content: 'import unittest\n' }], done: [{ name: 'sum', run: 'python3 -m unittest tests.plan.test_add_more' }] });
+        expect(vetShape({ tasks: [other] }, { words: WORDS })[0]).toMatch(/own test files/);
+    });
     it('a finding needs evidence', () => {
         expect(vetShape({ findings: [{ id: 'F1', cause: 'minus instead of plus' }], tasks: [task({ serves: 'F1' })] }, { words: WORDS })[0]).toMatch(/evidence/);
     });

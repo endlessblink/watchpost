@@ -44,11 +44,25 @@ function routeFor(kind, settings) {
 function ensureCostTable(store) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS costs (id INTEGER PRIMARY KEY, project TEXT NOT NULL, task TEXT NOT NULL,
         run INTEGER, role TEXT NOT NULL, agent TEXT NOT NULL, usd REAL NOT NULL, at TEXT NOT NULL)`);
+    // Tokens are the real measure on a subscription (Noam 11.11.2026: "Why do you keep giving money value instead of
+    // tokens?"); the dollar figure is only the CLI's own estimate and is kept beside it, never instead of it.
+    if (!store.db.prepare("SELECT 1 FROM pragma_table_info('costs') WHERE name='tokens'").get()) store.db.exec('ALTER TABLE costs ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0');
 }
-function recordCost(store, { project, task, run = null, role, agent, usd }) {
-    if (!(usd > 0)) return;
+function recordCost(store, { project, task, run = null, role, agent, usd = 0, tokens = 0 }) {
+    if (!(usd > 0) && !(tokens > 0)) return;
     ensureCostTable(store);
-    store.db.prepare('INSERT INTO costs(project,task,run,role,agent,usd,at) VALUES(?,?,?,?,?,?,?)').run(project, task, run, role, agent, usd, now());
+    store.db.prepare('INSERT INTO costs(project,task,run,role,agent,usd,tokens,at) VALUES(?,?,?,?,?,?,?,?)').run(project, task, run, role, agent, usd || 0, tokens || 0, now());
+}
+// Tokens an agent reported. Claude (-p --output-format json) prints "usage" with input, cache and output tokens (the
+// last report counts); Codex prints "tokens used" and a number.
+function tokensFromOutput(text) {
+    const t = String(text || '');
+    const pick = name => { let n = 0; for (const m of t.matchAll(new RegExp(`"${name}"\\s*:\\s*(\\d+)`, 'g'))) n = Number(m[1]); return n; };
+    const claude = pick('input_tokens') + pick('cache_creation_input_tokens') + pick('cache_read_input_tokens') + pick('output_tokens');
+    if (claude) return claude;
+    let codex = 0;
+    for (const m of t.matchAll(/tokens used[:\s]*([\d,]+)/gi)) codex = Number(m[1].replace(/,/g, ''));
+    return codex;
 }
 // The last cost an agent printed: claude -p --output-format json prints {"total_cost_usd": n}; others may print costUsd.
 function costFromOutput(text) {
@@ -79,7 +93,7 @@ function runDesigner(store, { project, repo, settings, task, contract, brief }) 
     const argv = toArgv(d.argv).map(a => a.replace('{brief}', prompt).replace('{task}', task));
     const r = spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
         env: require('./agent-env').agentEnv({ FACTORY_TASK: task, FACTORY_DESIGN_DIR: dir, FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });
-    recordCost(store, { project, task, role: 'designer', agent: d.name, usd: costFromOutput(r.stdout) });
+    recordCost(store, { project, task, role: 'designer', agent: d.name, usd: costFromOutput(r.stdout), tokens: tokensFromOutput(r.stdout) });
     const files = fs.readdirSync(dir).filter(f => /\.(html|png|jpg|svg)$/.test(f)).map(f => path.join(dir, f));
     if (r.status !== 0 || !files.length) {
         store.event(project, task, 'design-failed', `designer ${d.name} exit ${r.status}: ${(r.stderr || '').slice(-200)}`);
@@ -145,7 +159,7 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
         let v = null;
         try { v = JSON.parse(fs.readFileSync(j.verdict, 'utf8')); } catch { /* fail closed below */ }
         const out = fs.existsSync(j.log) ? fs.readFileSync(j.log, 'utf8') : '';
-        recordCost(store, { project, task: run.task, run: run.id, role: j.role, agent: j.agent.name, usd: Number(v?.costUsd) || costFromOutput(out) });
+        recordCost(store, { project, task: run.task, run: run.id, role: j.role, agent: j.agent.name, usd: Number(v?.costUsd) || costFromOutput(out), tokens: tokensFromOutput(out) });
         const findings = Array.isArray(v?.findings) ? v.findings.map(String) : [];
         // Rule, not trust: a "no" counts only for findings that name a broken scenario (QA) or a real-risk tag
         // (reviewer). Anything else (style, naming, readability) is kept as a note and does not block.
@@ -162,4 +176,4 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
     return { reasons, verdicts: [...early, ...verdicts] };
 }
 
-module.exports = { RANK, stricter, kindOf, routeFor, designState, runDesigner, runReviewers, recordCost, costFromOutput, ensureCostTable };
+module.exports = { RANK, stricter, kindOf, routeFor, designState, runDesigner, runReviewers, recordCost, costFromOutput, tokensFromOutput, ensureCostTable };

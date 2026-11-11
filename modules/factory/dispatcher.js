@@ -168,11 +168,11 @@ class Dispatcher {
         this.store.event(this.project, run.task, status, error);
         // Real cost: what the builder itself reported (claude -p --output-format json prints total_cost_usd).
         const roles = require('./roles');
-        let reported = 0;
-        try { reported = roles.costFromOutput(fs.readFileSync(path.join(this.runDir(run), 'builder.log'), 'utf8')); } catch { /* no log */ }
+        let reported = 0, tokens = 0;
+        try { const log = fs.readFileSync(path.join(this.runDir(run), 'builder.log'), 'utf8'); reported = roles.costFromOutput(log); tokens = roles.tokensFromOutput(log); } catch { /* no log */ }
         const spend = Math.max(run.spend || 0, reported);
         if (spend !== run.spend) this.db().prepare('UPDATE runs SET spend=? WHERE id=?').run(spend, id);
-        roles.recordCost(this.store, { project: this.project, task: run.task, run: id, role: 'builder', agent: run.builder, usd: spend });
+        roles.recordCost(this.store, { project: this.project, task: run.task, run: id, role: 'builder', agent: run.builder, usd: spend, tokens });
         if (status === 'built') {
             this.db().prepare('UPDATE runs SET claimed_done=1 WHERE id=?').run(id);
             this.plan.setStatus(run.task, 'review');

@@ -1,0 +1,121 @@
+{
+  "proof": "factory stage 13 step 1: Freelance Desk on the factory, private copy, no release",
+  "at": "2026-11-11T18:26:21.399Z",
+  "seconds": 192,
+  "deskHead": "92f58878e650d43c3c6c12fb638907eb695c4192",
+  "words": "Trial request written by the factory session (not Noam): the saved AllJobs page must keep giving every job it lists; add a check that names any job the parser stops reading.",
+  "factoryCheck": [
+    {
+      "level": "ok",
+      "say": "Git project."
+    },
+    {
+      "level": "ok",
+      "say": ".watchpost/factory.json is valid."
+    },
+    {
+      "level": "ok",
+      "say": "Plan file found: MASTER_PLAN.md."
+    },
+    {
+      "level": "ok",
+      "say": "\"setup\" set (true)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.quick\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.full\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "warn",
+      "say": "No \"smoke\": nothing proves the thing starts. Required before it can go live by itself."
+    },
+    {
+      "level": "ok",
+      "say": "997 test files."
+    },
+    {
+      "level": "warn",
+      "say": "No \"release\": changes stop at \"checked and ready\" and never go live by themselves."
+    },
+    {
+      "level": "ok",
+      "say": "Protected from builders: tests/, .watchpost/."
+    },
+    {
+      "level": "warn",
+      "say": "\"protected\" should include .watchpost/factory.json itself."
+    },
+    {
+      "level": "warn",
+      "say": "This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can."
+    },
+    {
+      "level": "ok",
+      "say": "Limits: 1 builder(s), 30 min and $3 per task, $8 per day, stop after 2 failed attempts."
+    },
+    {
+      "level": "ok",
+      "say": "Private copies (.worktrees/) are ignored by git."
+    },
+    {
+      "level": "ok",
+      "say": "Quick check ran green in 0s."
+    }
+  ],
+  "savedPages": [
+    {
+      "source": "alljobs",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "source": "linkedin",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "plan": {
+    "result": "refused",
+    "reasons": [
+      "plan judge (codex) said FAIL: Both hidden suites leave the target job’s link title intact but demand it be dropped as unread; the recovery test also fails to verify the correct title."
+    ]
+  },
+  "runs": [],
+  "verdicts": [],
+  "joinedOnCopy": [
+    "0c431087 idea TASK-2164",
+    "3ede1e32 factory settings for the Desk trial",
+    "92f58878 Plan 8.96: the plan balance mockup Noam approved (N-10321): thin rows in the planning opening with hours so far against his own targets, one question when the week changes, a calm yes/no when a day is all job hunting, and a 'My balance' side panel where each target is his setting, changed by talking (N-10313: never hardcoded, never asked in a terminal). Mockup only; the build follows.",
+    "6e874af2 The calendar now has a second way in that never expires (8.86, Noam N-10313): when the Google login read fails, the one reader reads each calendar's private iCal address instead, and the screens show the same events marked 'from the iCal feed, up to 15 minutes old'; the status says it is connected through the backup and why. The addresses are secrets: they live only in an owner-only file outside the project (he pastes them there once), are never printed, logged or put into a snapshot, and a calendar is named by its label. Repeating events, skipped and moved occurrences, all-day events and the clock change are handled with the standard library; a repeat rule it cannot read is listed, never dropped. With no address saved, nothing changes.",
+    "14feb1a6 The release moves again: the one check that stopped it read the planning round's source line word for word and still expected it to end after the cleaning data; the approved 15.3 change (948da085, start from what Noam's request says) added his request's brief to that same call, so the check now looks for the cleaning data part only. Nothing else changed; the planning-list fixes Noam saw broken at 18:46 (15.2, 15.3, 15.5) can now go live.",
+    "1eed21c8 The paid-video safety checks built for Pixel now work for any video project (10.18, Noam N-1233/N-1234; Pixel done N-10313): every check reads its folders and required docs from one registry (config/video_projects.json, active project or FD_VIDEO_PROJECT) instead of Pixel's paths typed into ten files. Pixel stays the active project with the same folders. A class test forbids Pixel paths in the checks and proves a second project moves every folder; a short guide says how to add a project."
+  ],
+  "costs": [
+    {
+      "role": "planner",
+      "agent": "claude-planner",
+      "usd": 0.97
+    }
+  ],
+  "signins": [
+    "planner claude-planner: claude.ai (firstParty, max)",
+    "planner claude-planner: claude.ai (firstParty, max)"
+  ],
+  "checks": {
+    "factoryCheckReady": true,
+    "savedDeskPagesPass": true,
+    "accountRiskSourceNoLiveFetch": true,
+    "planAccepted": false,
+    "taskBuiltCheckedAndJoined": false,
+    "nothingReleased": true,
+    "deskItselfUntouched": true,
+    "onlySignedInAgents": true
+  },
+  "passed": false
+}

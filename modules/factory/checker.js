@@ -146,7 +146,7 @@ class Checker {
             const said = judgeVerdict(answer);
             // Keep what the judge said at the end (Codex prints its token use there) and any cost it reports.
             this.store.event(this.project, run.task, 'judge', `${this.checker.name} said ${said}${r.ok ? '' : ` (exit ${r.exit})`}. Answer: ${answer.slice(-800)} || Last output: ${r.tail.split('\n').slice(-4).join(' / ').slice(0, 300)}`);
-            roles.recordCost(this.store, { project: this.project, task: run.task, run: run.id, role: 'judge', agent: this.checker.name, usd: roles.costFromOutput(r.tail) });
+            roles.recordCost(this.store, { project: this.project, task: run.task, run: run.id, role: 'judge', agent: this.checker.name, usd: roles.costFromOutput(r.tail), tokens: roles.tokensFromOutput(r.tail) });
             if (said.startsWith('FAIL')) reasons.push(`judge (${this.checker.name}) said ${said}`);
             else if (said !== 'PASS') {
                 // No readable verdict is not a "no": the builder's work stays as built and is judged again; after

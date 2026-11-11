@@ -19,6 +19,14 @@ const LIMITS = { tasks: 12, touches: 8, quoteWords: 3, checkSeconds: 300 };
 const TRIVIAL = /^\s*(true|:|exit\s+0|echo\b[^|;&]*|printf\b[^|;&]*)\s*$/;
 const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const runText = run => (Array.isArray(run) ? run.join(' ') : String(run || ''));
+// Does the check's command run this test file? By path, or (Python) by its dotted module name: tests/a/b_test.py ->
+// tests.a.b_test (11.11.2026 Desk trial: an honest plan was refused because unittest names modules, not files).
+const runs = (run, file) => {
+    const line = runText(run);
+    if (line.includes(file)) return true;
+    const mod = /\.py$/.test(file) ? file.replace(/\.py$/, '').split('/').join('.') : null;
+    return !!mod && new RegExp(`(^|[\\s'"])${mod.replace(/\./g, '\\.')}($|[\\s'"])`).test(line);
+};
 
 // Rules 1 and 2. Returns a list of plain reasons (empty = the shape is acceptable).
 function vetShape(plan, { words }) {
@@ -56,7 +64,7 @@ function vetShape(plan, { words }) {
         for (const d of t.done) {
             if (!d || !d.name || !commandOk(d.run)) { p.push(`${where}: each check needs a name and a command`); continue; }
             if (TRIVIAL.test(runText(d.run))) p.push(`${where}: check "${d.name}" proves nothing (it always passes)`);
-            else if (!hidden.some(h => h && runText(d.run).includes(h.path))) p.push(`${where}: check "${d.name}" must run one of the task's own test files, so it can be kept away from the builder`);
+            else if (!hidden.some(h => h && runs(d.run, h.path))) p.push(`${where}: check "${d.name}" must run one of the task's own test files, so it can be kept away from the builder`);
         }
         for (const h of hidden) if (!h || typeof h.path !== 'string' || typeof h.content !== 'string' || !h.content.trim()) p.push(`${where}: each test file needs a path and content`);
     }
@@ -138,7 +146,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
     base = spawnSync('git', ['rev-parse', `${base}^{commit}`], { cwd: repo, encoding: 'utf8' }).stdout.trim();
     const dir = path.join(store.projectDir(project), 'plan', ideaId || `plan-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
-    const { recordCost, costFromOutput } = require('./roles');
+    const { recordCost, costFromOutput, tokensFromOutput } = require('./roles');
     let refusedWith = [];
     for (let attempt = 1; attempt <= attempts; attempt++) {
         const planFile = path.join(dir, `plan-${attempt}.json`);
@@ -152,7 +160,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             return { result: 'not-started', reasons: [r.refused] };
         }
         store.event(project, ideaId, 'signin', `planner ${planner.name}: ${r.source}`);
-        recordCost(store, { project, task: ideaId, role: 'planner', agent: planner.name, usd: costFromOutput(r.out) });
+        recordCost(store, { project, task: ideaId, role: 'planner', agent: planner.name, usd: costFromOutput(r.out), tokens: tokensFromOutput(r.out) });
         let plan = null;
         try { plan = JSON.parse(fs.readFileSync(planFile, 'utf8')); } catch { /* checked below */ }
         if (!plan) { refusedWith = [`no readable plan in FACTORY_PLAN_FILE (planner exit ${r.exit})`]; store.event(project, ideaId, 'plan-refused', `attempt ${attempt}: ${refusedWith[0]}`); continue; }
@@ -175,7 +183,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
                 store.ask(project, ideaId, 'signin', `${ideaId || project}: the plan judge (${judge.name}) was not started: ${j.refused}. Sign the CLI in, then plan again.`, { safety: true });
                 return { result: 'not-started', reasons: [j.refused] };
             }
-            recordCost(store, { project, task: ideaId, role: 'plan-judge', agent: judge.name, usd: costFromOutput(j.out) });
+            recordCost(store, { project, task: ideaId, role: 'plan-judge', agent: judge.name, usd: costFromOutput(j.out), tokens: tokensFromOutput(j.out) });
             const said = require('./checker').judgeVerdict(fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : j.out);
             store.event(project, ideaId, 'plan-judge', `${judge.name} said ${said}`);
             if (said !== 'PASS') reasons = [`plan judge (${judge.name}) said ${said}`];

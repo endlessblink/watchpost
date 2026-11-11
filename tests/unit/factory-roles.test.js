@@ -156,3 +156,22 @@ describe('real cost', () => {
         expect(roles.costFromOutput('no cost here')).toBe(0);
     });
 });
+
+describe('usage in tokens (Noam 11.11.2026: tokens, not money)', () => {
+    it('reads Claude usage and Codex "tokens used", and stores tokens beside the dollar estimate', async () => {
+        const { tokensFromOutput, recordCost } = require('../../modules/factory/roles.js');
+        const { Store } = require('../../modules/factory/store.js');
+        const { metrics } = require('../../modules/factory/metrics.js');
+        expect(tokensFromOutput('{"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":20},"total_cost_usd":0.4}')).toBe(135);
+        expect(tokensFromOutput('done\ntokens used\n35,651\n')).toBe(35651);
+        const os = await import('node:os'); const fs = await import('node:fs'); const path = await import('node:path');
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-tokens-'));
+        const store = new Store(home);
+        recordCost(store, { project: 'p', task: 'TASK-1', role: 'judge', agent: 'codex', tokens: 35651 });
+        recordCost(store, { project: 'p', task: 'TASK-1', role: 'builder', agent: 'claude', usd: 0.4, tokens: 135 });
+        const m = metrics(store, { project: 'p' });
+        expect(m.tokensByRole).toEqual({ builder: 135, judge: 35651 });
+        expect(m.tokensPerTask).toBe(35786);
+        store.close(); fs.rmSync(home, { recursive: true, force: true });
+    });
+});

@@ -18,7 +18,8 @@ function metrics(store, { project = null, days = 7, now = Date.now() } = {}) {
     const releases = db.prepare(`SELECT result, COUNT(*) n FROM releases WHERE ${where} GROUP BY result`).all(...p);
     const count = r => releases.find(x => x.result === r)?.n || 0;
     require('./roles').ensureCostTable(store);
-    const byRole = db.prepare(`SELECT role, SUM(usd) usd FROM costs WHERE ${where} GROUP BY role`).all(...p);
+    const byRole = db.prepare(`SELECT role, SUM(usd) usd, SUM(tokens) tokens FROM costs WHERE ${where} GROUP BY role`).all(...p);
+    const tokenTasks = db.prepare(`SELECT COUNT(DISTINCT project || ' ' || task) n, SUM(tokens) tokens FROM costs WHERE ${where}`).get(...p);
     const otherRoles = db.prepare(`SELECT task, project, SUM(usd) usd FROM costs WHERE ${where} AND role!='builder' GROUP BY project, task`).all(...p);
     const perTask = db.prepare(`SELECT project, task, SUM(spend) spend, SUM(COALESCE(seconds,0)) seconds FROM runs WHERE ${where} AND status!='building' GROUP BY project, task`).all(...p);
     const since = new Date(now - days * 86400000).toISOString();
@@ -36,6 +37,9 @@ function metrics(store, { project = null, days = 7, now = Date.now() } = {}) {
         // Builder spend plus every other role's reported cost, per task.
         costPerTask: perTask.length ? round((perTask.reduce((s, t) => s + t.spend, 0) + otherRoles.reduce((s, t) => s + t.usd, 0)) / perTask.length) : null,
         costByRole: Object.fromEntries(byRole.map(r => [r.role, round(r.usd)])),
+        // Tokens: the real measure on a subscription; the dollar figures above are the CLIs' own estimates.
+        tokensByRole: Object.fromEntries(byRole.map(r => [r.role, r.tokens || 0])),
+        tokensPerTask: tokenTasks.n && tokenTasks.tokens ? Math.round(tokenTasks.tokens / tokenTasks.n) : null,
         minutesPerTask: perTask.length ? round(perTask.reduce((s, t) => s + t.seconds, 0) / perTask.length / 60, 1) : null,
         questionsPerDay: round(asked / days, 1),
         openQuestions: store.openQuestions(project).length,

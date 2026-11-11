@@ -94,7 +94,7 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
         const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
             env: agentEnv({ FACTORY_APP_URL: app.url, FACTORY_COPY: copy, FACTORY_UI_TEST: testFile, FACTORY_TASK: run.task, FACTORY_ROLE: 'qa', FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });
         store.event(project, run.task, 'signin', `qa ${agent.name}: ${si.source}`);
-        require('./roles').recordCost(store, { project, task: run.task, run: run.id, role: 'qa', agent: agent.name, usd: require('./roles').costFromOutput(r.stdout) });
+        require('./roles').recordCost(store, { project, task: run.task, run: run.id, role: 'qa', agent: agent.name, usd: require('./roles').costFromOutput(r.stdout), tokens: require('./roles').tokensFromOutput(r.stdout) });
         const text = fs.existsSync(testFile) ? fs.readFileSync(testFile, 'utf8') : '';
         const rules = vetTest(text, scenarios);
         if (rules.length) {

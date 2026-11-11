@@ -123,9 +123,17 @@ Plan: [../ai-work-factory-plan-part2.md](../ai-work-factory-plan-part2.md). Noam
   project's old test instead. Fixed: the plan itself is in the judge's brief. Trial 2 passed (above).
 - **A local model exposed a real gap:** without the second opinion, a one-task plan for a three-bug request passed every
   rule. The plan judge is now required, and must be a different agent from the planner.
-- Stage 13 (Desk on the factory) not started: it needs Noam's yes to switch Desk's release path, and coordination with
-  the session that owns the live build manager. Read-only factory check on Desk: the only thing missing is its settings
-  file.
+- **Stage 13 step 1, Desk on a private copy (Noam's yes "test copy first"; nothing live touched).** Script
+  `scripts/factory-trial-desk.js`. Run 1 (`stage13-desk-trial-run1-refused.json`): the factory check named two real
+  Desk gaps (no setup line; builders' copies folder not ignored by git), and the planner rule wrongly refused Python
+  checks named by module (`python3 -m unittest tests.x`); fixed with a test. Run 2
+  (`stage13-desk-trial-run2-plan-judged-wrong.json`): factory check ready, Desk's real saved AllJobs page passes with
+  Desk's own parser, Claude's plan passed every rule, and Codex refused it twice ("the checks demand the wrong
+  thing"), so nothing was built. Not verifiable afterwards because the plan files were not kept; the trial now keeps
+  them. Next: the first real fix from the Desk reliability plan as the trial task.
+- **Usage in tokens** (Noam: "Why do you keep giving money value instead of tokens?"): every agent's tokens are now
+  recorded beside the CLI's dollar estimate; the status command shows tokens first. The board sentence still shows
+  the estimate until the design gate is passed.
 
 ## Sign-in source of the real-agent trials
 

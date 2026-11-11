@@ -1,0 +1,123 @@
+{
+  "proof": "factory stage 13 step 1: Freelance Desk on the factory, private copy, no release",
+  "at": "2026-11-11T18:21:50.148Z",
+  "seconds": 115,
+  "deskHead": "6e874af269ddb195553847111caa5a03f1eebcfa",
+  "words": "Trial request written by the factory session (not Noam): the saved AllJobs page must keep giving every job it lists; add a check that names any job the parser stops reading.",
+  "factoryCheck": [
+    {
+      "level": "ok",
+      "say": "Git project."
+    },
+    {
+      "level": "ok",
+      "say": ".watchpost/factory.json is valid."
+    },
+    {
+      "level": "ok",
+      "say": "Plan file found: MASTER_PLAN.md."
+    },
+    {
+      "level": "missing",
+      "say": "No \"setup\": how to prepare a fresh copy of the project."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.quick\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.full\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "warn",
+      "say": "No \"smoke\": nothing proves the thing starts. Required before it can go live by itself."
+    },
+    {
+      "level": "ok",
+      "say": "997 test files."
+    },
+    {
+      "level": "warn",
+      "say": "No \"release\": changes stop at \"checked and ready\" and never go live by themselves."
+    },
+    {
+      "level": "ok",
+      "say": "Protected from builders: tests/, .watchpost/."
+    },
+    {
+      "level": "warn",
+      "say": "\"protected\" should include .watchpost/factory.json itself."
+    },
+    {
+      "level": "warn",
+      "say": "This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can."
+    },
+    {
+      "level": "ok",
+      "say": "Limits: 1 builder(s), 30 min and $3 per task, $8 per day, stop after 2 failed attempts."
+    },
+    {
+      "level": "missing",
+      "say": "\".worktrees/\" is not ignored by git: builders' private copies would show up as changes. Add it to .gitignore."
+    },
+    {
+      "level": "ok",
+      "say": "Quick check ran green in 0s."
+    }
+  ],
+  "savedPages": [
+    {
+      "source": "alljobs",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "source": "linkedin",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "plan": {
+    "result": "refused",
+    "reasons": [
+      "task \"alljobs-unread\": check \"alljobs_unread lists each JobID on the page that parse_alljobs did not return, with its title, and is empty on the saved page\" must run one of the task's own test files, so it can be kept away from the builder",
+      "task \"alljobs-unread-in-scan\": check \"the AllJobs scan note names each unread job with its JobID and title, and says nothing on the saved page\" must run one of the task's own test files, so it can be kept away from the builder",
+      "task \"alljobs-still-reads\": check \"all 7 jobs on the saved page are read\" must run one of the task's own test files, so it can be kept away from the builder"
+    ]
+  },
+  "runs": [],
+  "verdicts": [],
+  "joinedOnCopy": [
+    "c15646af idea TASK-2164",
+    "cdc21ff2 factory settings for the Desk trial",
+    "6e874af2 The calendar now has a second way in that never expires (8.86, Noam N-10313): when the Google login read fails, the one reader reads each calendar's private iCal address instead, and the screens show the same events marked 'from the iCal feed, up to 15 minutes old'; the status says it is connected through the backup and why. The addresses are secrets: they live only in an owner-only file outside the project (he pastes them there once), are never printed, logged or put into a snapshot, and a calendar is named by its label. Repeating events, skipped and moved occurrences, all-day events and the clock change are handled with the standard library; a repeat rule it cannot read is listed, never dropped. With no address saved, nothing changes.",
+    "14feb1a6 The release moves again: the one check that stopped it read the planning round's source line word for word and still expected it to end after the cleaning data; the approved 15.3 change (948da085, start from what Noam's request says) added his request's brief to that same call, so the check now looks for the cleaning data part only. Nothing else changed; the planning-list fixes Noam saw broken at 18:46 (15.2, 15.3, 15.5) can now go live.",
+    "1eed21c8 The paid-video safety checks built for Pixel now work for any video project (10.18, Noam N-1233/N-1234; Pixel done N-10313): every check reads its folders and required docs from one registry (config/video_projects.json, active project or FD_VIDEO_PROJECT) instead of Pixel's paths typed into ten files. Pixel stays the active project with the same folders. A class test forbids Pixel paths in the checks and proves a second project moves every folder; a short guide says how to add a project.",
+    "afe85d30 Every release now replays Noam's real 11.11 18:46 planning request on a read-only copy of his real database (15.5), through the real path (open_items, lanes_for, plan_session.turn), and fails if the list offers anything that is not one of his open tasks, any raw markup or record, a list longer than six, a 'short' request that still asks the work time or offers the workout chip, or a card the page's own parser cannot read whole. The golden conversations mock the list, which is why the release passed while he saw 200 wrong options. Skipped where there is no real database (CI)."
+  ],
+  "costs": [
+    {
+      "role": "planner",
+      "agent": "claude-planner",
+      "usd": 0.92
+    }
+  ],
+  "signins": [
+    "planner claude-planner: claude.ai (firstParty, max)",
+    "planner claude-planner: claude.ai (firstParty, max)"
+  ],
+  "checks": {
+    "factoryCheckReady": false,
+    "savedDeskPagesPass": true,
+    "accountRiskSourceNoLiveFetch": true,
+    "planAccepted": false,
+    "taskBuiltCheckedAndJoined": false,
+    "nothingReleased": true,
+    "deskItselfUntouched": true,
+    "onlySignedInAgents": true
+  },
+  "passed": false
+}
