@@ -1,0 +1,117 @@
+{
+  "proof": "factory stage 8: a fresh project is onboarded in under fifteen minutes",
+  "at": "2026-11-11T13:08:54.135Z",
+  "checkout": "7360342",
+  "totalSeconds": 396,
+  "settingsMadeByInit": {
+    "version": 1,
+    "name": "fresh-lib",
+    "plan": "MASTER_PLAN.md",
+    "setup": "npm install",
+    "check": {
+      "quick": "npm run test",
+      "full": "npm run test"
+    },
+    "protected": [
+      "tests/",
+      ".watchpost/factory.json"
+    ],
+    "limits": {
+      "builders": 3,
+      "minutesPerTask": 60,
+      "stallMinutes": 15,
+      "spendPerTaskUsd": 5,
+      "spendPerDayUsd": 25,
+      "attempts": 3
+    },
+    "ask_owner_when": []
+  },
+  "steps": [
+    {
+      "name": "init: add the factory",
+      "seconds": 0,
+      "exit": 0,
+      "out": [
+        "  ok      .watchpost/factory.json is valid.",
+        "  ok      Plan file found: MASTER_PLAN.md.",
+        "  ok      \"setup\" set (npm).",
+        "  ok      \"check.quick\" set (npm).",
+        "  ok      \"check.full\" set (npm).",
+        "  warn    No \"smoke\": nothing proves the thing starts. Required before it can go live by itself.",
+        "  warn    Only 1 test file(s): the factory is only as reliable as these checks.",
+        "  warn    No \"release\": changes stop at \"checked and ready\" and never go live by themselves.",
+        "  ok      Protected from builders: tests/, .watchpost/factory.json.",
+        "  ok      Limits: 3 builder(s), 60 min and $5 per task, $25 per day, stop after 3 failed attempts.",
+        "  ok      Private copies (.worktrees/) are ignored by git.",
+        "READY: the factory can run on this project."
+      ]
+    },
+    {
+      "name": "check with its quick check run",
+      "seconds": 0,
+      "exit": 0,
+      "out": [
+        "  ok      Plan file found: MASTER_PLAN.md.",
+        "  ok      \"setup\" set (npm).",
+        "  ok      \"check.quick\" set (npm).",
+        "  ok      \"check.full\" set (npm).",
+        "  warn    No \"smoke\": nothing proves the thing starts. Required before it can go live by itself.",
+        "  warn    Only 1 test file(s): the factory is only as reliable as these checks.",
+        "  warn    No \"release\": changes stop at \"checked and ready\" and never go live by themselves.",
+        "  ok      Protected from builders: tests/, .watchpost/factory.json.",
+        "  ok      Limits: 3 builder(s), 60 min and $5 per task, $25 per day, stop after 3 failed attempts.",
+        "  ok      Private copies (.worktrees/) are ignored by git.",
+        "  ok      Quick check ran green in 0s.",
+        "READY: the factory can run on this project."
+      ]
+    },
+    {
+      "name": "idea in his words",
+      "seconds": 1,
+      "exit": 0,
+      "out": [
+        "TASK-1"
+      ]
+    },
+    {
+      "name": "plan with its hidden check",
+      "seconds": 1,
+      "exit": 0,
+      "out": [
+        "{\"slug\":\"TASK-2\"}"
+      ]
+    },
+    {
+      "name": "run: build, check, join",
+      "seconds": 396,
+      "exit": 0,
+      "out": [
+        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\"",
+        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\"",
+        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\""
+      ]
+    },
+    {
+      "name": "status",
+      "seconds": 396,
+      "exit": 0,
+      "out": [
+        "Factory: fresh-lib",
+        "  finished tasks 0, live with no touch from Noam -",
+        "  false \"done\" 100% of 3 claims",
+        "  releases: 0 live, 0 undone by themselves, 0 failed",
+        "  per task: $0 and 0.6 min",
+        "  questions to Noam: 0.1/day, 1 open",
+        "  STOP fresh-lib TASK-2 TASK-2 stopped: 3 failed attempts; last: done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\". Retry, change the task, or drop it?"
+      ]
+    }
+  ],
+  "checks": {
+    "readyAfterOneCommand": true,
+    "noSettingsWrittenByHand": true,
+    "ideaWentThrough": false,
+    "joinedToMainLine": false,
+    "underFifteenMinutes": true
+  },
+  "passed": false
+}

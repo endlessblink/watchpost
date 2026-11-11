@@ -13,7 +13,7 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 | 5 | A bad release on Watchpost is undone by itself | Passed on a private Watchpost with a private build manager (a change that passed every check but crashed 8 s after start was undone; task reopened; lesson task added; Noam told) | `stage5-undo.json` |
 | 6 | A second, different project goes idea to live with no factory code changed | Passed: Watchpost (JavaScript) and the Jellyfin worker (Python, Noam's pick), both on private live copies, local AI builder, no question to Noam | `stage6-watchpost.json`, `stage6-jellyfin-worker.json` |
 | 7 | Noam sees both projects in one place | Passed: board A (Noam's pick) with both projects and all six numbers, desktop and phone width | `stage7-board.json` |
-| 8 | A fresh project is onboarded in under fifteen minutes | Onboarding passed (one command, ready, no hand-written settings, under a second). See the stage 8 file for the first idea's run | `stage8-onboarding.json` |
+| 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready (quick check run green), no hand-written settings, under a second; whole run 396 s. Extra step not passed: its first idea did not get through because the local 7B builder left stray dashes three times; the checker refused it each time and it stopped to ask | `stage8-onboarding.json` |
 
 ## Honest limits
 
