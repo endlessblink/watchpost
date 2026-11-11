@@ -1,0 +1,65 @@
+{
+  "proof": "factory stage 5: a deliberately bad release of Watchpost is undone by itself",
+  "at": "2026-11-11T11:46:29.822Z",
+  "checkout": "9036b41",
+  "seconds": 133,
+  "note": "Private copy of Watchpost on its own port and home folder, private build manager. Health window 30 s for the proof (real: 10 min).",
+  "entry": {
+    "id": "watchpost",
+    "mode": "release",
+    "quick": [
+      "Quick check"
+    ],
+    "full": [
+      "Full check",
+      "Smoke check"
+    ],
+    "deploy": [
+      "Release then watch health and undo if unhealthy"
+    ]
+  },
+  "afterGood": {
+    "job": "passed",
+    "error": "",
+    "liveReceipt": "3b65a38255fb63939d4e627363cc13e0af2d80d5",
+    "healthy": true,
+    "head": "3b65a38255fb63939d4e627363cc13e0af2d80d5"
+  },
+  "afterBad": {
+    "job": "failed",
+    "error": "going live failed: Release then watch health and undo if unhealthy (exit:1)",
+    "liveReceipt": "3b65a38255fb63939d4e627363cc13e0af2d80d5",
+    "healthy": true,
+    "head": "e6095b980fe1b3dec9dbcf9d4fab1209f8ddcc5a",
+    "headIsUndo": true,
+    "sameCodeAsGood": true,
+    "stillHealthy10sLater": true
+  },
+  "releases": [
+    {
+      "sha": "3b65a38255fb63939d4e627363cc13e0af2d80d5",
+      "result": "live",
+      "detail": "healthy for 0.5 min (10 checks); done: TASK-9301"
+    },
+    {
+      "sha": "cea5dc69701b437665853984431c43c8f56368e2",
+      "result": "undone",
+      "detail": "unhealthy 2x after 4 health checks (unhealthy: Watchpost on port 39715 does not answer); undo ok; reopened TASK-9302; learn task TASK-9303"
+    }
+  ],
+  "questions": [
+    "watchpost: release cea5dc69 became unhealthy and was undone by itself. Reopened: TASK-9302. New task TASK-9303."
+  ],
+  "checks": {
+    "entryAcceptedByBuildManager": true,
+    "goodChangeLive": true,
+    "badChangePassedChecksButWasUndone": true,
+    "buildManagerKeptGoodVersion": true,
+    "liveFolderBackToGoodCode": true,
+    "watchpostHealthyAfterUndo": true,
+    "taskReopened": true,
+    "learnTaskAdded": true,
+    "noamTold": true
+  },
+  "passed": true
+}

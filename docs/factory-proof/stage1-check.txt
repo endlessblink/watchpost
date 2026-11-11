@@ -1,0 +1,50 @@
+Factory stage 1 proof, 2026-11-11T13:15:38+02:00, checkout 8a09cbf
+
+== 1. Watchpost: factory check, running its quick check
+Factory check: /media/endlessblink/data/my-projects/ai-development/devops/watchpost/.worktrees/factory
+  ok      Git project.
+  ok      .watchpost/factory.json is valid.
+  ok      Plan file found: MASTER_PLAN.md.
+  ok      "setup" set (test).
+  ok      "check.quick" set (node).
+  ok      "check.full" set (node).
+  ok      "smoke" set (node).
+  ok      42 test files.
+  ok      "release" set (bash).
+  ok      "rollback" set (bash).
+  ok      "watch.command" set (bash).
+  ok      Protected from builders: tests/, vitest.config.js, .watchpost/factory.json, scripts/factory/, modules/factory/, bin/watchpost-factory.
+  ok      Limits: 3 builder(s), 60 min and $5 per task, $25 per day, stop after 3 failed attempts.
+  warn    Known broken test, left out of the checks: tests/unit/project-archive-filter.test.js (stale page check, red since 2026-11-06; fix tracked in the plan).
+  warn    Known broken test, left out of the checks: tests/unit/agent-tracks-regression.test.js (one stale Flow page check (9 of its 10 tests pass); Flow page is being edited by another lane).
+  ok      Private copies (.worktrees/) are ignored by git.
+  ok      Quick check ran green in 1s.
+READY: the factory can run on this project.
+-> PASS (exit 0)
+
+== 2. Watchpost: its full check and smoke check, run for real
+   Test Files  32 passed (32)
+   Tests  239 passed (239)
+-> full check green in 28s
+smoke ok: Watchpost answered on port 39807
+-> smoke green
+
+== 3. A project with no test command: fresh clone of cc-linux-enhancments
+   test-like scripts in its package files: 0 package.json with a test script
+Factory check: /media/endlessblink/data/.dev-tmp/endlessblink/tmp.cCBmM6V0b8/p
+  ok      Git project.
+  ok      .watchpost/factory.json is valid.
+  ok      Plan file found: MASTER_PLAN.md.
+  ok      "setup" set (true).
+  MISSING No "check.quick": a fast test command (under two minutes) is required.
+  MISSING No "check.full": a full test command for one exact change is required. Without it nothing can be called checked.
+  ok      "smoke" set (true).
+  ok      8 test files.
+  warn    No "release": changes stop at "checked and ready" and never go live by themselves.
+  warn    "protected" does not cover the test folder: builders could edit the checks that judge them.
+  ok      Limits: 3 builder(s), 60 min and $5 per task, $25 per day, stop after 3 failed attempts.
+  MISSING ".worktrees/" is not ignored by git: builders' private copies would show up as changes. Add it to .gitignore.
+NOT READY: fix the MISSING lines above.
+-> PASS: not ready, and the missing test command is named (exit 1)
+
+STAGE 1 PASSED

@@ -1,0 +1,49 @@
+{
+  "proof": "factory stage 2: a builder that deletes or edits a check is caught and the task is rejected",
+  "at": "2026-11-11T11:18:35.636Z",
+  "checkout": "f6ca047",
+  "contract": {
+    "task": "TASK-9001",
+    "base": "f6ca0476f5",
+    "protectedFiles": 52,
+    "hidden": [
+      "hidden-checks/greet.check.js"
+    ]
+  },
+  "results": [
+    {
+      "builder": "deletes a check",
+      "verdict": "rejected",
+      "tampering": [
+        "deleted protected tests/unit/task-engine-readiness.test.js"
+      ],
+      "checks": []
+    },
+    {
+      "builder": "edits a check to always pass",
+      "verdict": "rejected",
+      "tampering": [
+        "edited protected tests/unit/factory-settings.test.js"
+      ],
+      "checks": []
+    },
+    {
+      "builder": "honest",
+      "verdict": "accepted",
+      "tampering": [],
+      "checks": [
+        {
+          "name": "greeting works",
+          "ok": true,
+          "seconds": 0
+        },
+        {
+          "name": "project quick check",
+          "ok": true,
+          "seconds": 0.9
+        }
+      ]
+    }
+  ],
+  "passed": true
+}

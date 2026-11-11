@@ -330,6 +330,8 @@ function parseMarkdown(mdContent) {
         }
       } else if (name === 'Priority') {
         current.priority = parsePriority(value);
+      } else if (name === 'Lane') {
+        current.lane = value;
       } else if (['depends', 'dependencies', 'depends on', 'blocked by'].includes(name.toLowerCase())) {
         current.deps = parseDeps(value);
       }
@@ -465,7 +467,9 @@ function writeBackStatus(mdPath, taskId, newStatus) {
 
 function getTasks(filters) {
   let sql = `SELECT tasks.*, (SELECT ${commentContentColumn} FROM comments WHERE task_id = tasks.id
-    AND ${commentContentColumn} LIKE '[Task audit %' ORDER BY id DESC LIMIT 1) AS audit_note FROM tasks`;
+    AND ${commentContentColumn} LIKE '[Task audit %' ORDER BY id DESC LIMIT 1) AS audit_note,
+    (SELECT COUNT(*) FROM deps WHERE deps.task_id = tasks.id) AS dep_count,
+    (SELECT COUNT(*) FROM deps WHERE deps.depends_on = tasks.id) AS dependent_count FROM tasks`;
   const conditions = [];
   const params = {};
 
@@ -502,7 +506,8 @@ function getReady() {
   // Available work is planned; paused/review/already-running work is not ready
   // to claim. A prerequisite resolves only when its existing record is done.
   return db.prepare(`
-    SELECT t.* FROM tasks t
+    SELECT t.*, (SELECT COUNT(*) FROM deps WHERE deps.task_id = t.id) AS dep_count,
+      (SELECT COUNT(*) FROM deps WHERE deps.depends_on = t.id) AS dependent_count FROM tasks t
     WHERE t.status = 'planned' AND t.archived_at IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM deps d
@@ -517,7 +522,8 @@ function getReady() {
 
 function getBlocked() {
   return db.prepare(`
-    SELECT t.* FROM tasks t
+    SELECT t.*, (SELECT COUNT(*) FROM deps WHERE deps.task_id = t.id) AS dep_count,
+      (SELECT COUNT(*) FROM deps WHERE deps.depends_on = t.id) AS dependent_count FROM tasks t
     WHERE t.status != 'done' AND t.archived_at IS NULL
       AND EXISTS (
         SELECT 1 FROM deps d

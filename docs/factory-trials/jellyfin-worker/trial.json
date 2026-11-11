@@ -1,0 +1,69 @@
+{
+  "project": "/media/endlessblink/data/my-projects/ai-development/recreational/jellyfin-worker",
+  "name": "jellyfin-worker",
+  "idea": "The status page should show sizes like a person would say them: 1.5 GB, not 1610612736 bytes.",
+  "ledger": "R-26913 trial",
+  "builder": "ollama",
+  "release": "direct",
+  "addFiles": {
+    "ops/factory/live.sh": "docs/factory-trials/jellyfin-worker/live.sh"
+  },
+  "settingsPatch": {
+    "setup": "test -e .venv || ln -s /media/endlessblink/data/my-projects/ai-development/recreational/jellyfin-worker/.venv .venv",
+    "check": {
+      "quick": "PYTHONPATH=. .venv/bin/python -m pytest -q -p no:cacheprovider -x tests/test_parse.py tests/test_config.py",
+      "full": "PYTHONPATH=. .venv/bin/python -m pytest -q -p no:cacheprovider"
+    },
+    "smoke": "bash ops/factory/live.sh smoke",
+    "release": "bash ops/factory/live.sh release",
+    "rollback": "bash ops/factory/live.sh rollback",
+    "watch": {
+      "command": "bash ops/factory/live.sh health",
+      "minutes": 0.5,
+      "everySeconds": 3
+    },
+    "protected": [
+      "tests/",
+      ".watchpost/factory.json",
+      "ops/factory/"
+    ],
+    "ask_owner_when": [
+      {
+        "paths": [
+          "jellyfin_importer/transfer.py",
+          "jellyfin_importer/recovery.py"
+        ],
+        "why": "moves or deletes media files"
+      }
+    ]
+  },
+  "env": {
+    "JF_TRIAL_HOME": "$CLONE-trial-home",
+    "JF_LIVE_PORT": "18766"
+  },
+  "plan": [
+    {
+      "key": "size",
+      "title": "Plain sizes helper (bytes to \"1.5 GB\")",
+      "touches": [
+        "jellyfin_importer/plain_size.py"
+      ],
+      "done": [
+        {
+          "name": "sizes read plainly",
+          "run": "PYTHONPATH=. .venv/bin/python hidden-checks/plain_size_check.py"
+        }
+      ],
+      "hidden": [
+        {
+          "path": "hidden-checks/plain_size_check.py",
+          "content": "from jellyfin_importer.plain_size import plain_size\ncases = [(0, '0 B'), (512, '512 B'), (1024, '1 KB'), (1536, '1.5 KB'), (1048576, '1 MB'), (1610612736, '1.5 GB'), (5 * 1024 ** 4, '5 TB')]\nbad = [(n, plain_size(n), want) for n, want in cases if plain_size(n) != want]\nfor n, got, want in bad:\n    print(f'plain_size({n}) = {got!r}, want {want!r}')\nraise SystemExit(1 if bad else 0)\n"
+        }
+      ]
+    }
+  ],
+  "notes": {
+    "size": "Python module with one function plain_size(n: int) -> str. Rule: units = ['B', 'KB', 'MB', 'GB', 'TB']; value = float(n); i = 0; while value >= 1024 and i < 4: value /= 1024; i += 1. text = f'{value:.1f}'; if text ends with '.0', remove the '.0'. Return text + ' ' + units[i]. So whole values never show '.0'. Examples: 0 -> '0 B', 512 -> '512 B', 1024 -> '1 KB', 1536 -> '1.5 KB', 1048576 -> '1 MB', 1610612736 -> '1.5 GB'."
+  },
+  "cleanup": "kill -- -$(cat $CLONE-trial-home/live.pid) 2>/dev/null; true"
+}

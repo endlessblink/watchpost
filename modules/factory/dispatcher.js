@@ -1,0 +1,240 @@
+'use strict';
+// AI Work Factory, stage 3: the dispatcher. Ready tasks (nothing blocking them, a contract written) go to fresh
+// builders, each in its own private copy under the project's .worktrees/, at most `limits.builders` at once and
+// never two that touch the same files. Watchdogs: time and spend per task, stalls, retry with back-off, a stop
+// for Noam after the last failed attempt, and a daily spend ceiling that pauses the factory.
+const fs = require('fs');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+const { toArgv } = require('./settings');
+const { loadContract, covers } = require('./contract');
+const { Plan } = require('./plan');
+const { now } = require('./store');
+
+// Builders keep the current default agent (plan decision). The brief is passed as the prompt.
+const DEFAULT_BUILDER = { name: 'claude', argv: ['claude', '-p', '--permission-mode', 'acceptEdits', '{brief}'] };
+
+const git = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || '').trim()}`);
+    return r.stdout.trim();
+};
+const overlaps = (a, b) => a.some(x => b.some(y => covers(x, y) || covers(y, x)));
+const readJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+
+class Dispatcher {
+    constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000 }) {
+        Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs });
+        this.limits = settings.limits;
+        this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+        this.children = new Map();
+    }
+    db() { return this.store.db; }
+    running() { return this.db().prepare("SELECT * FROM runs WHERE project=? AND status='building' ORDER BY id").all(this.project); }
+    runs(task) { return this.db().prepare('SELECT * FROM runs WHERE project=? AND task=? ORDER BY id').all(this.project, task); }
+    spentToday() {
+        const midnight = new Date(this.clock()); midnight.setHours(0, 0, 0, 0);
+        return this.db().prepare('SELECT COALESCE(SUM(spend),0) s FROM runs WHERE project=? AND started_at>=?').get(this.project, midnight.toISOString()).s;
+    }
+    stopped(task) {
+        return !!this.db().prepare("SELECT 1 FROM questions WHERE project=? AND task=? AND safety=1 AND status='open'").get(this.project, task);
+    }
+    // Tasks a builder may take now, in plan order.
+    candidates({ ignoreBackoff = false } = {}) {
+        const busy = new Set(this.running().map(r => r.task));
+        return this.plan.ready().filter(t => {
+            if (busy.has(t.id) || this.stopped(t.id) || !loadContract(this.store, this.project, t.id)) return false;
+            // Design gate: a screen task waits for Noam's mockup pick.
+            if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
+            const runs = this.runs(t.id);
+            if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
+            if (runs.length >= this.limits.attempts) return false;
+            const last = runs[runs.length - 1];
+            if (last && last.ended_at && !ignoreBackoff) {
+                const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
+                if (Date.parse(last.ended_at) + wait > this.clock()) return false;
+            }
+            return true;
+        });
+    }
+    pick() {
+        if (this.spentToday() >= this.limits.spendPerDayUsd) {
+            this.store.ask(this.project, '', 'daily-ceiling', `Daily usage limit reached for ${this.project} (about $${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd} by the CLIs' own estimate). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
+            return [];
+        }
+        const running = this.running();
+        let room = this.limits.builders - running.length;
+        const taken = running.map(r => loadContract(this.store, this.project, r.task)?.touches || []);
+        // A task that does not say what it touches cannot be proven independent: it runs alone.
+        if (taken.some(t => !t.length)) return [];
+        const chosen = [];
+        for (const t of this.candidates()) {
+            if (room <= 0) break;
+            const touches = loadContract(this.store, this.project, t.id).touches || [];
+            if (!touches.length) { if (!running.length && !chosen.length) chosen.push(t.id); break; }
+            if (taken.some(other => overlaps(touches, other))) continue;
+            chosen.push(t.id); taken.push(touches); room--;
+        }
+        return chosen;
+    }
+    brief(task, contract) {
+        return [
+            `You are a builder in the Watchpost AI Work Factory, working on ${this.project}, task ${task}.`,
+            `Work only on this task, in this folder (a private copy on its own branch). Save (git commit) your work when done.`,
+            '', this.plan.section(task) || `${task}: ${contract.title}`, '',
+            `When you are done, the factory runs these checks on a fresh copy (you cannot see or change them): ${contract.done.map(d => d.name).join(', ')}.`,
+            `Never edit these paths, or the task is rejected: ${contract.protected.join(', ')}.`,
+            `Expected to change: ${contract.touches.join(', ') || '(not stated)'}.`,
+            `Record progress in the JSON file named by FACTORY_PROGRESS: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
+            ...this.lessons(task),
+        ].join('\n');
+    }
+    // A retry learns from the attempts before it: why each was stopped or rejected (failure messages only; the
+    // hidden checks themselves stay hidden).
+    lessons(task) {
+        const earlier = this.runs(task).filter(r => r.error);
+        if (!earlier.length) return [];
+        return ['', `This is attempt ${earlier.length + 1}. Earlier attempts were not accepted:`,
+            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), 'Fix exactly these problems.'];
+    }
+    start(task) {
+        const contract = loadContract(this.store, this.project, task);
+        // Only on the signed-in CLI account, never paid credits: ask the agent's CLI first, with the agent's own
+        // clean environment. Not signed in, or cannot tell: the agent is not started and Noam is asked.
+        const signin = require('./signin').signedIn(this.builder.argv, require('./agent-env').agentEnv({}, { allow: this.settings.agentEnv || [] }));
+        if (!signin.ok) {
+            this.store.ask(this.project, task, 'signin', `${task} was not started: ${signin.detail}. Sign the CLI in to your account, then retry.`, { safety: true });
+            this.store.event(this.project, task, 'signin-refused', `${this.builder.name}: ${signin.detail}`);
+            this.plan.setStatus(task, 'paused');
+            return null;
+        }
+        const attempt = this.runs(task).length + 1;
+        const branch = `factory/${task.toLowerCase()}-a${attempt}`;
+        const copy = path.join(this.repo, '.worktrees', `factory-${task.toLowerCase()}-a${attempt}`);
+        if (spawnSync('git', ['check-ignore', '-q', '.worktrees/x'], { cwd: this.repo }).status !== 0) throw new Error('.worktrees/ is not ignored by git');
+        // Start from the newest main line, so a task sees everything joined before it (its finished dependencies
+        // above all). Found in the bigger real-agent trial: a dependent task started from the plan-time version and
+        // its first attempt could not find what its dependencies had built.
+        const tip = git(this.repo, 'rev-parse', 'HEAD');
+        const startFrom = spawnSync('git', ['merge-base', '--is-ancestor', contract.base, tip], { cwd: this.repo }).status === 0 ? tip : contract.base;
+        git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
+        const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
+            .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
+        const runDir = path.join(this.store.projectDir(this.project), 'runs', String(id));
+        fs.mkdirSync(runDir, { recursive: true });
+        const brief = this.brief(task, contract);
+        fs.writeFileSync(path.join(runDir, 'brief.md'), brief);
+        fs.writeFileSync(path.join(runDir, 'progress.json'), '{}');
+        // A clean environment: the agents never inherit the session that started the factory (agent-env.js).
+        const env = require('./agent-env').agentEnv({ FACTORY_TASK: task, FACTORY_ATTEMPT: String(attempt), FACTORY_COPY: copy, FACTORY_PROJECT: this.project,
+            FACTORY_BRIEF: path.join(runDir, 'brief.md'), FACTORY_PROGRESS: path.join(runDir, 'progress.json'), FACTORY_SOURCE_REPO: this.repo,
+            FACTORY_TOUCHES: (contract.touches || []).join('\n') }, { allow: this.settings.agentEnv || [] });
+        if (this.settings.setup) {
+            const s = toArgv(this.settings.setup);
+            const r = spawnSync(s[0], s.slice(1), { cwd: copy, env, encoding: 'utf8', timeout: 10 * 60 * 1000 });
+            if (r.status !== 0) { this.finish(id, 'failed', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
+        }
+        const argv = toArgv(this.builder.argv).map(a => a.replace('{brief}', brief).replace('{task}', task).replace('{copy}', copy).replace('{runDir}', runDir));
+        const log = fs.openSync(path.join(runDir, 'builder.log'), 'a');
+        const child = spawn(argv[0], argv.slice(1), { cwd: copy, env, detached: true, stdio: ['ignore', log, log] });
+        fs.closeSync(log);
+        const entry = { child, exit: undefined };
+        child.on('exit', (code, signal) => { entry.exit = code === null ? `signal ${signal}` : code; });
+        child.on('error', e => { entry.exit = `could not start: ${e.message}`; });
+        this.children.set(Number(id), entry);
+        this.db().prepare('UPDATE runs SET pid=?, signin=?, base=? WHERE id=?').run(child.pid || null, signin.source, startFrom, id);
+        this.store.event(this.project, task, 'signin', `builder ${this.builder.name}: ${signin.source}`);
+        this.plan.setStatus(task, 'in_progress');
+        this.store.event(this.project, task, 'started', `run ${id}, attempt ${attempt}, builder ${this.builder.name}, copy ${path.relative(this.repo, copy)}`);
+        return Number(id);
+    }
+    runDir(run) { return path.join(this.store.projectDir(this.project), 'runs', String(run.id)); }
+    kill(run) {
+        if (!run.pid) return;
+        try { process.kill(-run.pid, 'SIGTERM'); } catch { return; }
+        const deadline = Date.now() + this.killGraceMs;
+        while (Date.now() < deadline) { try { process.kill(-run.pid, 0); } catch { return; } spawnSync('sleep', ['0.1']); }
+        try { process.kill(-run.pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    finish(id, status, error = '') {
+        const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(id);
+        const seconds = (this.clock() - Date.parse(run.started_at)) / 1000;
+        let head = null;
+        try { head = git(run.copy, 'rev-parse', 'HEAD'); } catch { /* copy gone */ }
+        this.db().prepare('UPDATE runs SET status=?, error=?, ended_at=?, seconds=?, head=? WHERE id=?')
+            .run(status, error, new Date(this.clock()).toISOString(), seconds, head, id);
+        this.store.event(this.project, run.task, status, error);
+        // Real cost: what the builder itself reported (claude -p --output-format json prints total_cost_usd).
+        const roles = require('./roles');
+        let reported = 0;
+        try { reported = roles.costFromOutput(fs.readFileSync(path.join(this.runDir(run), 'builder.log'), 'utf8')); } catch { /* no log */ }
+        const spend = Math.max(run.spend || 0, reported);
+        if (spend !== run.spend) this.db().prepare('UPDATE runs SET spend=? WHERE id=?').run(spend, id);
+        roles.recordCost(this.store, { project: this.project, task: run.task, run: id, role: 'builder', agent: run.builder, usd: spend });
+        if (status === 'built') {
+            this.db().prepare('UPDATE runs SET claimed_done=1 WHERE id=?').run(id);
+            this.plan.setStatus(run.task, 'review');
+            return;
+        }
+        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck'].includes(r.status)).length;
+        const safety = status === 'over-time' || status === 'over-spend';
+        if (safety || failures >= this.limits.attempts) {
+            const why = safety ? error : `${failures} failed attempts; last: ${error}`;
+            this.store.ask(this.project, run.task, safety ? status : 'attempts', `${run.task} stopped: ${why}. Retry, change the task, or drop it?`, { safety: true });
+            this.plan.setStatus(run.task, 'paused');
+        } else {
+            this.plan.setStatus(run.task, 'planned');
+        }
+    }
+    stop(run, status, why) {
+        this.kill(run);
+        this.finish(run.id, status, why);
+    }
+    // One watchdog pass over every running builder.
+    tick() {
+        const t = this.clock();
+        for (const run of this.running()) {
+            const dir = this.runDir(run);
+            const progress = readJson(path.join(dir, 'progress.json'));
+            const spend = Number(progress.spentUsd) || 0;
+            if (spend !== run.spend) this.db().prepare('UPDATE runs SET spend=? WHERE id=?').run(spend, run.id);
+            const entry = this.children.get(run.id);
+            let alive = entry ? entry.exit === undefined : false;
+            if (!entry && run.pid) { try { process.kill(run.pid, 0); alive = true; } catch { alive = false; } }
+            if (!alive) {
+                const exit = entry ? entry.exit : 'lost (factory restarted while it ran)';
+                if (exit === 0 && progress.done) this.finish(run.id, 'built');
+                else this.finish(run.id, 'failed', exit === 0 ? 'builder ended without saying done' : `builder ended: exit ${exit}`);
+                continue;
+            }
+            const elapsed = (t - Date.parse(run.started_at)) / 1000;
+            if (elapsed > this.limits.minutesPerTask * 60) { this.stop(run, 'over-time', `over its time limit (${this.limits.minutesPerTask} min)`); continue; }
+            if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
+            let lastCommit = 0;
+            try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
+            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit);
+            if (t - last > this.limits.stallMinutes * 60 * 1000) {
+                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${this.limits.stallMinutes} min)`);
+            }
+        }
+    }
+    // One step: watchdogs, then start what may start. Returns the ids of runs started.
+    step() {
+        this.tick();
+        return this.pick().map(task => this.start(task)).filter(id => id !== null);
+    }
+    async drain({ everyMs = 1000, maxMs = 30 * 60 * 1000 } = {}) {
+        const until = Date.now() + maxMs;
+        for (;;) {
+            this.step();
+            if (!this.running().length && !this.pick().length) return;
+            if (Date.now() > until) throw new Error('drain timed out');
+            await new Promise(r => setTimeout(r, everyMs));
+        }
+    }
+    close() { this.plan.close(); }
+}
+
+module.exports = { Dispatcher, DEFAULT_BUILDER, overlaps };

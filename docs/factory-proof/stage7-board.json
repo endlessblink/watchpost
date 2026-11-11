@@ -1,0 +1,40 @@
+{
+    "proof": "factory stage 7: Noam can see the state of both projects in one place, with the plan numbers",
+    "at": "2026-11-11T14:21:00+02:00",
+    "how": "Private Watchpost from the factory branch (port 6123, own home folder), WATCHPOST_FACTORY_HOME = the factory records written by the two stage 6 trials; /factory opened headless in the app's own browser at desktop and phone (375 px) width.",
+    "design": "Mockup A, picked by Noam on 11.11 (docs/mockups/factory-board-a.html)",
+    "projectsShown": ["jellyfin-worker", "watchpost"],
+    "perProject": {
+        "jellyfin-worker": {
+            "live": "504d85c",
+            "waitingForYou": 0,
+            "beingBuilt": 0,
+            "beingChecked": 0,
+            "liveToday": ["Plain sizes helper (bytes to \"1.5 GB\") — live 14:15, no touch"]
+        },
+        "watchpost": {
+            "live": "859b1ac",
+            "waitingForYou": 0,
+            "beingBuilt": 0,
+            "beingChecked": 0,
+            "liveToday": ["Plain duration helper (seconds to \"1 min 30 s\") — live 14:14, no touch"]
+        }
+    },
+    "numbersSentence": "Last 7 days: 100% of finished tasks went live with no touch from you (2 finished). The checker caught 0% false \"done\" (2 claims). 0 releases were undone by themselves. A task cost $0.00 and took 0.2 min on average. You were asked 0 questions a day.",
+    "numbersCovered": [
+        "share live with no touch",
+        "false done rate",
+        "releases undone",
+        "cost per task",
+        "time per task",
+        "questions per day"
+    ],
+    "phoneWidth": { "width": 375, "sideScroll": false },
+    "questionsBatched": "All open questions of a project are listed together in its first column, safety stops shown as stops; answering records the answer only (tests/unit/factory-board.test.js).",
+    "honestNotes": [
+        "Cost shows $0.00 because the trial builder was a local model; cloud builders report their cost in the progress file.",
+        "The six numbers here come from two trial tasks; they become meaningful with real use.",
+        "The board is on the factory branch, not yet on the live Watchpost."
+    ],
+    "passed": true
+}

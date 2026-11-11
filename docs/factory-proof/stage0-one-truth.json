@@ -1,0 +1,255 @@
+{
+  "proof": "factory stage 0: one task changed in the plan shows the same everywhere",
+  "at": "2026-11-11T12:19:39.344Z",
+  "source": "MASTER_PLAN.md",
+  "checkout": "/media/endlessblink/data/my-projects/ai-development/devops/watchpost/.worktrees/factory",
+  "passed": true,
+  "steps": [
+    {
+      "what": "new task added through the task API",
+      "views": {
+        "plan": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "planned",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "status changed through the plan route (/api/task/:id/status)",
+      "views": {
+        "plan": {
+          "status": "in_progress",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "in_progress",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "in_progress",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "in_progress",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "in_progress",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "status changed through the engine route (/api/tasks/:id/close)",
+      "views": {
+        "plan": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "done",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "status changed by editing the plan file by hand",
+      "views": {
+        "plan": {
+          "status": "review",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "review",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "review",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "review",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "review",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "prerequisite done and task back to planned: it must appear as ready",
+      "views": {
+        "plan": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": true,
+          "expected": true
+        },
+        "graph": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "planned",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "closed through the older close route (/api/beads/close/:id), which used the removed bd store",
+      "views": {
+        "plan": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "done",
+          "found": true
+        }
+      },
+      "problems": []
+    }
+  ]
+}

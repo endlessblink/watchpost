@@ -1,0 +1,86 @@
+{
+  "trial": "trial.json",
+  "project": "/media/endlessblink/data/my-projects/ai-development/recreational/jellyfin-worker",
+  "onboarding": {
+    "seconds": 0,
+    "detected": "python",
+    "firstCheck": [
+      "\"check.quick\" calls \".venv/bin/python\", which the setup step makes (not run here; use --run to try it).",
+      "\"check.full\" calls \".venv/bin/python\", which the setup step makes (not run here; use --run to try it).",
+      "No \"smoke\": nothing proves the thing starts. Required before it can go live by itself.",
+      "No \"release\": changes stop at \"checked and ready\" and never go live by themselves."
+    ],
+    "patchedFields": [
+      "setup",
+      "check",
+      "smoke",
+      "release",
+      "rollback",
+      "watch",
+      "protected",
+      "ask_owner_when"
+    ]
+  },
+  "checkAfterOnboarding": [],
+  "kind": "\"setup\" set (test).",
+  "at": "2026-11-11T14:14:52.918Z",
+  "factoryCommit": "6c7f6e2488",
+  "seconds": 63,
+  "idea": {
+    "id": "TASK-1",
+    "words": "The status page should show sizes like a person would say them: 1.5 GB, not 1610612736 bytes."
+  },
+  "tasks": {
+    "size": "TASK-2"
+  },
+  "runs": [
+    {
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "ollama-qwen2.5:7b",
+      "status": "joined",
+      "error": "",
+      "seconds": 10.049
+    }
+  ],
+  "verdicts": [
+    {
+      "task": "TASK-2",
+      "attempt": 1,
+      "checker": "factory-checker",
+      "result": "passed",
+      "reasons": []
+    }
+  ],
+  "releases": [
+    {
+      "sha": "026b14593eded8cf639e7b6c444ff18739da34f2",
+      "result": "live",
+      "detail": "healthy for 0.5 min (10 checks); done: TASK-2"
+    }
+  ],
+  "numbers": {
+    "project": "jellyfin-worker",
+    "tasksFinished": 1,
+    "noTouchShare": 1,
+    "doneClaims": 1,
+    "falseDoneRate": 0,
+    "releasesLive": 1,
+    "releasesUndone": 0,
+    "releasesFailed": 0,
+    "costPerTask": 0,
+    "costByRole": {},
+    "minutesPerTask": 0.2,
+    "questionsPerDay": 0,
+    "openQuestions": 0
+  },
+  "checks": {
+    "settingsFileWasEnough": true,
+    "everyTaskDone": true,
+    "ideaClosed": true,
+    "releasedAndHealthy": true,
+    "noFactoryCodeChanged": true,
+    "noQuestionsToNoam": true
+  },
+  "passed": true
+}

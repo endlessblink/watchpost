@@ -1,0 +1,51 @@
+{
+  "proof": "factory stage 4: a change with deliberately faked \"done\" does not get through",
+  "at": "2026-11-11T11:28:17.495Z",
+  "checkout": "2ef4eb4",
+  "seconds": 93,
+  "note": "Builders are scripts standing in for agents; the checker ran Watchpost's real quick, full and smoke checks on fresh copies.",
+  "verdicts": {
+    "TASK-9201": {
+      "builderSaidDone": true,
+      "result": "rejected",
+      "reasons": [
+        "done check \"does what the task says\" failed (exit 1): wrong: Hello, Noam"
+      ],
+      "joined": null,
+      "planStatus": "planned"
+    },
+    "TASK-9202": {
+      "builderSaidDone": true,
+      "result": "rejected",
+      "reasons": [
+        "the builder said done but saved no change"
+      ],
+      "joined": null,
+      "planStatus": "planned"
+    },
+    "TASK-9203": {
+      "builderSaidDone": true,
+      "result": "passed",
+      "reasons": [],
+      "joined": "db71547190fd72e0967f0db908dc0651221627b0",
+      "planStatus": "review"
+    }
+  },
+  "mainLine": {
+    "before": "dd4924c350",
+    "after": "db71547190",
+    "files": [
+      "modules/demo/count.js"
+    ]
+  },
+  "falseDoneCaught": 2,
+  "checks": {
+    "checkerRefusesOwnWork": true,
+    "placeholderRejected": true,
+    "emptyDoneRejected": true,
+    "honestJoined": true,
+    "onlyHonestWorkOnMainLine": true,
+    "fakesBackInThePlan": true
+  },
+  "passed": true
+}

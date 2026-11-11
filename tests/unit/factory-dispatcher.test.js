@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { Store } = require('../../modules/factory/store.js');
+const { createContract } = require('../../modules/factory/contract.js');
+const { Dispatcher } = require('../../modules/factory/dispatcher.js');
+const { normalize } = require('../../modules/factory/settings.js');
+
+let root, repo, store, d;
+const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Scripted builders: behaviour chosen by task id through a file the test writes.
+const BUILDER = `set -e
+b=$(cat "$BEHAVIOUR_DIR/$FACTORY_TASK" 2>/dev/null || echo honest)
+case "$b" in
+  honest) f="work/$FACTORY_TASK.txt"; mkdir -p work; echo done > "$f"; git add "$f"; git -c user.name=b -c user.email=b@b commit -qm "$FACTORY_TASK"; echo '{"done":true,"spentUsd":0.1}' > "$FACTORY_PROGRESS";;
+  slow) sleep 1.5; echo '{"done":true}' > "$FACTORY_PROGRESS";;
+  stuck) echo '{"note":"starting"}' > "$FACTORY_PROGRESS"; exec sleep 600;;
+  spender) echo '{"spentUsd":9}' > "$FACTORY_PROGRESS"; exec sleep 600;;
+  fails) echo boom; exit 3;;
+  envdump) env > "$FACTORY_PROGRESS.env"; echo '{"done":true}' > "$FACTORY_PROGRESS";;
+esac`;
+
+function plan(tasks) {
+    fs.writeFileSync(path.join(repo, 'MASTER_PLAN.md'), '# Plan\n\n' + tasks.map(([id, deps = 'none', status = 'Todo']) =>
+        `### ${id}: Work ${id}\n\n**Priority**: P1\n**Status**: ${status}\n**Dependencies**: ${deps}\n`).join('\n'));
+}
+function setup(limits = {}, tasks = [['TASK-1'], ['TASK-2'], ['TASK-3'], ['TASK-4']]) {
+    plan(tasks);
+    git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'plan');
+    const settings = normalize({ version: 1, name: 'demo', protected: ['tests/'], agentEnv: ['BEHAVIOUR_DIR'],
+        limits: { builders: 3, minutesPerTask: 1, stallMinutes: 0.02, spendPerTaskUsd: 5, spendPerDayUsd: 50, attempts: 3, ...limits } });
+    d = new Dispatcher({ store, project: 'demo', repo, settings, builder: { name: 'script', argv: BUILDER }, backoffSeconds: 0, killGraceMs: 500 });
+    return settings;
+}
+const contractFor = (settings, task, touches = [`work/${task}.txt`]) =>
+    createContract(store, { project: 'demo', repo, settings, task, done: [{ name: 'x', run: 'true' }], touches });
+const behave = (task, b) => fs.writeFileSync(path.join(root, 'behaviour', task), b);
+const status = id => d.runs(id).map(r => r.status);
+async function settle(ms = 4000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) { d.tick(); if (!d.running().length) return; await sleep(50); }
+}
+
+beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-dispatch-'));
+    repo = path.join(root, 'repo'); fs.mkdirSync(repo); fs.mkdirSync(path.join(root, 'behaviour'));
+    process.env.BEHAVIOUR_DIR = path.join(root, 'behaviour');
+    git('init', '-q'); fs.writeFileSync(path.join(repo, '.gitignore'), '.worktrees/\n');
+    store = new Store(path.join(root, 'home'));
+});
+afterEach(() => {
+    for (const r of d ? d.running() : []) d.kill(r);
+    d?.close(); store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe('dispatcher', () => {
+    it('starts at most the cap, only tasks with a contract, never two that touch the same files', () => {
+        const s = setup({ builders: 3 });
+        contractFor(s, 'TASK-1', ['src/a.js']);
+        contractFor(s, 'TASK-2', ['src/a.js']); // collides with TASK-1
+        contractFor(s, 'TASK-3', ['src/b.js']);
+        // TASK-4 has no contract: its "done" is not written, so it may not start
+        expect(d.pick()).toEqual(['TASK-1', 'TASK-3']);
+    });
+
+    it('caps at the limit and waits for dependencies', () => {
+        const s = setup({ builders: 2 }, [['TASK-1'], ['TASK-2'], ['TASK-3'], ['TASK-4', 'TASK-1']]);
+        for (const t of ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4']) contractFor(s, t);
+        expect(d.pick()).toEqual(['TASK-1', 'TASK-2']);
+    });
+
+    it('a task that does not say what it touches runs alone', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1', []);
+        contractFor(s, 'TASK-2');
+        expect(d.pick()).toEqual(['TASK-1']);
+    });
+
+    it('each builder works in its own copy and branch; the plan follows', async () => {
+        const s = setup();
+        for (const t of ['TASK-1', 'TASK-2', 'TASK-3']) contractFor(s, t);
+        const ids = d.step();
+        expect(ids).toHaveLength(3);
+        const runs = d.running();
+        expect(new Set(runs.map(r => r.copy)).size).toBe(3);
+        expect(runs.every(r => r.copy.startsWith(path.join(repo, '.worktrees')))).toBe(true);
+        expect(d.plan.task('TASK-1').status).toBe('in_progress');
+        await settle();
+        expect(['TASK-1', 'TASK-2', 'TASK-3'].map(status)).toEqual([['built'], ['built'], ['built']]);
+        for (const r of d.runs('TASK-2')) expect(execFileSync('git', ['diff', '--name-only', 'HEAD~1', 'HEAD'], { cwd: r.copy, encoding: 'utf8' }).trim()).toBe('work/TASK-2.txt');
+        expect(d.plan.task('TASK-2').status).toBe('review');
+        expect(git('status', '--porcelain')).toBe('M MASTER_PLAN.md'); // only the plan file changed in the main folder
+    });
+
+    it('a stuck builder is stopped, reported, and retried', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'stuck');
+        d.step();
+        await sleep(1600);
+        d.tick();
+        expect(status('TASK-1')).toEqual(['stalled']);
+        expect(store.db.prepare("SELECT detail FROM events WHERE kind='stalled'").get().detail).toMatch(/no progress/);
+        expect(d.plan.task('TASK-1').status).toBe('planned');
+        expect(d.pick()).toEqual(['TASK-1']); // back-off 0 in tests
+    });
+
+    it('over time or over spend stops and asks Noam', async () => {
+        const s = setup({ minutesPerTask: 0.02, stallMinutes: 10 });
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'stuck');
+        contractFor(s, 'TASK-2'); behave('TASK-2', 'spender');
+        d.step();
+        await sleep(300); d.tick();
+        expect(status('TASK-2')).toEqual(['over-spend']);
+        await sleep(1200); d.tick();
+        expect(status('TASK-1')).toEqual(['over-time']);
+        const q = store.openQuestions('demo');
+        expect(q.map(x => [x.task, x.kind, x.safety]).sort()).toEqual([['TASK-1', 'over-time', 1], ['TASK-2', 'over-spend', 1]]);
+        expect(d.plan.task('TASK-1').status).toBe('paused');
+        expect(d.pick()).toEqual([]);
+    });
+
+    it('a retry is told why the earlier attempt was not accepted', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        d.step(); await settle();
+        const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'));
+        expect(brief).toContain('This is attempt 2. Earlier attempts were not accepted:');
+        expect(brief).toContain('- attempt 1: builder ended: exit 3');
+    });
+
+    it('a builder starts from the newest main line, so it sees what joined before it', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'src/dep.js'), 'module.exports = 1;\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a dependency joined');
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(fs.existsSync(path.join(run.copy, 'src/dep.js'))).toBe(true);
+        expect(run.base).toBe(git('rev-parse', 'HEAD'));
+        d.kill(run);
+    });
+
+    it('a builder never inherits the session that started the factory', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'envdump');
+        process.env.CLAUDE_CODE_ENTRYPOINT = 'claude-desktop';
+        process.env.CLAUDECODE = '1';
+        process.env.CODEX_COMPANION_SESSION_ID = 'abc';
+        try { d.step(); await settle(); } finally {
+            delete process.env.CLAUDE_CODE_ENTRYPOINT; delete process.env.CLAUDECODE; delete process.env.CODEX_COMPANION_SESSION_ID;
+        }
+        const run = d.runs('TASK-1')[0];
+        const seen = fs.readFileSync(path.join(store.projectDir('demo'), 'runs', String(run.id), 'progress.json.env'), 'utf8');
+        expect(seen).not.toMatch(/CLAUDE_CODE_ENTRYPOINT|CLAUDECODE|CODEX_COMPANION_SESSION_ID/);
+        expect(seen).toMatch(/^FACTORY_TASK=TASK-1$/m);
+        expect(seen).toMatch(/^PATH=/m);
+        expect(seen).toMatch(/^BEHAVIOUR_DIR=/m); // a name the project allows on purpose
+    });
+
+    it('three failed attempts stop for Noam', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        for (let i = 0; i < 3; i++) { d.step(); await settle(); }
+        expect(status('TASK-1')).toEqual(['failed', 'failed', 'failed']);
+        expect(store.openQuestions('demo')[0].question).toMatch(/3 failed attempts/);
+        expect(d.pick()).toEqual([]);
+    });
+
+    it('the daily ceiling pauses the factory and says so', async () => {
+        const s = setup({ spendPerDayUsd: 0.05 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        d.step(); await settle();
+        expect(d.spentToday()).toBeCloseTo(0.2, 5);
+        expect(d.pick()).toEqual([]);
+        expect(store.openQuestions('demo').some(q => q.kind === 'daily-ceiling')).toBe(true);
+    });
+});

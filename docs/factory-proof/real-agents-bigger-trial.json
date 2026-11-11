@@ -1,0 +1,345 @@
+{
+  "trial": "bigger real-agent trial: one idea, four tasks, up to three builders at once (Noam yes 11.11, checked in session local_b3b89bcb)",
+  "at": "2026-11-11T16:02:43.573Z",
+  "checkout": "dc78293",
+  "totalSeconds": 282,
+  "idea": {
+    "id": "TASK-1",
+    "words": "Give the text toolkit a \"card\" for any title: a web-safe slug, the word count, and the title in Title Case, all in one call."
+  },
+  "tasks": {
+    "slug": "TASK-2",
+    "words": "TASK-3",
+    "title": "TASK-4",
+    "card": "TASK-5"
+  },
+  "perTask": {
+    "slug": {
+      "id": "TASK-2",
+      "attempts": 1,
+      "final": "joined",
+      "seconds": 29,
+      "builderUsage": 0.2754,
+      "signin": [
+        "claude.ai (firstParty, max)"
+      ],
+      "verdicts": [
+        "codex: passed"
+      ]
+    },
+    "words": {
+      "id": "TASK-3",
+      "attempts": 1,
+      "final": "joined",
+      "seconds": 67,
+      "builderUsage": 0.2866,
+      "signin": [
+        "claude.ai (firstParty, max)"
+      ],
+      "verdicts": [
+        "codex: passed"
+      ]
+    },
+    "title": {
+      "id": "TASK-4",
+      "attempts": 1,
+      "final": "joined",
+      "seconds": 28,
+      "builderUsage": 0.2656,
+      "signin": [
+        "claude.ai (firstParty, max)"
+      ],
+      "verdicts": [
+        "codex: passed"
+      ]
+    },
+    "card": {
+      "id": "TASK-5",
+      "attempts": 2,
+      "final": "joined",
+      "seconds": 55,
+      "builderUsage": 0.5521,
+      "signin": [
+        "claude.ai (firstParty, max)"
+      ],
+      "verdicts": [
+        "codex: rejected — done check \"does what the task says\" failed (exit 1): Error: Cannot find module './slug'",
+        "codex: passed"
+      ]
+    }
+  },
+  "usage": {
+    "totalEstimateUsd": 1.3797,
+    "byRole": {
+      "builder": 1.38
+    },
+    "note": "Claude usage is its own estimate on the signed-in plan, not money charged; Codex reports tokens only"
+  },
+  "codexTokens": [
+    "34,076",
+    "34,127",
+    "34,084",
+    "34,160"
+  ],
+  "runs": [
+    {
+      "id": 1,
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "joined",
+      "error": "",
+      "started_at": "2026-11-11T15:58:02.994Z",
+      "ended_at": "2026-11-11T15:58:32.243Z",
+      "seconds": 29.245,
+      "spend": 0.2754332,
+      "signin": "claude.ai (firstParty, max)"
+    },
+    {
+      "id": 2,
+      "task": "TASK-3",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "joined",
+      "error": "",
+      "started_at": "2026-11-11T15:58:03.426Z",
+      "ended_at": "2026-11-11T15:59:10.442Z",
+      "seconds": 67.013,
+      "spend": 0.28657560000000004,
+      "signin": "claude.ai (firstParty, max)"
+    },
+    {
+      "id": 3,
+      "task": "TASK-4",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "joined",
+      "error": "",
+      "started_at": "2026-11-11T15:58:03.981Z",
+      "ended_at": "2026-11-11T15:58:32.252Z",
+      "seconds": 28.268,
+      "spend": 0.2655852,
+      "signin": "claude.ai (firstParty, max)"
+    },
+    {
+      "id": 4,
+      "task": "TASK-5",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "rejected",
+      "error": "done check \"does what the task says\" failed (exit 1): Error: Cannot find module './slug'",
+      "started_at": "2026-11-11T15:59:28.763Z",
+      "ended_at": "2026-11-11T15:59:55.295Z",
+      "seconds": 26.529,
+      "spend": 0.2721072,
+      "signin": "claude.ai (firstParty, max)"
+    },
+    {
+      "id": 5,
+      "task": "TASK-5",
+      "attempt": 2,
+      "builder": "claude",
+      "status": "joined",
+      "error": "",
+      "started_at": "2026-11-11T16:01:55.676Z",
+      "ended_at": "2026-11-11T16:02:24.248Z",
+      "seconds": 28.569,
+      "spend": 0.27995619999999993,
+      "signin": "claude.ai (firstParty, max)"
+    }
+  ],
+  "verdicts": [
+    {
+      "run": 1,
+      "checker": "codex",
+      "result": "passed",
+      "reasons": []
+    },
+    {
+      "run": 3,
+      "checker": "codex",
+      "result": "passed",
+      "reasons": []
+    },
+    {
+      "run": 2,
+      "checker": "codex",
+      "result": "passed",
+      "reasons": []
+    },
+    {
+      "run": 4,
+      "checker": "codex",
+      "result": "rejected",
+      "reasons": [
+        "done check \"does what the task says\" failed (exit 1): Error: Cannot find module './slug'"
+      ]
+    },
+    {
+      "run": 5,
+      "checker": "codex",
+      "result": "passed",
+      "reasons": []
+    }
+  ],
+  "questions": [],
+  "events": [
+    {
+      "task": "TASK-2",
+      "kind": "signin",
+      "detail": "builder claude: claude.ai (firstParty, max)",
+      "at": "2026-11-11T15:58:03.416Z"
+    },
+    {
+      "task": "TASK-3",
+      "kind": "signin",
+      "detail": "builder claude: claude.ai (firstParty, max)",
+      "at": "2026-11-11T15:58:03.957Z"
+    },
+    {
+      "task": "TASK-4",
+      "kind": "signin",
+      "detail": "builder claude: claude.ai (firstParty, max)",
+      "at": "2026-11-11T15:58:04.859Z"
+    },
+    {
+      "task": "TASK-2",
+      "kind": "signin",
+      "detail": "judge codex: Logged in using ChatGPT",
+      "at": "2026-11-11T15:58:33.756Z"
+    },
+    {
+      "task": "TASK-2",
+      "kind": "judge",
+      "detail": "codex said PASS. Answer: PASS || Last output: hook: Stop Completed / hook: Stop Completed / tokens used / 34,076",
+      "at": "2026-11-11T15:58:48.734Z"
+    },
+    {
+      "task": "TASK-2",
+      "kind": "joined",
+      "detail": "661bb389b8e617c716bb23ad91897773566c6a84",
+      "at": "2026-11-11T15:58:49.739Z"
+    },
+    {
+      "task": "TASK-4",
+      "kind": "signin",
+      "detail": "judge codex: Logged in using ChatGPT",
+      "at": "2026-11-11T15:58:51.395Z"
+    },
+    {
+      "task": "TASK-4",
+      "kind": "judge",
+      "detail": "codex said PASS. Answer: PASS || Last output: hook: Stop Completed / hook: Stop Completed / tokens used / 34,127",
+      "at": "2026-11-11T15:59:08.526Z"
+    },
+    {
+      "task": "TASK-4",
+      "kind": "joined",
+      "detail": "483dd70d4b41579ba29307bca5a9d1b244c921db",
+      "at": "2026-11-11T15:59:09.432Z"
+    },
+    {
+      "task": "TASK-3",
+      "kind": "signin",
+      "detail": "judge codex: Logged in using ChatGPT",
+      "at": "2026-11-11T15:59:11.650Z"
+    },
+    {
+      "task": "TASK-3",
+      "kind": "judge",
+      "detail": "codex said PASS. Answer: PASS || Last output: hook: Stop Completed / hook: Stop Completed / tokens used / 34,084",
+      "at": "2026-11-11T15:59:26.722Z"
+    },
+    {
+      "task": "TASK-3",
+      "kind": "joined",
+      "detail": "c17065b9b0646d9d825eb8d94d4e526ba210eef2",
+      "at": "2026-11-11T15:59:27.741Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "signin",
+      "detail": "builder claude: claude.ai (firstParty, max)",
+      "at": "2026-11-11T15:59:29.164Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "rejected",
+      "detail": "done check \"does what the task says\" failed (exit 1): Error: Cannot find module './slug'",
+      "at": "2026-11-11T15:59:56.454Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "signin",
+      "detail": "builder claude: claude.ai (firstParty, max)",
+      "at": "2026-11-11T16:01:56.101Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "signin",
+      "detail": "judge codex: Logged in using ChatGPT",
+      "at": "2026-11-11T16:02:25.564Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "judge",
+      "detail": "codex said PASS. Answer: PASS || Last output: hook: Stop Completed / hook: Stop Completed / tokens used / 34,160",
+      "at": "2026-11-11T16:02:42.501Z"
+    },
+    {
+      "task": "TASK-5",
+      "kind": "joined",
+      "detail": "d7d43907a5cf417033103ce5cb1e2f7f43a7606d",
+      "at": "2026-11-11T16:02:43.537Z"
+    }
+  ],
+  "boardNumbers": {
+    "project": "all",
+    "tasksFinished": 4,
+    "noTouchShare": 1,
+    "doneClaims": 5,
+    "falseDoneRate": 0.2,
+    "releasesLive": 0,
+    "releasesUndone": 0,
+    "releasesFailed": 0,
+    "costPerTask": 0.34,
+    "costByRole": {
+      "builder": 1.38
+    },
+    "minutesPerTask": 0.7,
+    "questionsPerDay": 0,
+    "openQuestions": 0
+  },
+  "standIns": [
+    "release, health watch and undo: not exercised (no release step on this private copy)",
+    "design step, QA and reviewer: not exercised (the tasks are code tasks, so the rule router sent none of them there)",
+    "planner: the plan was written by the planning Claude session as data"
+  ],
+  "checkOutput": [
+    "  warn    This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can.",
+    "  ok      Limits: 3 builder(s), 20 min and $2 per task, $5 per day, stop after 3 failed attempts.",
+    "  ok      Private copies (.worktrees/) are ignored by git.",
+    "  ok      Quick check ran green in 1s.",
+    "READY: the factory can run on this project.",
+    ""
+  ],
+  "runOutput": [
+    "TASK-2: passed",
+    "TASK-4: passed",
+    "TASK-3: passed",
+    "TASK-5: rejected — done check \"does what the task says\" failed (exit 1): Error: Cannot find module './slug'",
+    "TASK-5: passed",
+    ""
+  ],
+  "checks": {
+    "settingsReady": true,
+    "everyAgentOnSignIn": true,
+    "buildersRanAtOnce": true,
+    "dependentWaitedForItsTasks": true,
+    "allTasksJoined": true,
+    "ideaClosed": true,
+    "noCollision": true,
+    "usageUnderFiveDollars": true
+  },
+  "passed": true
+}
