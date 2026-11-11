@@ -29,7 +29,16 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-desk-'));
 const copy = path.join(root, 'freelance-desk');
 const sh = (cwd, ...a) => execFileSync(a[0], a.slice(1), { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
 const say = m => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
-const WORDS = 'Trial request written by the factory session (not Noam): the saved AllJobs page must keep giving every job it lists; add a check that names any job the parser stops reading.';
+// The request: a Desk plan item's own text (--item FILE), or the original trial request.
+const itemAt = process.argv.indexOf('--item');
+const WORDS = itemAt > 0 ? fs.readFileSync(process.argv[itemAt + 1], 'utf8').trim()
+    : 'Trial request written by the factory session (not Noam): the saved AllJobs page must keep giving every job it lists; add a check that names any job the parser stops reading.';
+const EVIDENCE = [
+    'Desk runs its tests with: PYTHONPATH=src /usr/bin/python3 -m unittest <module>. pytest is NOT installed, so write unittest tests and name them by module (tests.test_x).',
+    'Background: docs/investigations/2026-11-11-desk-reliability.md (root cause RC5: external sources break silently).',
+    'Saved real pages already exist under tests/fixtures/ (open_boards/, linkedin_job_*.html); Desk parsers live in src/freelance_desk/.',
+    'LinkedIn is read only from saved pages (no live fetch). No test may call the network.',
+].join('\n');
 
 (async () => {
     const t0 = Date.now();
@@ -50,8 +59,8 @@ const WORDS = 'Trial request written by the factory session (not Noam): the save
             full: 'PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_desk_parity tests.core.test_hook_inventory tests.test_open_boards' },
         protected: ['tests/', '.watchpost/'],
         ask_owner_when: [{ paths: ['desk_home/', 'systemd/', 'config/'], why: 'touches how Desk runs or its live settings' }],
-        limits: { builders: 1, minutesPerTask: 30, attempts: 2, spendPerTaskUsd: 3, spendPerDayUsd: 8 },
-        builder: { name: 'claude', argv: [CLAUDE, '-p', '--output-format', 'json', '--max-budget-usd', '1.5', '--permission-mode', 'acceptEdits', '--add-dir', '{runDir}',
+        limits: { builders: 1, minutesPerTask: 60, attempts: 2, spendPerTaskUsd: 12, spendPerDayUsd: 30 },
+        builder: { name: 'claude', argv: [CLAUDE, '-p', '--output-format', 'json', '--max-budget-usd', '6', '--permission-mode', 'acceptEdits', '--add-dir', '{runDir}',
             '--allowedTools', 'Read', 'Edit', 'Write', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(python3:*)', 'Bash(cat:*)', '--', '{brief}'] },
         checker: { name: 'codex', judge: ['codex', 'exec', '--skip-git-repo-check', '-s', 'read-only', '-o', '{answerFile}', '{prompt}'] },
         planner: { name: 'claude-planner', argv: [CLAUDE, '-p', '--output-format', 'json', '--max-budget-usd', '1.5', '--permission-mode', 'acceptEdits', '--add-dir', '{planDir}',
@@ -77,19 +86,19 @@ const WORDS = 'Trial request written by the factory session (not Noam): the save
     const ideaId = require('../modules/factory/intake').idea(store, { project: s.name, repo: copy, settings: s, words: WORDS });
     sh(copy, 'git', 'add', 'MASTER_PLAN.md'); sh(copy, 'git', 'commit', '-qm', `idea ${ideaId}`);
     say(`planning ${ideaId} (Claude plans, Codex judges)`);
-    const plan = makePlan(store, { project: s.name, repo: copy, settings: s, ideaId, words: WORDS, attempts: 2 });
+    const plan = makePlan(store, { project: s.name, repo: copy, settings: s, ideaId, words: WORDS, evidence: EVIDENCE, attempts: 3 });
     say(`plan: ${plan.result}${plan.reasons?.length ? ' — ' + plan.reasons[0].slice(0, 200) : ''}`);
     let log = [];
     if (plan.result === 'planned') {
         sh(copy, 'git', 'add', 'MASTER_PLAN.md'); sh(copy, 'git', 'commit', '-qm', `plan for ${ideaId}`);
         const f = new Factory({ store, project: s.name, repo: copy, settings: s, release: 'none' });
-        try { log = await f.drain({ everyMs: 2000, maxMs: 50 * 60 * 1000 }); } finally { f.close(); }
+        try { log = await f.drain({ everyMs: 5000, maxMs: 120 * 60 * 1000 }); } finally { f.close(); }
     }
     const db = store.db;
     const runs = db.prepare('SELECT task, attempt, builder, status, error, spend FROM runs ORDER BY id').all();
     const verdicts = db.prepare('SELECT v.result, v.reasons, r.task FROM verdicts v JOIN runs r ON r.id=v.run ORDER BY v.id').all();
     const joined = runs.filter(r => r.status === 'joined' || r.status === 'retired').length;
-    const costs = (() => { try { return db.prepare('SELECT role, agent, ROUND(SUM(usd),2) usd FROM costs GROUP BY role, agent').all(); } catch { return []; } })();
+    const costs = (() => { try { return db.prepare('SELECT role, agent, SUM(tokens) tokens, ROUND(SUM(usd),2) usdEstimate FROM costs GROUP BY role, agent').all(); } catch { return []; } })();
     const signins = db.prepare("SELECT detail FROM events WHERE kind='signin'").all().map(e => e.detail);
     const deskAfter = sh(DESK, 'git', 'log', '--format=%H', '-200');
     const checks = {

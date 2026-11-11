@@ -32,7 +32,7 @@ const runs = (run, file) => {
 function vetShape(plan, { words }) {
     const p = [];
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return ['the plan must be one JSON object'];
-    if (plan.unclear) return [];
+    if (plan.unclear && !(Array.isArray(plan.tasks) && plan.tasks.length)) return [];
     const findings = Array.isArray(plan.findings) ? plan.findings : [];
     const ids = new Set();
     for (const f of findings) {
@@ -127,6 +127,7 @@ const FORMAT = `Write the plan as JSON to the file named by FACTORY_PLAN_FILE, n
    "touches":["files it changes"],"after":["keys of tasks it needs first"],"kind":"code|screen|risky",
    "hidden":[{"path":"tests/the-check.test.js","content":"a test that FAILS on today's code and passes once the task is done"}],
    "done":[{"name":"what it proves","run":"the command that runs that test file"}],"guard":false}],
+ "assumptions":["anything you decided on your own, e.g. a missing tool and what you used instead"],
  "unclear":""}
 Rules the factory enforces (a plan that breaks one is sent back): every task quotes the request or names a finding;
 every check runs the task's own test file and must fail on today's code (set "guard": true only for a check that
@@ -164,6 +165,12 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
         let plan = null;
         try { plan = JSON.parse(fs.readFileSync(planFile, 'utf8')); } catch { /* checked below */ }
         if (!plan) { refusedWith = [`no readable plan in FACTORY_PLAN_FILE (planner exit ${r.exit})`]; store.event(project, ideaId, 'plan-refused', `attempt ${attempt}: ${refusedWith[0]}`); continue; }
+        // "unclear" stops the idea only when there is no plan; a note next to real tasks is an assumption the judge
+        // sees (11.11.2026 Desk trial: a full plan was stopped because the planner put its notes under "unclear").
+        if (plan.unclear && Array.isArray(plan.tasks) && plan.tasks.length) {
+            plan.assumptions = [...(Array.isArray(plan.assumptions) ? plan.assumptions : []), String(plan.unclear)];
+            delete plan.unclear;
+        }
         if (plan.unclear) {
             require('./intake').planTasks(store, { project, repo, settings, ideaId, unclear: String(plan.unclear) });
             return { result: 'unclear', reasons: [String(plan.unclear)] };
@@ -177,16 +184,19 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.rmSync(answer, { force: true });
             // The plan itself goes into the brief: told only where the file is, a judge may read the project's own
             // tests instead (11.11.2026 real trial: Codex judged the repo's old test, not the planned checks).
-            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}". The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for?\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nEnd your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
+            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}". The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for?\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             const j = runAgent(judge, { prompt: jp, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_ANSWER: answer, FACTORY_ROLE: 'plan-judge' } });
             if (j.refused) {
                 store.ask(project, ideaId, 'signin', `${ideaId || project}: the plan judge (${judge.name}) was not started: ${j.refused}. Sign the CLI in, then plan again.`, { safety: true });
                 return { result: 'not-started', reasons: [j.refused] };
             }
             recordCost(store, { project, task: ideaId, role: 'plan-judge', agent: judge.name, usd: costFromOutput(j.out), tokens: tokensFromOutput(j.out) });
-            const said = require('./checker').judgeVerdict(fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : j.out);
+            const review = fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : j.out;
+            const said = require('./checker').judgeVerdict(review);
             store.event(project, ideaId, 'plan-judge', `${judge.name} said ${said}`);
-            if (said !== 'PASS') reasons = [`plan judge (${judge.name}) said ${said}`];
+            // The planner gets the judge's whole review, not just its last line (11.11.2026 Desk trial: two re-plans
+            // in a row failed because the planner only ever saw a one-line reason).
+            if (said !== 'PASS') reasons = [`plan judge (${judge.name}) said ${said}`, `the judge's review: ${review.trim().slice(-4000)}`];
         }
         if (reasons.length) {
             refusedWith = reasons;

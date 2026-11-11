@@ -1,0 +1,127 @@
+{
+  "proof": "factory stage 13 step 1: Freelance Desk on the factory, private copy, no release",
+  "at": "2026-11-11T18:38:24.935Z",
+  "seconds": 74,
+  "deskHead": "92f58878e650d43c3c6c12fb638907eb695c4192",
+  "words": "16.16 Every enabled job source has a recorded sample and a contract test [P1, guard/check/watch; first filed as TASK-2190]. Guard for 5a: a contract test per source parses a recorded real page/response; sign-in state is checked before the run, not discovered by failing. Reading LinkedIn follows the `linkedin-safe-reading` rules. **Passes when**: `python3 -m pytest tests/test_source_contracts.py` passes and the number of contract tests equals the number of enabled sources in the JobFinder config (the test itself asserts this). (Desk reliability investigation 11.11.2026, docs/investigations/2026-11-11-desk-reliability.md; Noam 11.11 R-27128 'fixing them e2e reliably and structurally')",
+  "factoryCheck": [
+    {
+      "level": "ok",
+      "say": "Git project."
+    },
+    {
+      "level": "ok",
+      "say": ".watchpost/factory.json is valid."
+    },
+    {
+      "level": "ok",
+      "say": "Plan file found: MASTER_PLAN.md."
+    },
+    {
+      "level": "ok",
+      "say": "\"setup\" set (true)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.quick\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.full\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "warn",
+      "say": "No \"smoke\": nothing proves the thing starts. Required before it can go live by itself."
+    },
+    {
+      "level": "ok",
+      "say": "997 test files."
+    },
+    {
+      "level": "warn",
+      "say": "No \"release\": changes stop at \"checked and ready\" and never go live by themselves."
+    },
+    {
+      "level": "ok",
+      "say": "Protected from builders: tests/, .watchpost/."
+    },
+    {
+      "level": "warn",
+      "say": "\"protected\" should include .watchpost/factory.json itself."
+    },
+    {
+      "level": "warn",
+      "say": "This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can."
+    },
+    {
+      "level": "ok",
+      "say": "Limits: 1 builder(s), 60 min and $12 per task, $30 per day, stop after 2 failed attempts."
+    },
+    {
+      "level": "ok",
+      "say": "Private copies (.worktrees/) are ignored by git."
+    },
+    {
+      "level": "ok",
+      "say": "Quick check ran green in 0s."
+    }
+  ],
+  "savedPages": [
+    {
+      "source": "alljobs",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "source": "linkedin",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "plan": {
+    "result": "unclear",
+    "reasons": [
+      "Pytest is not installed, so the passes-when command becomes the unittest module tests.test_source_contracts. No network is allowed, so feeds with no earlier capture get shape samples marked 'shape-sample'; the owner-run recorder turns them into real recordings."
+    ]
+  },
+  "runs": [],
+  "verdicts": [],
+  "joinedOnCopy": [
+    "86068ea6 idea TASK-2164",
+    "82f96832 factory settings for the Desk trial",
+    "92f58878 Plan 8.96: the plan balance mockup Noam approved (N-10321): thin rows in the planning opening with hours so far against his own targets, one question when the week changes, a calm yes/no when a day is all job hunting, and a 'My balance' side panel where each target is his setting, changed by talking (N-10313: never hardcoded, never asked in a terminal). Mockup only; the build follows.",
+    "6e874af2 The calendar now has a second way in that never expires (8.86, Noam N-10313): when the Google login read fails, the one reader reads each calendar's private iCal address instead, and the screens show the same events marked 'from the iCal feed, up to 15 minutes old'; the status says it is connected through the backup and why. The addresses are secrets: they live only in an owner-only file outside the project (he pastes them there once), are never printed, logged or put into a snapshot, and a calendar is named by its label. Repeating events, skipped and moved occurrences, all-day events and the clock change are handled with the standard library; a repeat rule it cannot read is listed, never dropped. With no address saved, nothing changes.",
+    "14feb1a6 The release moves again: the one check that stopped it read the planning round's source line word for word and still expected it to end after the cleaning data; the approved 15.3 change (948da085, start from what Noam's request says) added his request's brief to that same call, so the check now looks for the cleaning data part only. Nothing else changed; the planning-list fixes Noam saw broken at 18:46 (15.2, 15.3, 15.5) can now go live.",
+    "1eed21c8 The paid-video safety checks built for Pixel now work for any video project (10.18, Noam N-1233/N-1234; Pixel done N-10313): every check reads its folders and required docs from one registry (config/video_projects.json, active project or FD_VIDEO_PROJECT) instead of Pixel's paths typed into ten files. Pixel stays the active project with the same folders. A class test forbids Pixel paths in the checks and proves a second project moves every folder; a short guide says how to add a project."
+  ],
+  "plans": [
+    {
+      "file": "plan-1.json",
+      "text": "{\n \"findings\": [\n  {\n   \"id\": \"F1\",\n   \"cause\": \"Source parsers are only tested on a few hand-picked pages, so 22 feeds, the Telegram, Getro, JobNet, n8n and Freelancermap readers and LinkedIn can change shape or need a login and nobody learns it until a run quietly returns nothing (RC5).\",\n   \"evidence\": [\n    \"docs/investigations/2026-11-11-desk-reliability.md (RC5)\",\n    \"src/freelance_desk/jobfinder.py:69 FEEDS has 22 sources and no recorded sample\",\n    \"src/freelance_desk/open_boards.py:28 SOURCES has 11 sources, fixtures exist for only 6\",\n    \"tests/fixtures/ has one LinkedIn page and no sign-in-wall sample\"\n   ]\n  }\n ],\n \"tasks\": [\n  {\n   \"key\": \"registry\",\n   \"title\": \"One list of enabled job sources with a contract entry for each\",\n   \"serves\": \"Every enabled job source has a recorded sample and a contract test\",\n   \"touches\": [\n    \"src/freelance_desk/source_registry.py\",\n    \"tests/fixtures/source_contracts/manifest.json\"\n   ],\n   \"after\": [],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_registry.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom datetime import date\\nfrom pathlib import Path\\nfrom freelance_desk import source_registry as reg\\nROOT = Path(__file__).resolve().parents[1]\\nTODAY = date(2026, 11, 11)\\n\\nclass Registry(unittest.TestCase):\\n    def test_enabled_list(self):\\n        from freelance_desk import jobfinder, open_boards\\n        names = reg.enabled_sources()\\n        self.assertEqual(len(names), len(set(names)))\\n        for n in list(jobfinder.FEEDS) + list(open_boards.SOURCES.values()) + [\\\"LinkedIn\\\"]:\\n            self.assertIn(n, names)\\n\\n    def test_not_used_sources_excluded(self):\\n        names = \\\" \\\".join(reg.enabled_sources()).lower()\\n        self.assertNotIn(\\\"upwork\\\", names)\\n        self.assertNotIn(\\\"apify\\\", names)\\n\\n    def test_every_enabled_source_has_a_contract_entry(self):\\n        for n in reg.enabled_sources():\\n            c = reg.contract(n)\\n            self.assertTrue((ROOT / c[\\\"fixture\\\"]).exists() or c.get(\\\"fixture_missing_ok\\\") is False, n)\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"enabled sources listed, not-used ones excluded, each has a contract entry\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_registry\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"feeds\",\n   \"title\": \"Recorded sample and parse check for each of the 22 public feeds\",\n   \"serves\": \"a contract test per source parses a recorded real page/response\",\n   \"touches\": [\n    \"tests/fixtures/source_contracts/feeds/\",\n    \"src/freelance_desk/source_registry.py\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_feed_contracts.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom datetime import date\\nfrom pathlib import Path\\nfrom freelance_desk import source_registry as reg\\nROOT = Path(__file__).resolve().parents[1]\\nTODAY = date(2026, 11, 11)\\n\\nclass FeedContracts(unittest.TestCase):\\n    def test_each_source_parses_its_recorded_sample(self):\\n        names = [n for n in reg.enabled_sources() if reg.contract(n)[\\\"kind\\\"] in ('json_feed', 'rss_feed', 'html_feed')]\\n        self.assertTrue(names)\\n        for n in names:\\n            c = reg.contract(n)\\n            text = (ROOT / c[\\\"fixture\\\"]).read_text(encoding=\\\"utf-8\\\")\\n            rows = c[\\\"parse\\\"](text, TODAY)\\n            self.assertGreaterEqual(len(rows), 1, f\\\"{n}: sample parsed to nothing\\\")\\n            for r in rows:\\n                self.assertTrue(r.get(\\\"title\\\") and (r.get(\\\"url\\\") or r.get(\\\"link\\\")), f\\\"{n}: row without title/url\\\")\\n\\n    def test_sample_says_whether_it_is_a_real_recording(self):\\n        for n in reg.enabled_sources():\\n            c = reg.contract(n)\\n            if c[\\\"kind\\\"] in ('json_feed', 'rss_feed', 'html_feed'):\\n                self.assertIn(c[\\\"provenance\\\"], (\\\"recorded\\\", \\\"shape-sample\\\"), n)\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"every feed sample parses to rows with title and link, no network\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_feed_contracts\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"boards\",\n   \"title\": \"Recorded sample and parse check for the 11 open boards\",\n   \"serves\": \"a contract test per source parses a recorded real page/response\",\n   \"touches\": [\n    \"tests/fixtures/source_contracts/boards/\",\n    \"tests/fixtures/open_boards/\",\n    \"src/freelance_desk/source_registry.py\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_board_contracts.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom datetime import date\\nfrom pathlib import Path\\nfrom freelance_desk import source_registry as reg\\nROOT = Path(__file__).resolve().parents[1]\\nTODAY = date(2026, 11, 11)\\n\\nclass BoardContracts(unittest.TestCase):\\n    def test_each_source_parses_its_recorded_sample(self):\\n        names = [n for n in reg.enabled_sources() if reg.contract(n)[\\\"kind\\\"] in ('open_board',)]\\n        self.assertTrue(names)\\n        for n in names:\\n            c = reg.contract(n)\\n            text = (ROOT / c[\\\"fixture\\\"]).read_text(encoding=\\\"utf-8\\\")\\n            rows = c[\\\"parse\\\"](text, TODAY)\\n            self.assertGreaterEqual(len(rows), 1, f\\\"{n}: sample parsed to nothing\\\")\\n            for r in rows:\\n                self.assertTrue(r.get(\\\"title\\\") and (r.get(\\\"url\\\") or r.get(\\\"link\\\")), f\\\"{n}: row without title/url\\\")\\n\\n    def test_sample_says_whether_it_is_a_real_recording(self):\\n        for n in reg.enabled_sources():\\n            c = reg.contract(n)\\n            if c[\\\"kind\\\"] in ('open_board',):\\n                self.assertIn(c[\\\"provenance\\\"], (\\\"recorded\\\", \\\"shape-sample\\\"), n)\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"every open-board sample parses to rows, no network\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_board_contracts\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"linkedin\",\n   \"title\": \"LinkedIn contract from the saved page, never read live\",\n   \"serves\": \"Reading LinkedIn follows the `linkedin-safe-reading` rules\",\n   \"touches\": [\n    \"src/freelance_desk/source_registry.py\",\n    \"tests/fixtures/source_contracts/linkedin_signin_wall.html\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_linkedin_contract.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom datetime import date\\nfrom pathlib import Path\\nfrom freelance_desk import source_registry as reg\\nROOT = Path(__file__).resolve().parents[1]\\nTODAY = date(2026, 11, 11)\\n\\nfrom freelance_desk import job_text\\nclass LinkedInContract(unittest.TestCase):\\n    def test_saved_job_page_parses(self):\\n        c = reg.contract(\\\"LinkedIn\\\")\\n        self.assertEqual(c[\\\"kind\\\"], \\\"saved_page\\\")\\n        self.assertEqual(c[\\\"provenance\\\"], \\\"recorded\\\")\\n        text = (ROOT / c[\\\"fixture\\\"]).read_text(encoding=\\\"utf-8\\\")\\n        self.assertTrue(job_text.parse_linkedin_job(text).strip())\\n\\n    def test_sign_in_wall_is_detected_not_parsed(self):\\n        c = reg.contract(\\\"LinkedIn\\\")\\n        wall = (ROOT / c[\\\"signin_wall_fixture\\\"]).read_text(encoding=\\\"utf-8\\\")\\n        self.assertEqual(job_text.parse_linkedin_job(wall), \\\"\\\")\\n\\n    def test_linkedin_is_never_fetched_live(self):\\n        self.assertFalse(reg.contract(\\\"LinkedIn\\\").get(\\\"live_fetch\\\", False))\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"saved LinkedIn page parses, sign-in wall is detected, no live fetch\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_linkedin_contract\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"preflight\",\n   \"title\": \"Check sign-in state before the run for sources that need a login\",\n   \"serves\": \"sign-in state is checked before the run, not discovered by failing\",\n   \"touches\": [\n    \"src/freelance_desk/source_preflight.py\",\n    \"scripts/daily-run.sh\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_preflight.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom freelance_desk import source_preflight as pf\\nclass Preflight(unittest.TestCase):\\n    def test_logged_in_passes(self):\\n        r = pf.check({\\\"linkedin\\\": \\\"logged_in\\\"}, needs_login=(\\\"linkedin\\\",))\\n        self.assertTrue(r[\\\"ok\\\"]); self.assertEqual(r[\\\"blocked\\\"], [])\\n\\n    def test_needs_login_blocks_before_the_run(self):\\n        r = pf.check({\\\"linkedin\\\": \\\"needs_login\\\"}, needs_login=(\\\"linkedin\\\",))\\n        self.assertFalse(r[\\\"ok\\\"]); self.assertEqual(r[\\\"blocked\\\"][0][\\\"site\\\"], \\\"linkedin\\\")\\n        self.assertIn(\\\"sign in\\\", r[\\\"blocked\\\"][0][\\\"say\\\"].lower())\\n\\n    def test_unknown_and_browser_down_are_blocked_too(self):\\n        for state in (\\\"unknown\\\", \\\"browser_down\\\", \\\"needs_person\\\"):\\n            self.assertFalse(pf.check({\\\"linkedin\\\": state}, needs_login=(\\\"linkedin\\\",))[\\\"ok\\\"], state)\\n\\n    def test_missing_site_is_blocked(self):\\n        self.assertFalse(pf.check({}, needs_login=(\\\"linkedin\\\",))[\\\"ok\\\"])\\n\\n    def test_sources_needing_login_are_declared_in_the_registry(self):\\n        from freelance_desk import source_registry as reg\\n        self.assertIn(\\\"linkedin\\\", pf.sites_needing_login())\\n        self.assertIn(\\\"LinkedIn\\\", reg.enabled_sources())\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"login state blocks the run up front with a plain sign-in message\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_preflight\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"recorder\",\n   \"title\": \"Owner-run script that replaces shape samples with real recordings\",\n   \"serves\": \"F1\",\n   \"touches\": [\n    \"scripts/record_source_samples.py\"\n   ],\n   \"after\": [\n    \"feeds\",\n    \"boards\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_record_source_samples.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest, subprocess, sys\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\nclass RecordScript(unittest.TestCase):\\n    def test_refuses_without_explicit_go_and_never_runs_in_tests(self):\\n        p = subprocess.run([sys.executable, str(ROOT / \\\"scripts/record_source_samples.py\\\")], capture_output=True, text=True, cwd=ROOT)\\n        self.assertNotEqual(p.returncode, 0)\\n        self.assertIn(\\\"--record\\\", p.stdout + p.stderr)\\n\\n    def test_lists_sources_still_on_shape_samples(self):\\n        p = subprocess.run([sys.executable, str(ROOT / \\\"scripts/record_source_samples.py\\\"), \\\"--list\\\"], capture_output=True, text=True, cwd=ROOT,\\n                           env={\\\"PYTHONPATH\\\": str(ROOT / \\\"src\\\"), \\\"PATH\\\": \\\"/usr/bin:/bin\\\"})\\n        self.assertEqual(p.returncode, 0)\\n        self.assertIn(\\\"shape-sample\\\", p.stdout)\\n        self.assertNotIn(\\\"LinkedIn\\\", p.stdout)\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"recorder refuses without --record and lists remaining shape samples\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_record_source_samples\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"gate\",\n   \"title\": \"Final guard: contract count must equal enabled source count\",\n   \"serves\": \"the number of contract tests equals the number of enabled sources in the JobFinder config (the test itself asserts this)\",\n   \"touches\": [\n    \"tests/test_source_contracts.py\"\n   ],\n   \"after\": [\n    \"feeds\",\n    \"boards\",\n    \"linkedin\",\n    \"preflight\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts.py\",\n     \"content\": \"import socket\\ndef _deny(*a, **k):\\n    raise AssertionError(\\\"contract tests must not touch the network\\\")\\nsocket.socket.connect = _deny\\nimport unittest\\nfrom datetime import date\\nfrom pathlib import Path\\nfrom freelance_desk import source_registry as reg\\nROOT = Path(__file__).resolve().parents[1]\\nTODAY = date(2026, 11, 11)\\n\\nfrom freelance_desk import jobfinder, open_boards\\nclass SourceContracts(unittest.TestCase):\\n    def test_number_of_contract_tests_equals_number_of_enabled_sources(self):\\n        enabled = set(reg.enabled_sources())\\n        covered = set(reg.contract_sources())\\n        self.assertEqual(enabled, covered, f\\\"missing: {sorted(enabled - covered)}, extra: {sorted(covered - enabled)}\\\")\\n        self.assertEqual(len(enabled), len(jobfinder.FEEDS) + len(open_boards.SOURCES) + 1)\\n        generated = [n for n in dir(type(self)) if n.startswith(\\\"test_contract_\\\")]\\n        self.assertEqual(len(generated), len(enabled))\\n\\n    def test_every_sample_has_an_honest_provenance_label(self):\\n        for n in reg.enabled_sources():\\n            self.assertIn(reg.contract(n)[\\\"provenance\\\"], (\\\"recorded\\\", \\\"shape-sample\\\"), n)\\n\\ndef _make(name):\\n    def t(self):\\n        c = reg.contract(name)\\n        text = (ROOT / c[\\\"fixture\\\"]).read_text(encoding=\\\"utf-8\\\")\\n        if c[\\\"kind\\\"] == \\\"saved_page\\\":\\n            from freelance_desk import job_text\\n            self.assertTrue(job_text.parse_linkedin_job(text).strip())\\n        else:\\n            self.assertGreaterEqual(len(c[\\\"parse\\\"](text, TODAY)), 1)\\n    return t\\nfor _n in reg.enabled_sources():\\n    setattr(SourceContracts, \\\"test_contract_\\\" + \\\"\\\".join(ch if ch.isalnum() else \\\"_\\\" for ch in _n), _make(_n))\\n\\nif __name__ == \\\"__main__\\\":\\n    unittest.main()\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"one contract test per enabled source, count asserted\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts\"\n    }\n   ],\n   \"guard\": false\n  }\n ],\n \"unclear\": \"Pytest is not installed, so the passes-when command becomes the unittest module tests.test_source_contracts. No network is allowed, so feeds with no earlier capture get shape samples marked 'shape-sample'; the owner-run recorder turns them into real recordings.\"\n}"
+    }
+  ],
+  "costs": [
+    {
+      "role": "planner",
+      "agent": "claude-planner",
+      "tokens": 88200,
+      "usdEstimate": 0.51
+    }
+  ],
+  "signins": [
+    "planner claude-planner: claude.ai (firstParty, max)"
+  ],
+  "checks": {
+    "factoryCheckReady": true,
+    "savedDeskPagesPass": true,
+    "accountRiskSourceNoLiveFetch": true,
+    "planAccepted": false,
+    "taskBuiltCheckedAndJoined": false,
+    "nothingReleased": true,
+    "deskItselfUntouched": true,
+    "onlySignedInAgents": true
+  },
+  "passed": false
+}

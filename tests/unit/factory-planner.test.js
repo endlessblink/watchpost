@@ -42,6 +42,9 @@ describe('plan rules', () => {
         const other = task({ hidden: [{ path: 'tests/plan/test_add.py', content: 'import unittest\n' }], done: [{ name: 'sum', run: 'python3 -m unittest tests.plan.test_add_more' }] });
         expect(vetShape({ tasks: [other] }, { words: WORDS })[0]).toMatch(/own test files/);
     });
+    it('a note under "unclear" next to real tasks does not stop the plan', () => {
+        expect(vetShape({ tasks: [task()], unclear: 'pytest is missing, used unittest' }, { words: WORDS })).toEqual([]);
+    });
     it('a finding needs evidence', () => {
         expect(vetShape({ findings: [{ id: 'F1', cause: 'minus instead of plus' }], tasks: [task({ serves: 'F1' })] }, { words: WORDS })[0]).toMatch(/evidence/);
     });

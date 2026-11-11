@@ -1,0 +1,154 @@
+{
+  "proof": "factory stage 13 step 1: Freelance Desk on the factory, private copy, no release",
+  "at": "2026-11-11T18:33:41.464Z",
+  "seconds": 243,
+  "deskHead": "92f58878e650d43c3c6c12fb638907eb695c4192",
+  "words": "16.16 Every enabled job source has a recorded sample and a contract test [P1, guard/check/watch; first filed as TASK-2190]. Guard for 5a: a contract test per source parses a recorded real page/response; sign-in state is checked before the run, not discovered by failing. Reading LinkedIn follows the `linkedin-safe-reading` rules. **Passes when**: `python3 -m pytest tests/test_source_contracts.py` passes and the number of contract tests equals the number of enabled sources in the JobFinder config (the test itself asserts this). (Desk reliability investigation 11.11.2026, docs/investigations/2026-11-11-desk-reliability.md; Noam 11.11 R-27128 'fixing them e2e reliably and structurally')",
+  "factoryCheck": [
+    {
+      "level": "ok",
+      "say": "Git project."
+    },
+    {
+      "level": "ok",
+      "say": ".watchpost/factory.json is valid."
+    },
+    {
+      "level": "ok",
+      "say": "Plan file found: MASTER_PLAN.md."
+    },
+    {
+      "level": "ok",
+      "say": "\"setup\" set (true)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.quick\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "ok",
+      "say": "\"check.full\" set (/usr/bin/python3)."
+    },
+    {
+      "level": "warn",
+      "say": "No \"smoke\": nothing proves the thing starts. Required before it can go live by itself."
+    },
+    {
+      "level": "ok",
+      "say": "997 test files."
+    },
+    {
+      "level": "warn",
+      "say": "No \"release\": changes stop at \"checked and ready\" and never go live by themselves."
+    },
+    {
+      "level": "ok",
+      "say": "Protected from builders: tests/, .watchpost/."
+    },
+    {
+      "level": "warn",
+      "say": "\"protected\" should include .watchpost/factory.json itself."
+    },
+    {
+      "level": "warn",
+      "say": "This check runs inside an agent session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_COMPANION_SESSION_ID). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can."
+    },
+    {
+      "level": "ok",
+      "say": "Limits: 1 builder(s), 60 min and $12 per task, $30 per day, stop after 2 failed attempts."
+    },
+    {
+      "level": "ok",
+      "say": "Private copies (.worktrees/) are ignored by git."
+    },
+    {
+      "level": "ok",
+      "say": "Quick check ran green in 0s."
+    }
+  ],
+  "savedPages": [
+    {
+      "source": "alljobs",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "source": "linkedin",
+      "page": "alljobs-search.html",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "plan": {
+    "result": "refused",
+    "reasons": [
+      "plan judge (codex) said FAIL: The tests do not enforce exact source coverage, production parser use, sign-in blocking, or LinkedIn reading rules; F2/F3 lack sufficient evidence, and daily health reporting adds unrequested scope."
+    ]
+  },
+  "runs": [],
+  "verdicts": [],
+  "joinedOnCopy": [
+    "3ec7097b idea TASK-2164",
+    "9be16f60 factory settings for the Desk trial",
+    "92f58878 Plan 8.96: the plan balance mockup Noam approved (N-10321): thin rows in the planning opening with hours so far against his own targets, one question when the week changes, a calm yes/no when a day is all job hunting, and a 'My balance' side panel where each target is his setting, changed by talking (N-10313: never hardcoded, never asked in a terminal). Mockup only; the build follows.",
+    "6e874af2 The calendar now has a second way in that never expires (8.86, Noam N-10313): when the Google login read fails, the one reader reads each calendar's private iCal address instead, and the screens show the same events marked 'from the iCal feed, up to 15 minutes old'; the status says it is connected through the backup and why. The addresses are secrets: they live only in an owner-only file outside the project (he pastes them there once), are never printed, logged or put into a snapshot, and a calendar is named by its label. Repeating events, skipped and moved occurrences, all-day events and the clock change are handled with the standard library; a repeat rule it cannot read is listed, never dropped. With no address saved, nothing changes.",
+    "14feb1a6 The release moves again: the one check that stopped it read the planning round's source line word for word and still expected it to end after the cleaning data; the approved 15.3 change (948da085, start from what Noam's request says) added his request's brief to that same call, so the check now looks for the cleaning data part only. Nothing else changed; the planning-list fixes Noam saw broken at 18:46 (15.2, 15.3, 15.5) can now go live.",
+    "1eed21c8 The paid-video safety checks built for Pixel now work for any video project (10.18, Noam N-1233/N-1234; Pixel done N-10313): every check reads its folders and required docs from one registry (config/video_projects.json, active project or FD_VIDEO_PROJECT) instead of Pixel's paths typed into ten files. Pixel stays the active project with the same folders. A class test forbids Pixel paths in the checks and proves a second project moves every folder; a short guide says how to add a project."
+  ],
+  "plans": [
+    {
+      "file": "judge-1.txt",
+      "text": "R-27159 was answered with the review above. I have not recorded a status because you explicitly requested read-only work.\n\nFAIL: The plan’s evidence and tests do not fully enforce the requested acceptance criteria."
+    },
+    {
+      "file": "judge-2.txt",
+      "text": "FAIL: The tests do not enforce exact source coverage, production parser use, sign-in blocking, or LinkedIn reading rules; F2/F3 lack sufficient evidence, and daily health reporting adds unrequested scope."
+    },
+    {
+      "file": "plan-1.json",
+      "text": "{\n \"findings\": [\n  {\n   \"id\": \"F1\",\n   \"cause\": \"No registry ties each enabled job source to a recorded real sample and a parser test, so a changed page or response makes a source return nothing without any failing check.\",\n   \"evidence\": [\n    \"config/sources_policy.json 'used' lists 16 enabled sources; tests/fixtures/open_boards/ has samples for only 9 of them\",\n    \"no test in tests/ compares enabled sources against recordings\",\n    \"RC5 (external sources break silently) per the request; docs/investigations/2026-11-11-desk-reliability.md is not in this checkout\"\n   ]\n  },\n  {\n   \"id\": \"F2\",\n   \"cause\": \"Sign-in state for Jack & Jill, Taasiya and LinkedIn is only learned when a scan fails; cdp_browser.report() exists but is not turned into a before-the-run check.\",\n   \"evidence\": [\n    \"src/freelance_desk/cdp_browser.py report(): logged_in/needs_login/unknown/browser_down\",\n    \"CLAUDE.md 'Authenticated browser' section\"\n   ]\n  }\n ],\n \"tasks\": [\n  {\n   \"key\": \"registry\",\n   \"title\": \"Add source contract registry and enabled-count check\",\n   \"serves\": \"the number of contract tests equals the number of enabled sources in the JobFinder config (the test itself asserts this)\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\",\n    \"tests/test_source_contracts.py\"\n   ],\n   \"after\": [],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts.py\",\n     \"content\": \"import json, socket, unittest\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\n\\ndef enabled_names():\\n    d = json.load(open(ROOT / \\\"config\\\" / \\\"sources_policy.json\\\", encoding=\\\"utf-8\\\"))\\n    return [u[\\\"name\\\"] for u in d[\\\"used\\\"]]\\n\\nclass NoNetwork:\\n    def __enter__(self):\\n        self._o = socket.socket.connect\\n        def boom(*a, **k): raise AssertionError(\\\"contract test touched the network\\\")\\n        socket.socket.connect = boom\\n    def __exit__(self, *a):\\n        socket.socket.connect = self._o\\n\\nfrom freelance_desk import source_contracts as sc\\n\\nclass T(unittest.TestCase):\\n    def test_one_contract_per_enabled_source(self):\\n        names = enabled_names()\\n        self.assertEqual(sorted(sc.CONTRACTS), sorted(names))\\n        self.assertEqual(len(sc.CONTRACTS), len(names))\\n\\n    def test_every_contract_parses_its_recorded_sample(self):\\n        for name, c in sc.CONTRACTS.items():\\n            with self.subTest(source=name):\\n                self.assertTrue((ROOT / c[\\\"fixture\\\"]).is_file(), c[\\\"fixture\\\"])\\n                with NoNetwork():\\n                    rows = sc.run_contract(name)\\n                self.assertGreaterEqual(len(rows), 1)\\n                for r in rows:\\n                    self.assertTrue(r.get(\\\"title\\\") and (r.get(\\\"url\\\") or r.get(\\\"link\\\")))\\n\\nif __name__ == \\\"__main__\\\":\\n    unittest.main()\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"one contract per enabled source, each parses its sample offline\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"open-boards\",\n   \"title\": \"Contracts for the nine open boards from existing recordings\",\n   \"serves\": \"a contract test per source parses a recorded real page/response\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts_open_boards.py\",\n     \"content\": \"import json, socket, unittest\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\n\\ndef enabled_names():\\n    d = json.load(open(ROOT / \\\"config\\\" / \\\"sources_policy.json\\\", encoding=\\\"utf-8\\\"))\\n    return [u[\\\"name\\\"] for u in d[\\\"used\\\"]]\\n\\nclass NoNetwork:\\n    def __enter__(self):\\n        self._o = socket.socket.connect\\n        def boom(*a, **k): raise AssertionError(\\\"contract test touched the network\\\")\\n        socket.socket.connect = boom\\n    def __exit__(self, *a):\\n        socket.socket.connect = self._o\\n\\nfrom freelance_desk import source_contracts as sc\\n\\nclass T(unittest.TestCase):\\n    def test_open_boards_use_existing_recordings(self):\\n        for name in (\\\"Curious Refuge\\\", \\\"Motionographer\\\", \\\"Workable\\\", \\\"Remote Rocketship\\\", \\\"AllJobs\\\",\\n                     \\\"hitechjobsisrael (Telegram)\\\", \\\"Getro (Group 11 board)\\\", \\\"John Bryce Jobs\\\", \\\"JobNet\\\"):\\n            with self.subTest(source=name):\\n                self.assertIn(name, sc.CONTRACTS)\\n                self.assertTrue(sc.CONTRACTS[name][\\\"fixture\\\"].startswith(\\\"tests/fixtures/\\\"))\\n                with NoNetwork():\\n                    self.assertGreaterEqual(len(sc.run_contract(name)), 1)\\n\\nif __name__ == \\\"__main__\\\":\\n    unittest.main()\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"nine open boards parse saved samples\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts_open_boards\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"signed-in-and-rest\",\n   \"title\": \"Record samples for LinkedIn, Jack & Jill, Taasiya, Turing, rest\",\n   \"serves\": \"Every enabled job source has a recorded sample\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\",\n    \"tests/fixtures/\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts_signed_in.py\",\n     \"content\": \"import json, socket, unittest\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\n\\ndef enabled_names():\\n    d = json.load(open(ROOT / \\\"config\\\" / \\\"sources_policy.json\\\", encoding=\\\"utf-8\\\"))\\n    return [u[\\\"name\\\"] for u in d[\\\"used\\\"]]\\n\\nclass NoNetwork:\\n    def __enter__(self):\\n        self._o = socket.socket.connect\\n        def boom(*a, **k): raise AssertionError(\\\"contract test touched the network\\\")\\n        socket.socket.connect = boom\\n    def __exit__(self, *a):\\n        socket.socket.connect = self._o\\n\\nfrom freelance_desk import source_contracts as sc\\n\\nclass T(unittest.TestCase):\\n    def test_linkedin_read_from_saved_page_only(self):\\n        c = sc.CONTRACTS[\\\"LinkedIn full-time (Apify)\\\"]\\n        self.assertTrue(c[\\\"fixture\\\"].startswith(\\\"tests/fixtures/linkedin_\\\"))\\n        self.assertTrue(c.get(\\\"saved_page_only\\\"))\\n        with NoNetwork():\\n            self.assertGreaterEqual(len(sc.run_contract(\\\"LinkedIn full-time (Apify)\\\")), 1)\\n\\n    def test_other_sources_have_recorded_samples(self):\\n        for name in (\\\"Jack & Jill\\\", \\\"Taasiya\\\", \\\"Turing\\\", \\\"Direct employer pages\\\", \\\"Full-time Israeli boards\\\",\\n                     \\\"JobFinder public search (Reddit, public job boards, Greenhouse boards, HN, Make community, n8n jobs feed)\\\"):\\n            with self.subTest(source=name):\\n                self.assertTrue((ROOT / sc.CONTRACTS[name][\\\"fixture\\\"]).is_file())\\n                with NoNetwork():\\n                    self.assertGreaterEqual(len(sc.run_contract(name)), 1)\\n\\nif __name__ == \\\"__main__\\\":\\n    unittest.main()\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"LinkedIn from saved page only; other sources have samples\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts_signed_in\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"signin-preflight\",\n   \"title\": \"Check sign-in state before the run, not by failing\",\n   \"serves\": \"sign-in state is checked before the run, not discovered by failing\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\",\n    \"scripts/daily-run.sh\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_signin_preflight.py\",\n     \"content\": \"import unittest\\nfrom freelance_desk import source_contracts as sc\\n\\nclass T(unittest.TestCase):\\n    def test_signin_checked_before_run_not_by_failing(self):\\n        report = {\\\"Jack & Jill\\\": \\\"needs_login\\\", \\\"Taasiya\\\": \\\"logged_in\\\", \\\"LinkedIn full-time (Apify)\\\": \\\"browser_down\\\"}\\n        out = sc.preflight_signin(report)\\n        self.assertEqual(out[\\\"Jack & Jill\\\"], \\\"needs_login\\\")\\n        self.assertEqual(out[\\\"Taasiya\\\"], \\\"ok\\\")\\n        self.assertEqual(out[\\\"LinkedIn full-time (Apify)\\\"], \\\"browser_down\\\")\\n        self.assertEqual(sc.signin_blockers(out), [\\\"Jack & Jill\\\", \\\"LinkedIn full-time (Apify)\\\"])\\n\\n    def test_empty_report_has_no_blockers(self):\\n        self.assertEqual(sc.signin_blockers(sc.preflight_signin({})), [])\\n\\nif __name__ == \\\"__main__\\\":\\n    unittest.main()\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"sign-in preflight reports blockers\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_signin_preflight\"\n    }\n   ],\n   \"guard\": false\n  }\n ],\n \"unclear\": \"\"\n}"
+    },
+    {
+      "file": "plan-2.json",
+      "text": "{\n \"findings\": [\n  {\n   \"id\": \"F1\",\n   \"cause\": \"Nothing ties each enabled job source (config/sources_policy.json 'used', 16 entries) to a recorded real sample and a parser test, so a changed page or response makes a source return nothing without any failing check (RC5).\",\n   \"evidence\": [\n    \"config/sources_policy.json 'used' lists 16 enabled sources\",\n    \"tests/fixtures/open_boards/ and tests/fixtures/linkedin_job_cato_4452250164.html cover only some of them; Jack & Jill, Taasiya, Turing, JobFinder public search, employer pages and full-time boards have no recorded sample\",\n    \"no tests/test_source_contracts.py exists; tests/test_open_boards.py tests parsers but never compares against the list of enabled sources\"\n   ]\n  },\n  {\n   \"id\": \"F2\",\n   \"cause\": \"Sign-in state of Jack & Jill, Taasiya and LinkedIn is only learned when a scan fails; cdp_browser.report() exists but is not used as a check before the run.\",\n   \"evidence\": [\n    \"src/freelance_desk/cdp_browser.py report() returns logged_in/needs_login/unknown/browser_down\",\n    \"CLAUDE.md 'Authenticated browser' section\"\n   ]\n  },\n  {\n   \"id\": \"F3\",\n   \"cause\": \"A source can break and its failure is not surfaced as a contract failure in the daily health output.\",\n   \"evidence\": [\n    \"scripts/run_health.py, scripts/daily-run.sh have no contract step\",\n    \"docs/investigations/2026-11-11-desk-reliability.md RC5 (not in this checkout; quoted from the request)\"\n   ]\n  }\n ],\n \"tasks\": [\n  {\n   \"key\": \"registry\",\n   \"title\": \"Source contract registry: one recorded sample per enabled source\",\n   \"serves\": \"Every enabled job source has a recorded sample\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\",\n    \"tests/fixtures/source_contracts/manifest.json\",\n    \"tests/fixtures/source_contracts/ (new saved samples for sources without one, sanitized, no cookies or tokens)\"\n   ],\n   \"after\": [],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts_registry.py\",\n     \"content\": \"import json, unittest\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\n\\nclass SourceRegistry(unittest.TestCase):\\n    def test_module_exists_and_counts_match(self):\\n        from freelance_desk import source_contracts as sc\\n        enabled = sc.enabled_sources()\\n        policy = json.loads((ROOT / \\\"config/sources_policy.json\\\").read_text())\\n        self.assertEqual(len(enabled), len(policy[\\\"used\\\"]))\\n        self.assertGreaterEqual(len(enabled), 1)\\n        manifest = sc.load_manifest()\\n        self.assertEqual(sorted(m[\\\"name\\\"] for m in manifest), sorted(enabled))\\n\\n    def test_every_sample_is_a_saved_nonempty_file_without_secrets(self):\\n        from freelance_desk import source_contracts as sc\\n        for m in sc.load_manifest():\\n            p = ROOT / m[\\\"sample\\\"]\\n            self.assertTrue(p.is_file() and p.stat().st_size > 50, m[\\\"name\\\"])\\n            self.assertTrue(m.get(\\\"recorded_on\\\"), m[\\\"name\\\"] + \\\": needs a recorded_on date\\\")\\n            text = p.read_text(errors=\\\"ignore\\\").lower()\\n            for bad in (\\\"li_at=\\\", \\\"authorization: bearer\\\", \\\"sessionid=\\\", \\\"password=\\\"):\\n                self.assertNotIn(bad, text, m[\\\"name\\\"])\\n\\n    def test_linkedin_entries_are_saved_page_only(self):\\n        from freelance_desk import source_contracts as sc\\n        li = [m for m in sc.load_manifest() if \\\"linkedin\\\" in m[\\\"name\\\"].lower()]\\n        self.assertTrue(li)\\n        for m in li:\\n            self.assertEqual(m.get(\\\"reader\\\"), \\\"saved_page\\\")\\n            self.assertEqual(m.get(\\\"rules\\\"), \\\"linkedin-safe-reading\\\")\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"every enabled source has a saved, dated, secret-free sample; manifest names equal enabled names\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts_registry\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"contracts\",\n   \"title\": \"One contract test per enabled source, count asserted in the test\",\n   \"serves\": \"a contract test per source parses a recorded real page/response\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\",\n    \"tests/test_source_contracts.py\",\n    \"tests/fixtures/source_contracts/empty_page.html\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts.py\",\n     \"content\": \"import re, socket, unittest\\nfrom datetime import date\\nfrom unittest import mock\\nfrom freelance_desk import source_contracts as sc\\n\\n\\ndef _no_network(*a, **k):\\n    raise AssertionError(\\\"a contract test must never touch the network\\\")\\n\\n\\ndef _slug(name):\\n    return re.sub(r\\\"[^a-z0-9]+\\\", \\\"_\\\", name.lower()).strip(\\\"_\\\")\\n\\n\\nclass Contracts(unittest.TestCase):\\n    def setUp(self):\\n        for target in (\\\"socket.socket\\\", \\\"socket.create_connection\\\", \\\"urllib.request.urlopen\\\"):\\n            p = mock.patch(target, _no_network)\\n            p.start()\\n            self.addCleanup(p.stop)\\n\\n\\ndef _make(entry):\\n    def test(self):\\n        rows = sc.check_contract(entry, today=date.fromisoformat(entry[\\\"recorded_on\\\"]))\\n        self.assertGreaterEqual(len(rows), entry.get(\\\"min_rows\\\", 1), entry[\\\"name\\\"])\\n        for row in rows:\\n            self.assertTrue(row.get(\\\"title\\\") and (row.get(\\\"url\\\") or row.get(\\\"link\\\")), entry[\\\"name\\\"])\\n    return test\\n\\n\\nfor _entry in sc.load_manifest():\\n    setattr(Contracts, \\\"test_contract_\\\" + _slug(_entry[\\\"name\\\"]), _make(_entry))\\n\\n\\nclass Guard(unittest.TestCase):\\n    def test_number_of_contract_tests_equals_enabled_sources(self):\\n        made = [n for n in dir(Contracts) if n.startswith(\\\"test_contract_\\\")]\\n        self.assertEqual(len(made), len(sc.enabled_sources()))\\n        self.assertEqual(len(set(made)), len(made))\\n\\n    def test_a_page_that_parses_to_nothing_fails_loudly(self):\\n        entry = dict(sc.load_manifest()[0])\\n        entry[\\\"sample\\\"] = \\\"tests/fixtures/source_contracts/empty_page.html\\\"\\n        with self.assertRaises(sc.ContractError):\\n            sc.check_contract(entry, today=date.fromisoformat(entry[\\\"recorded_on\\\"]))\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"each enabled source parses its sample offline; test count equals enabled count; empty parse fails loudly\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"signin\",\n   \"title\": \"Sign-in state checked before the run, LinkedIn saved pages only\",\n   \"serves\": \"sign-in state is checked before the run, not discovered by failing. Reading LinkedIn follows the `linkedin-safe-reading` rules\",\n   \"touches\": [\n    \"src/freelance_desk/source_contracts.py\"\n   ],\n   \"after\": [\n    \"registry\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_signin_preflight.py\",\n     \"content\": \"import unittest\\nfrom freelance_desk import source_contracts as sc\\n\\n\\nclass SignInBeforeRun(unittest.TestCase):\\n    def test_logged_out_login_sources_are_named_before_any_scan(self):\\n        fake = lambda: {\\\"jack & jill\\\": \\\"needs_login\\\", \\\"taasiya\\\": \\\"logged_in\\\", \\\"linkedin\\\": \\\"needs_login\\\"}\\n        res = sc.preflight_signin(report=fake)\\n        self.assertEqual(res[\\\"Jack & Jill\\\"], \\\"needs_login\\\")\\n        self.assertEqual(res[\\\"Taasiya\\\"], \\\"logged_in\\\")\\n        self.assertIn(\\\"Jack & Jill\\\", res.blocked)\\n\\n    def test_browser_down_blocks_login_sources_without_starting_a_scan(self):\\n        res = sc.preflight_signin(report=lambda: {\\\"__browser__\\\": \\\"browser_down\\\"})\\n        self.assertTrue(res.blocked)\\n        self.assertTrue(all(v == \\\"browser_down\\\" for k, v in res.items() if k in res.blocked))\\n\\n    def test_public_sources_never_need_a_sign_in(self):\\n        res = sc.preflight_signin(report=lambda: {})\\n        self.assertNotIn(\\\"AllJobs\\\", res.blocked)\\n\\n    def test_preflight_makes_no_login_or_linkedin_request(self):\\n        import socket\\n        from unittest import mock\\n        def boom(*a, **k): raise AssertionError(\\\"network\\\")\\n        with mock.patch(\\\"socket.socket\\\", boom):\\n            sc.preflight_signin(report=lambda: {})\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"preflight names logged-out sources without any request\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_signin_preflight\"\n    }\n   ],\n   \"guard\": false\n  },\n  {\n   \"key\": \"wire\",\n   \"title\": \"Daily run does the preflight first; health shows broken contracts\",\n   \"serves\": \"F3\",\n   \"touches\": [\n    \"scripts/daily-run.sh\",\n    \"scripts/run_health.py\",\n    \"src/freelance_desk/source_contracts.py\"\n   ],\n   \"after\": [\n    \"contracts\",\n    \"signin\"\n   ],\n   \"kind\": \"code\",\n   \"hidden\": [\n    {\n     \"path\": \"tests/test_source_contracts_wired.py\",\n     \"content\": \"import unittest\\nfrom pathlib import Path\\nROOT = Path(__file__).resolve().parents[1]\\n\\n\\nclass DailyRunChecksFirst(unittest.TestCase):\\n    def test_daily_run_runs_the_signin_preflight_before_the_first_scan(self):\\n        text = (ROOT / \\\"scripts/daily-run.sh\\\").read_text()\\n        pre = text.find(\\\"source_contracts\\\")\\n        self.assertGreater(pre, -1, \\\"daily-run.sh must call the sign-in preflight\\\")\\n        first_scan = min(i for i in (text.find(\\\" scan\\\"), text.find(\\\"jobfinder search\\\")) if i > -1)\\n        self.assertLess(pre, first_scan)\\n\\n    def test_run_health_reports_a_failed_contract_as_source_broken(self):\\n        from freelance_desk import source_contracts as sc\\n        report = sc.health_lines(failed={\\\"AllJobs\\\": \\\"0 rows from the recorded page\\\"})\\n        self.assertTrue(any(\\\"AllJobs\\\" in line and \\\"contract\\\" in line.lower() for line in report))\\n\"\n    }\n   ],\n   \"done\": [\n    {\n     \"name\": \"preflight runs before the first scan; a failed contract appears in run health\",\n     \"run\": \"PYTHONPATH=src /usr/bin/python3 -m unittest tests.test_source_contracts_wired\"\n    }\n   ],\n   \"guard\": false\n  }\n ],\n \"unclear\": \"\"\n}"
+    },
+    {
+      "file": "vet-1.json",
+      "text": "{\n  \"reasons\": [],\n  \"results\": [\n    {\n      \"task\": \"registry\",\n      \"check\": \"one contract per enabled source, each parses its sample offline\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    },\n    {\n      \"task\": \"open-boards\",\n      \"check\": \"nine open boards parse saved samples\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    },\n    {\n      \"task\": \"signed-in-and-rest\",\n      \"check\": \"LinkedIn from saved page only; other sources have samples\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    },\n    {\n      \"task\": \"signin-preflight\",\n      \"check\": \"sign-in preflight reports blockers\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    }\n  ]\n}"
+    },
+    {
+      "file": "vet-2.json",
+      "text": "{\n  \"reasons\": [],\n  \"results\": [\n    {\n      \"task\": \"registry\",\n      \"check\": \"every enabled source has a saved, dated, secret-free sample; manifest names equal enabled names\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \"ImportError: cannot import name 'source_contracts' from 'freelance_desk' (/media/endlessblink/data/.dev-tmp/endlessblink/factory-desk-YaAATS/factory-home/freelance-desk/plan/TASK-2164/fail-first/registry/src/freelance_desk/__init__.py) /  / -----------------------------------------------------------\"\n    },\n    {\n      \"task\": \"contracts\",\n      \"check\": \"each enabled source parses its sample offline; test count equals enabled count; empty parse fails loudly\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    },\n    {\n      \"task\": \"signin\",\n      \"check\": \"preflight names logged-out sources without any request\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \" /  / ---------------------------------------------------------------------- / Ran 1 test in 0.000s /  / FAILED (errors=1)\"\n    },\n    {\n      \"task\": \"wire\",\n      \"check\": \"preflight runs before the first scan; a failed contract appears in run health\",\n      \"guard\": false,\n      \"exit\": 1,\n      \"out\": \"AssertionError: -1 not greater than -1 : daily-run.sh must call the sign-in preflight /  / ---------------------------------------------------------------------- / Ran 2 tests in 0.001s /  / FAILED (failures=1, errors=1)\"\n    }\n  ]\n}"
+    }
+  ],
+  "costs": [
+    {
+      "role": "plan-judge",
+      "agent": "codex",
+      "tokens": 96185,
+      "usdEstimate": 0
+    },
+    {
+      "role": "planner",
+      "agent": "claude-planner",
+      "tokens": 172270,
+      "usdEstimate": 1.04
+    }
+  ],
+  "signins": [
+    "planner claude-planner: claude.ai (firstParty, max)",
+    "planner claude-planner: claude.ai (firstParty, max)"
+  ],
+  "checks": {
+    "factoryCheckReady": true,
+    "savedDeskPagesPass": true,
+    "accountRiskSourceNoLiveFetch": true,
+    "planAccepted": false,
+    "taskBuiltCheckedAndJoined": false,
+    "nothingReleased": true,
+    "deskItselfUntouched": true,
+    "onlySignedInAgents": true
+  },
+  "passed": false
+}

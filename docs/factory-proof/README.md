@@ -131,6 +131,16 @@ Plan: [../ai-work-factory-plan-part2.md](../ai-work-factory-plan-part2.md). Noam
   Desk's own parser, Claude's plan passed every rule, and Codex refused it twice ("the checks demand the wrong
   thing"), so nothing was built. Not verifiable afterwards because the plan files were not kept; the trial now keeps
   them. Next: the first real fix from the Desk reliability plan as the trial task.
+- **Desk item 16.16 on the factory (Noam's yes; private copy; nothing released).** The factory claimed 16.16 ("a recorded
+  sample and a contract test for every enabled job source") from the Desk reliability plan. Three runs, each finding
+  something real: run 1 (`stage13-desk-16.16-run1-plan-refused.json`) showed the judge's critique was lost (only its
+  last line was kept) and that Noam's request tracker recorded factory briefs as his words; both fixed (judge writes the
+  whole review last and the planner gets it; the tracker skips factory agents, TermFleet exception E-20, 11 stray
+  entries dropped). Run 2 (`...-run2-unclear-note.json`): a full plan was stopped because the planner put a side note
+  under "unclear"; fixed (a note next to tasks is an assumption). Run 3 (`...-run3-needs-recordings.json`, Claude
+  289,680 tokens, Codex 126,610 tokens): Codex refused the plan for a real reason: several sources have no recorded
+  real page and the plan used stand-ins. 16.16 is not buildable offline until the missing sources are captured live
+  under the polite and LinkedIn-safe rules, which needs Noam's yes. Released back to the Desk plan with that reason.
 - **Usage in tokens** (Noam: "Why do you keep giving money value instead of tokens?"): every agent's tokens are now
   recorded beside the CLI's dollar estimate; the status command shows tokens first. The board sentence still shows
   the estimate until the design gate is passed.
