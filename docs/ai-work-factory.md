@@ -1,0 +1,60 @@
+# AI Work Factory — how it works and how to use it
+
+Plan and decisions: [ai-work-factory-plan.md](ai-work-factory-plan.md). Build record: Watchpost `MASTER_PLAN.md`,
+section "AI Work Factory (R-26913)". Proof of every stage: [factory-proof/](factory-proof/).
+
+## The line
+
+    idea (his words) -> plan (tasks with "done" checks, written first) -> builders (max 3, private copies)
+      -> independent checker (hidden checks on a fresh copy) -> join (one at a time) -> release -> watch -> report
+
+| Piece | File | What it guarantees |
+|---|---|---|
+| Settings file + check | `modules/factory/settings.js` | One file per project; `check` says exactly what is missing and warns plainly on weak checks |
+| One truth | `modules/factory/plan.js` | Tasks are read and written only through the project's plan file |
+| Work contract | `modules/factory/contract.js` | "Done" is written before work; hidden checks live outside the builder's copy; any edit to protected paths is named and rejected |
+| Dispatcher | `modules/factory/dispatcher.js` | Ready tasks with a contract only; never two that touch the same files; cap from the settings (max 3); watchdogs for time, spend, stalls, retries, daily ceiling |
+| Checker + join | `modules/factory/checker.js` | Never the builder; exact saved change on a fresh copy; task checks, then the project's own quick, full and smoke checks; AI judge only where marked; safety paths wait for Noam; joins one at a time and checks again on top |
+| Release + watch | `modules/factory/release.js` | Exact change live, health watched, undone by itself when unhealthy; its tasks reopened; a "learn" task added |
+| Runner | `modules/factory/runner.js` | One loop joining all of the above; closes an idea when its tasks are done |
+| Numbers | `modules/factory/metrics.js` | No-touch share, false "done" rate, releases undone, cost and time per task, questions per day |
+| Install kit | `modules/factory/init.js` | One command drafts the settings file, ignores private copies, makes a plan file, says what is left |
+| State | `modules/factory/store.js` | Everything on disk (`~/.local/share/watchpost-factory/`), never in an agent's memory |
+
+## The settings file (`.watchpost/factory.json`)
+
+`setup`, `check.quick`, `check.full`, `smoke`, `release`, `rollback`, `watch` (`command`, `minutes` ≤ 40,
+`everySeconds`), `plan`, `protected`, `limits` (`builders` ≤ 3, `minutesPerTask`, `stallMinutes`,
+`spendPerTaskUsd`, `spendPerDayUsd`, `attempts`), `ask_owner_when` (`[{ paths, why }]`), `knownBroken`
+(`[{ test, why }]`, shown as warnings), optional `branch`, `builder`, `checker`. Commands are a shell line or a
+list of words. A project without `release` stops at "checked and joined".
+
+## Commands (`bin/watchpost-factory`)
+
+    init DIR                     add the factory to a project
+    check DIR [--run]            what is missing (with --run: runs the quick check too)
+    idea DIR "words" --ledger R-…  record an idea in Noam's words
+    plan DIR plan.json --idea ID   tasks with touches, done checks and hidden checks -> plan file + contracts
+    run DIR [--release direct|build-manager|none]   builders, checker, join, release
+    status [DIR]                 the numbers and the open questions
+    entry DIR                    the build-manager entry made from the settings file
+    release DIR SHA              release, watch, undo by itself (used as the build manager's release step)
+
+Builders: by default the current default agent (`claude -p`); `scripts/factory/ollama-builder.js` uses a local
+model for small tasks and trials. Checker: a different agent by name (default Codex for the AI judge); the
+automatic checks decide everything they can.
+
+## Safety stops (always wait for Noam)
+
+Over a task's time or spend limit, three failed attempts, the daily spend ceiling, a change under an
+`ask_owner_when` path, an undo that failed. They are stored as questions (`status` lists them) and never
+continue by themselves.
+
+## What is proven, and what is not
+
+See the proof files. Honest limits:
+- Proof builders are scripts and a local model; no cloud model was called (house rule). The default builder
+  (`claude -p`) is wired but has not run inside the factory here.
+- Spend per task is what the builder reports in its progress file; a builder that does not report counts $0.
+- Watchpost and the second project were released to private live copies, not to the live install, until Noam
+  says yes to switching a live release path.
