@@ -13,7 +13,7 @@ other list only reads it. Checked 2026-11-11 on Watchpost.
 | `/api/beads/*` (ready, list, graph) | Server | Engine-backed | Yes | View. Fixed: dependency counts were always 0 |
 | Kanban, Timeline, Stats, Flow pages | Browser | Read the APIs above | Yes | Views |
 | Terminal board (TUI) | `tui/src/lib/masterplan-parser.js` | Its own parser of the plan file | Yes | View (second parser; the proof checks it agrees) |
-| `bd` (Beads) fallback | `runBd()` in `server.js`, used only when no engine is available | Beads' own database | **No** | Dead here: `bd` is not installed on this machine. A competing store if ever installed. Listed for Noam |
+| `bd` (Beads) fallback | was `runBd()` in `server.js` | was Beads' own database | **No** | **Removed** on Noam's yes (11.11.2026). Its five status writes (claim, merge, stop, close, agent failure) now go to the plan file; the startup step that rewrote task states in bd is gone |
 | Build manager "built" marks | `plan_marks` in the build manager's database | Runs the project's own command that edits its plan | Writes through the plan | View plus writer-through-plan |
 | Cross-agent queue | `devops/agent-ops/MASTER_PLAN.md` | `agent_ops.py` | **No** — it keeps its own copies of tasks that belong to project plans (e.g. Rough Cut, Life-Boat items with a project workspace) | **Competing list.** Its own rules call it "the only canonical task-state store". Conflicts with Noam's decision. Listed for Noam |
 | Request ledger | `termfleet-asks` | Hooks, agents | n/a | Requests in Noam's words, not tasks. Stays (factory intake) |
@@ -27,7 +27,7 @@ other list only reads it. Checked 2026-11-11 on Watchpost.
 
 ## Waiting for Noam (nothing removed)
 
-1. Retire the `bd` fallback in `server.js` (dead code on this machine).
+1. ~~Retire the `bd` fallback~~ — done, Noam said yes on 11.11.2026.
 2. The cross-agent queue: keep it only for work that has no project, and make its project items links to the
    project plan instead of copies. This changes another system's rules, so it is his call.
 

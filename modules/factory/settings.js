@@ -154,7 +154,9 @@ function inspect(dir, { run = false } = {}) {
     need('setup', 'how to prepare a fresh copy of the project.');
     const quick = need('check.quick', 'a fast test command (under two minutes) is required.');
     const full = need('check.full', 'a full test command for one exact change is required. Without it nothing can be called checked.');
-    need('smoke', 'how to start the thing and prove it responds.');
+    // Something that goes live must prove it starts; a library that never goes live by itself may skip it.
+    if (settings.release || (settings.smoke !== undefined && settings.smoke !== null && settings.smoke !== '')) need('smoke', 'how to start the thing and prove it responds.');
+    else warn('No "smoke": nothing proves the thing starts. Required before it can go live by itself.');
 
     const tests = countTests(dir);
     if (tests === 0) missing('No test files found in the project. Its checks would prove nothing.');

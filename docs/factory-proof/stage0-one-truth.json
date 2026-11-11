@@ -1,6 +1,6 @@
 {
   "proof": "factory stage 0: one task changed in the plan shows the same everywhere",
-  "at": "2026-11-11T11:10:50.272Z",
+  "at": "2026-11-11T12:19:39.344Z",
   "source": "MASTER_PLAN.md",
   "checkout": "/media/endlessblink/data/my-projects/ai-development/devops/watchpost/.worktrees/factory",
   "passed": true,
@@ -205,6 +205,47 @@
         },
         "terminalBoard": {
           "status": "planned",
+          "found": true
+        }
+      },
+      "problems": []
+    },
+    {
+      "what": "closed through the older close route (/api/beads/close/:id), which used the removed bd store",
+      "views": {
+        "plan": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsList": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": 1
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "done",
           "found": true
         }
       },

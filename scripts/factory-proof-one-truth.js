@@ -115,11 +115,12 @@ async function main() {
             await post(`/api/task/${dep}/status`, { status: 'done' });
             await post(`/api/task/${id}/status`, { status: 'todo' });
         });
+        await step('closed through the older close route (/api/beads/close/:id), which used the removed bd store', () => post(`/api/beads/close/${id}`, { reason: 'proof' }));
     } finally {
         server.kill('SIGTERM');
         await sleep(300);
     }
-    const passed = steps.length === 5 && steps.every(s => s.problems.length === 0);
+    const passed = steps.length === 6 && steps.every(s => s.problems.length === 0);
     const result = { proof: 'factory stage 0: one task changed in the plan shows the same everywhere', at: new Date().toISOString(),
         source: path.relative(repo, source) || source, checkout: repo, passed, steps };
     const text = JSON.stringify(result, null, 2);

@@ -2248,18 +2248,21 @@ app.get('/api/docs/analytics', (req, res) => {
 
 // ============== BEADS API ==============
 const { spawn } = require('child_process');
-const BD_PATH = process.env.BD_PATH || (() => {
-    // Try common Go bin locations
-    const candidates = [
-        `${process.env.HOME}/app-data/go/bin/bd`,
-        `${process.env.HOME}/go/bin/bd`,
-        '/usr/local/bin/bd'
-    ];
-    for (const p of candidates) {
-        if (fs.existsSync(p)) return p;
+// The old Beads ('bd') fallback is gone (Noam, 11.11.2026: the plan file is the one task list).
+// Status changes that used to go to bd go to the plan file, through its engine.
+function setPlanStatus(taskId, status, req = null) {
+    try {
+        const planPath = req ? resolvePlanForRequest(req) : getMasterPlanPath();
+        const entry = getEngineForPlan(planPath, req ? projectForRequest(req) : null);
+        if (!entry || !entry.engine.getTask(taskId)) return false;
+        entry.engine.updateStatus(taskId, status);
+        entry.engine.writeBackStatus(planPath, taskId, status);
+        return true;
+    } catch (err) {
+        console.error(`[Plan] Could not set ${taskId} to ${status}:`, err.message);
+        return false;
     }
-    return 'bd'; // fallback to PATH
-})();
+}
 
 // Track running agents
 const runningAgents = new Map(); // id -> { process, task, startTime, outputBuffer, clients }
@@ -2268,21 +2271,7 @@ const runningAgents = new Map(); // id -> { process, task, startTime, outputBuff
 const agentOutputClients = new Map(); // agentId -> [res, res, ...]
 
 // Helper to run bd commands
-const runBd = (args) => {
-    try {
-        const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-        const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
-        const result = execSync(`${BD_PATH} ${args} --json`, {
-            cwd: projectRoot,
-            encoding: 'utf8',
-            timeout: 10000
-        });
-        return JSON.parse(result);
-    } catch (err) {
-        console.error(`[Beads] Error running bd ${args}:`, err.message);
-        return null;
-    }
-};
+const runBd = () => null; // no second task store: every route answers from the plan file's engine or not at all
 
 function mapNativeTaskStatus(status) {
     if (status === 'done') return 'closed';
@@ -2612,7 +2601,7 @@ function handleAgentClose(taskId, agentData, code) {
         const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
         const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
         try {
-            execSync(`${BD_PATH} update ${taskId} --status todo`, { cwd: projectRoot, timeout: 5000 });
+            setPlanStatus(taskId, 'planned');
         } catch (e) { /* best effort */ }
         broadcastAgentOutput(taskId, {
             type: 'system',
@@ -2802,10 +2791,7 @@ app.post('/api/beads/claim/:id', (req, res) => {
 
     try {
         // First update status in beads
-        execSync(`${BD_PATH} update ${taskId} --status in_progress`, {
-            cwd: path.join(__dirname, '..'),
-            encoding: 'utf8'
-        });
+        setPlanStatus(taskId, 'in_progress', req);
 
         // Get task details (bd show returns an array)
         const taskResult = runBd(`show ${taskId}`);
@@ -3209,10 +3195,7 @@ app.post('/api/beads/merge/:id', (req, res) => {
         }
 
         // Close the bead
-        execSync(`${BD_PATH} close ${taskId} --reason "Merged to main"`, {
-            cwd: projectRoot,
-            encoding: 'utf8'
-        });
+        setPlanStatus(taskId, 'done', req);
 
         res.json({ success: true, message: `Merged ${branchName} to main and closed bead` });
     } catch (err) {
@@ -3285,10 +3268,7 @@ app.post('/api/beads/agents/:id/stop', (req, res) => {
         agentData.status = 'stopped';
 
         // Also update beads status back to ready
-        execSync(`${BD_PATH} update ${taskId} --status todo`, {
-            cwd: path.join(__dirname, '..'),
-            encoding: 'utf8'
-        });
+        setPlanStatus(taskId, 'planned', req);
 
         res.json({ success: true, message: 'Agent stopped' });
     } catch (err) {
@@ -3416,10 +3396,7 @@ Execute the user's instruction now.`;
 app.post('/api/beads/close/:id', (req, res) => {
     const { reason } = req.body;
     try {
-        execSync(`${BD_PATH} close ${req.params.id} --reason "${reason || 'Completed'}"`, {
-            cwd: path.join(__dirname, '..'),
-            encoding: 'utf8'
-        });
+        if (!setPlanStatus(req.params.id, 'done', req)) return res.status(404).json({ error: `${req.params.id} is not in this project's plan file`, reason: reason || 'Completed' });
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -4006,31 +3983,6 @@ app.listen(PORT, HOST, () => {
     const cleanupResults = cleanupStaleWorktrees(24);
     if (cleanupResults.cleaned.length > 0) {
         console.log(`[Startup] Cleaned ${cleanupResults.cleaned.length} stale worktrees`);
-    }
-
-    // TASK-322: Recover orphaned tasks (in_progress in beads but no running agent)
-    try {
-        const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-        if (readProjects().projects.some(project => (project.readOnlyPlan || project.planDoor) && project.masterPlan === masterPlanPath)) {
-            throw new Error('Managed read-only plan: no legacy task recovery');
-        }
-        const orphanProjectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
-        const result = execSync(`${BD_PATH} list --status in_progress --json`, { cwd: orphanProjectRoot, timeout: 5000 });
-        const orphans = JSON.parse(result.toString());
-        for (const task of orphans) {
-            if (!runningAgents.has(task.id)) {
-                console.log(`[Recovery] Reverting orphaned task ${task.id} from in_progress to todo`);
-                execSync(`${BD_PATH} update ${task.id} --status todo`, { cwd: orphanProjectRoot, timeout: 5000 });
-            }
-        }
-        if (orphans.length > 0) {
-            const reverted = orphans.filter(t => !runningAgents.has(t.id));
-            if (reverted.length > 0) {
-                console.log(`[Recovery] Reverted ${reverted.length} orphaned task(s) to todo`);
-            }
-        }
-    } catch (e) {
-        console.log('[Recovery] Could not check for orphaned tasks:', e.message);
     }
 
     // BUG-1113: Periodic cleanup every 1 hour (reduced from 4 hours)
