@@ -26,7 +26,15 @@ function idea(store, { project, repo, settings, words, ledger = '' }) {
 
 // Turn a plan into tasks with contracts. tasks: [{ key, title, touches, done: [{name, run}], hidden: [{path, content}],
 // after: [keys], judge }]. Every task must have a machine-checkable "done" and say what it touches.
-function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD' }) {
+function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD', unclear = '' }) {
+    // Intake: an idea the planner cannot turn into checkable tasks is paused for Noam, and nothing starts.
+    if (unclear) {
+        const plan = openPlan(store, project, repo, settings);
+        try { if (ideaId) plan.setStatus(ideaId, 'paused'); } finally { plan.close(); }
+        store.ask(project, ideaId || '', 'unclear', `${ideaId ? ideaId + ': ' : ''}the idea is not clear enough to build: ${unclear}`);
+        store.event(project, ideaId || '', 'unclear', unclear);
+        return {};
+    }
     if (!Array.isArray(tasks) || !tasks.length) throw new Error('A plan needs at least one task.');
     const keys = new Set();
     for (const t of tasks) {
@@ -45,7 +53,7 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
             const deps = (t.after || []).map(k => ids[k]);
             ids[t.key] = plan.addTask(t.title, [ideaId ? `**Parent**: ${ideaId}` : '', `**Dependencies**: ${deps.length ? deps.join(', ') : 'none'}`,
                 `**Touches**: ${t.touches.join(', ')}`, `**Passes when**: ${t.done.map(d => d.name).join('; ')} (checked by the factory's independent checker)`].filter(Boolean).join('\n'));
-            createContract(store, { project, repo, settings, task: ids[t.key], title: t.title, base, done: t.done, hidden: t.hidden || [], touches: t.touches });
+            createContract(store, { project, repo, settings, task: ids[t.key], title: t.title, base, done: t.done, hidden: t.hidden || [], touches: t.touches, kind: t.kind || null, scenarios: t.scenarios || [] });
             if (t.judge) {
                 const { loadContract, contractDir } = require('./contract');
                 const fs = require('fs');
@@ -58,7 +66,12 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
             const fs = require('fs');
             const text = fs.readFileSync(plan.file, 'utf8');
             const re = new RegExp(`(### ${ideaId}: [^\\n]*\\n(?:(?!### )[^\\n]*\\n)*?)\\*\\*Dependencies\\*\\*: none`);
-            fs.writeFileSync(plan.file, text.replace(re, `$1**Dependencies**: ${Object.values(ids).join(', ')}`));
+            // Risk label of the idea: the strictest kind of its tasks, by rule.
+            const { loadContract } = require('./contract');
+            const { stricter } = require('./roles');
+            const risk = Object.values(ids).map(id => loadContract(store, project, id).kind).reduce(stricter, 'code');
+            fs.writeFileSync(plan.file, text.replace(re, `$1**Dependencies**: ${Object.values(ids).join(', ')}\n**Risk**: ${risk}`));
+            store.event(project, ideaId, 'risk', risk);
             plan.setStatus(ideaId, 'in_progress');
         }
         store.event(project, ideaId || '', 'planned', `${tasks.length} task(s): ${Object.values(ids).join(', ')}`);

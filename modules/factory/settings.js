@@ -96,6 +96,15 @@ function validate(s) {
     if (s.knownBroken !== undefined && (!Array.isArray(s.knownBroken) || !s.knownBroken.every(k => k && typeof k.test === 'string' && typeof k.why === 'string'))) {
         p.push('"knownBroken" must be a list of { test, why }.');
     }
+    for (const k of ['screenPaths', 'riskyPaths']) {
+        if (s[k] !== undefined && (!Array.isArray(s[k]) || !s[k].every(x => typeof x === 'string' && x))) p.push(`"${k}" must be a list of paths.`);
+    }
+    for (const k of ['designer', 'qa', 'review', 'builder']) {
+        const a = s[k];
+        if (a !== undefined && !(a && typeof a.name === 'string' && a.name && commandOk(a.argv))) p.push(`"${k}" must be { name, argv }.`);
+    }
+    if (s.qa && s.builder && s.qa.name === s.builder.name) p.push('"qa" must be a different agent from "builder".');
+    if (s.review && s.builder && s.review.name === s.builder.name) p.push('"review" must be a different agent from "builder".');
     return p;
 }
 

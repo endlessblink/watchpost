@@ -58,3 +58,17 @@ See the proof files. Honest limits:
 - Spend per task is what the builder reports in its progress file; a builder that does not report counts $0.
 - Watchpost and the second project were released to private live copies, not to the live install, until Noam
   says yes to switching a live release path.
+
+## Roles (stage 9, approved by Noam 11.11)
+
+Rules decide, AI does the creative and judgment work. `modules/factory/roles.js`:
+
+- **Router (rules):** a task's kind comes from the files it touches: `riskyPaths` (and `ask_owner_when`) → risky,
+  `screenPaths` (default: html, css, components, pages…) → screen, else code. A planner's label can only make it
+  stricter; the rule runs again on the files actually changed.
+- **Designer** (`designer` in settings): screen tasks get mockups and wait for Noam's pick on the board.
+- **QA** (`qa`) and **reviewer** (`review`): run only after every automatic check passed, side by side; each
+  writes a yes/no verdict file; no file = no. They judge only real breakage, never style, and may not be the builder.
+  A "no" goes back to the builder with the finding; risky changes still wait for Noam's yes.
+- **Real cost:** every agent's own report (`total_cost_usd`) is kept per role and shown on the board.
+- **Intake:** an idea's risk label is its strictest task; an idea the planner calls unclear pauses and asks Noam.

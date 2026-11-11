@@ -73,6 +73,8 @@ function sentence(n) {
         [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task cost `],
         [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
         [' on average. You were asked '], [String(n.questionsPerDay), 'b'], [' questions a day.']];
+    const roles = Object.entries(n.costByRole || {});
+    if (roles.length) parts.push([` Cost by role: ${roles.map(([r, usd]) => `${{ builder: 'builder', designer: 'designer', qa: 'QA', review: 'reviewer' }[r] || r} $${usd.toFixed(2)}`).join(', ')}.`]);
     for (const [text, tag] of parts) summary.append(tag ? el(tag, '', text) : document.createTextNode(text));
 }
 async function answer(id, value, buttons) {
@@ -88,7 +90,8 @@ function question(q) {
     if (q.title) box.append(el('small', '', `${q.task} · ${q.title}`));
     const btns = el('div', 'btns');
     const info = /undone by itself/.test(q.question) && !/UNDO FAILED/.test(q.question);
-    const choices = info ? [['seen', 'Got it', 'yes']] : [['yes', 'Yes', 'yes'], ['later', 'Not now', 'no']];
+    const choices = q.picks ? [...Array(q.picks)].map((_, i) => [`pick:${i + 1}`, `Mockup ${i + 1}`, 'yes']).concat([['later', 'Not now', 'no']])
+        : info ? [['seen', 'Got it', 'yes']] : [['yes', 'Yes', 'yes'], ['later', 'Not now', 'no']];
     const buttons = choices.map(([value, word, cls]) => { const b = el('button', cls, word); b.type = 'button'; return [b, value]; });
     for (const [b, value] of buttons) { b.addEventListener('click', () => answer(q.id, value, buttons.map(x => x[0]))); btns.append(b); }
     box.append(btns);

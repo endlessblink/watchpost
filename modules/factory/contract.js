@@ -23,7 +23,7 @@ function contractDir(store, project, task) { return path.join(store.projectDir(p
 
 // Write the contract. `done` = [{ name, run }] commands that must pass; `hidden` = [{ path, content }] check files
 // the builder must not see; `touches` = paths the task is expected to change (used by the dispatcher).
-function createContract(store, { project, repo, settings, task, title = '', base, done, hidden = [], touches = [] }) {
+function createContract(store, { project, repo, settings, task, title = '', base, done, hidden = [], touches = [], kind = null, scenarios = [] }) {
     if (!TASK_ID.test(task)) throw new Error(`Not a task id: ${task}`);
     if (!Array.isArray(done) || !done.length || !done.every(d => d && typeof d.name === 'string' && commandOk(d.run))) {
         throw new Error('A contract needs at least one "done" check: { name, run }.');
@@ -50,13 +50,28 @@ function createContract(store, { project, repo, settings, task, title = '', base
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, h.content, { mode: 0o600 });
     }
+    // Kind and route come from rules on the files it touches; a planner's suggestion can only make it stricter.
+    const roles = require('./roles');
+    const ruled = roles.kindOf(touches, settings);
+    const finalKind = roles.stricter(ruled, kind);
     const contract = { task, title, project, base, written_at: now(), done, hidden: hidden.map(h => h.path), touches, protected: protectedPaths, hashes,
-        ask_owner_when: settings.ask_owner_when || [] };
+        ask_owner_when: settings.ask_owner_when || [], kind: finalKind, plannerKind: kind || null, route: roles.routeFor(finalKind, settings), scenarios };
     fs.writeFileSync(path.join(dir, 'contract.json'), JSON.stringify(contract, null, 2), { mode: 0o600 });
     store.event(project, task, 'contract', `${done.length} done check(s), ${hidden.length} hidden file(s), ${Object.keys(hashes).length} protected file(s)`);
     return contract;
 }
 
+// The only later change a contract allows: a stricter kind and route (never looser), decided by the router.
+function tightenContract(store, project, task, kind, settings) {
+    const roles = require('./roles');
+    const c = loadContract(store, project, task);
+    const k = roles.stricter(c.kind || 'code', kind);
+    if (k === c.kind) return c;
+    const next = { ...c, kind: k, route: roles.routeFor(k, settings), tightened_at: now(), tightened_from: c.kind };
+    fs.writeFileSync(path.join(contractDir(store, project, task), 'contract.json'), JSON.stringify(next, null, 2), { mode: 0o600 });
+    store.event(project, task, 'rerouted', `${c.kind} -> ${k} (files actually changed)`);
+    return next;
+}
 function loadContract(store, project, task) {
     const file = path.join(contractDir(store, project, task), 'contract.json');
     if (!fs.existsSync(file)) return null;
@@ -119,4 +134,4 @@ function runDone(store, contract, copy, { timeoutSeconds = 900, env = {} } = {})
     return results;
 }
 
-module.exports = { createContract, loadContract, tampering, ownerStops, runDone, changedFiles, covers, contractDir };
+module.exports = { createContract, loadContract, tightenContract, tampering, ownerStops, runDone, changedFiles, covers, contractDir };

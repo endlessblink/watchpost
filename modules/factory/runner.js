@@ -21,6 +21,16 @@ class Factory {
     }
     db() { return this.store.db; }
     async step() {
+        // Design step: ready screen tasks get mockups, then wait for Noam's pick (the dispatcher holds them).
+        const roles = require('./roles');
+        const { loadContract } = require('./contract');
+        for (const t of this.dispatcher.plan.ready()) {
+            const c = loadContract(this.store, this.project, t.id);
+            if (c && roles.designState(this.store, this.project, t.id, c) === 'waiting'
+                && !this.db().prepare("SELECT 1 FROM questions WHERE project=? AND task=? AND kind='design'").get(this.project, t.id)) {
+                roles.runDesigner(this.store, { project: this.project, repo: this.repo, settings: this.settings, task: t.id, contract: c, brief: this.dispatcher.brief(t.id, c) });
+            }
+        }
         const started = this.dispatcher.step();
         const decided = [];
         for (const run of this.db().prepare("SELECT * FROM runs WHERE project=? AND status='built' ORDER BY id").all(this.project)) {

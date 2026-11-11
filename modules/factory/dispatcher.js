@@ -45,6 +45,8 @@ class Dispatcher {
         const busy = new Set(this.running().map(r => r.task));
         return this.plan.ready().filter(t => {
             if (busy.has(t.id) || this.stopped(t.id) || !loadContract(this.store, this.project, t.id)) return false;
+            // Design gate: a screen task waits for Noam's mockup pick.
+            if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
             const runs = this.runs(t.id);
             if (runs.some(r => ['built', 'checked', 'joined'].includes(r.status))) return false;
             if (runs.length >= this.limits.attempts) return false;
@@ -148,6 +150,13 @@ class Dispatcher {
         this.db().prepare('UPDATE runs SET status=?, error=?, ended_at=?, seconds=?, head=? WHERE id=?')
             .run(status, error, new Date(this.clock()).toISOString(), seconds, head, id);
         this.store.event(this.project, run.task, status, error);
+        // Real cost: what the builder itself reported (claude -p --output-format json prints total_cost_usd).
+        const roles = require('./roles');
+        let reported = 0;
+        try { reported = roles.costFromOutput(fs.readFileSync(path.join(this.runDir(run), 'builder.log'), 'utf8')); } catch { /* no log */ }
+        const spend = Math.max(run.spend || 0, reported);
+        if (spend !== run.spend) this.db().prepare('UPDATE runs SET spend=? WHERE id=?').run(spend, id);
+        roles.recordCost(this.store, { project: this.project, task: run.task, run: id, role: 'builder', agent: run.builder, usd: spend });
         if (status === 'built') {
             this.db().prepare('UPDATE runs SET claimed_done=1 WHERE id=?').run(id);
             this.plan.setStatus(run.task, 'review');

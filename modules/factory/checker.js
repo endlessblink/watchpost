@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { toArgv } = require('./settings');
-const { loadContract, tampering, ownerStops, runDone } = require('./contract');
+const { loadContract, tampering, ownerStops, runDone, changedFiles, tightenContract } = require('./contract');
 const { Plan } = require('./plan');
 const { now } = require('./store');
 
@@ -66,7 +66,7 @@ class Checker {
         const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(runId);
         if (!run || run.status !== 'built') throw new Error(`run ${runId} is not waiting for a check`);
         if (this.checker.name === run.builder) throw new Error(`refused: the checker (${this.checker.name}) may not check its own work`);
-        const contract = loadContract(this.store, this.project, run.task);
+        let contract = loadContract(this.store, this.project, run.task);
         const reasons = [];
         const reject = () => {
             this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run(reasons.join('; ').slice(0, 2000), run.id);
@@ -82,6 +82,16 @@ class Checker {
         if (!run.head || run.head === contract.base) { reasons.push('the builder said done but saved no change'); return reject(); }
         const tamper = tampering(contract, this.repo, run.head);
         if (tamper.length) { reasons.push(...tamper.map(t => `tampering: ${t}`)); return reject(); }
+        // The router runs again on the files actually changed: the kind can only get stricter.
+        const roles = require('./roles');
+        const changedKind = roles.kindOf(changedFiles(this.repo, contract.base, run.head).map(c => c.file), this.settings);
+        if (roles.RANK[changedKind] > roles.RANK[contract.kind || 'code']) {
+            contract = tightenContract(this.store, this.project, run.task, changedKind, this.settings);
+            if (roles.designState(this.store, this.project, run.task, contract) === 'waiting') {
+                reasons.push(`it changed screen files, so it is now a screen task and needs a mockup pick before it is built`);
+                return reject();
+            }
+        }
 
         const copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id)));
         if (this.settings.setup) {
@@ -105,10 +115,19 @@ class Checker {
             const r = argv.length ? runCommand(argv, copy, this.env(run), 900) : { ok: false, tail: 'no judge agent configured' };
             if (!r.ok || !/PASS\s*$/.test(r.tail)) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
         }
+        // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
+        let reviewed = [];
+        if (!reasons.length) {
+            const r = roles.runReviewers(this.store, { project: this.project, run, contract, copy, settings: this.settings });
+            reasons.push(...r.reasons);
+            reviewed = r.verdicts;
+        }
         fs.rmSync(copy, { recursive: true, force: true });
         if (reasons.length) return reject();
+        if (reviewed.length) this.store.event(this.project, run.task, 'reviewed', reviewed.map(v => `${v.role} ${v.agent}: yes`).join('; '));
 
         const stops = ownerStops(contract, this.repo, run.head);
+        if (contract.route?.owner && !stops.length) stops.push(`it is a risky change (${contract.kind})`);
         this.db().prepare("UPDATE runs SET status='checked' WHERE id=?").run(run.id);
         this.verdict(run, stops.length ? 'needs-owner' : 'passed', stops);
         this.store.event(this.project, run.task, 'checked', stops.length ? `passed, but needs Noam: ${stops.join('; ')}` : 'passed every check');

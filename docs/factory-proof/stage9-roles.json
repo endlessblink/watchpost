@@ -1,0 +1,102 @@
+{
+  "proof": "factory stage 9: roles, rule router, reviewers and real cost",
+  "at": "2026-11-11T13:55:50.872Z",
+  "checkout": "c18b652",
+  "seconds": 1,
+  "note": "Agents are scripts standing in for Claude/Codex (no model called); they print cost like claude -p --output-format json. Noam's two answers were given by this script through the board route.",
+  "kinds": {
+    "calc": {
+      "planner": "code",
+      "rule": "code",
+      "route": {
+        "design": false,
+        "qa": false,
+        "review": false,
+        "owner": false
+      }
+    },
+    "page": {
+      "planner": "code",
+      "rule": "screen",
+      "route": {
+        "design": true,
+        "qa": true,
+        "review": false,
+        "owner": false
+      }
+    },
+    "charge": {
+      "planner": "code",
+      "rule": "risky",
+      "route": {
+        "design": false,
+        "qa": false,
+        "review": true,
+        "owner": true
+      }
+    }
+  },
+  "runs": [
+    {
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "claude-standin",
+      "status": "joined",
+      "error": ""
+    },
+    {
+      "task": "TASK-4",
+      "attempt": 1,
+      "builder": "claude-standin",
+      "status": "joined",
+      "error": ""
+    },
+    {
+      "task": "TASK-3",
+      "attempt": 1,
+      "builder": "claude-standin",
+      "status": "rejected",
+      "error": "qa (codex-qa-standin) found: scenario 1: the page has no title"
+    },
+    {
+      "task": "TASK-3",
+      "attempt": 2,
+      "builder": "claude-standin",
+      "status": "joined",
+      "error": ""
+    }
+  ],
+  "answers": [
+    {
+      "by": "Noam (simulated through the board route)",
+      "question": "TASK-3 \"Prices page\" changes a screen. Pick a mockup before it is built: 1) /media/endlessblink/data/.dev-tmp/endlessblink/factory-stage9-Ybb5QE/factory-home/sh",
+      "answer": "pick:2",
+      "status": 200
+    },
+    {
+      "by": "Noam (simulated through the board route)",
+      "question": "TASK-4 passed its checks but it is a risky change (risky). May it go live?",
+      "answer": "yes",
+      "status": 200
+    }
+  ],
+  "costByRole": {
+    "builder": 1.24,
+    "designer": 0.25,
+    "qa": 0.24,
+    "review": 0.18
+  },
+  "costPerTask": 0.64,
+  "boardWaiting": [],
+  "checks": {
+    "routerOverrodePlanner": true,
+    "ideaRiskLabel": true,
+    "screenWaitedForMockupPick": true,
+    "qaRejectedAndSentBackWithReason": true,
+    "screenPassedOnRetry": true,
+    "riskyReviewedThenWaitedForNoam": true,
+    "allJoined": true,
+    "realCostPerRoleOnBoard": true
+  },
+  "passed": true
+}

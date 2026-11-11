@@ -19,7 +19,8 @@ function boardData(store, { now = Date.now() } = {}) {
         projects: projects.map(project => {
             const live = db.prepare("SELECT sha, at FROM releases WHERE project=? AND result='live' ORDER BY id DESC LIMIT 1").get(project) || null;
             const spentToday = db.prepare('SELECT COALESCE(SUM(spend),0) s FROM runs WHERE project=? AND started_at>=?').get(project, today).s;
-            const waiting = store.openQuestions(project).map(q => ({ id: q.id, task: q.task, title: title(project, q.task), question: q.question, stop: !!q.safety, at: q.at }));
+            const waiting = store.openQuestions(project).map(q => ({ id: q.id, task: q.task, kind: q.kind, title: title(project, q.task), question: q.question, stop: !!q.safety, at: q.at,
+                picks: q.kind === 'design' ? (q.question.match(/\b\d+\) /g) || []).length : 0 }));
             const building = db.prepare("SELECT * FROM runs WHERE project=? AND status='building' ORDER BY id").all(project)
                 .map(r => ({ task: r.task, title: title(project, r.task), attempt: r.attempt, builder: r.builder, startedAt: r.started_at, spend: r.spend }));
             const checking = db.prepare("SELECT * FROM runs WHERE project=? AND status IN ('built','checked') ORDER BY id").all(project)
@@ -41,7 +42,7 @@ function mountFactoryRoutes(app, { home } = {}) {
     });
     app.post('/api/factory/questions/:id', (req, res) => {
         const answer = String(req.body?.answer || '').trim().toLowerCase();
-        if (!['yes', 'no', 'later', 'seen'].includes(answer)) return res.status(400).json({ error: 'answer must be yes, no, later or seen' });
+        if (!['yes', 'no', 'later', 'seen'].includes(answer) && !/^pick:[1-9]$/.test(answer)) return res.status(400).json({ error: 'answer must be yes, no, later, seen or pick:N' });
         const store = open();
         try {
             const q = store.db.prepare("SELECT * FROM questions WHERE id=? AND status='open'").get(Number(req.params.id));
