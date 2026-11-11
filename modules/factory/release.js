@@ -20,7 +20,8 @@ function buildManagerEntry(settings, repo, { node = process.execPath, factoryHom
         const line = Array.isArray(command) ? command.map(a => `'${a.replace(/'/g, "'\\''")}'`).join(' ') : command;
         return ['/bin/bash', '-c', settings.setup ? `( ${settings.setup} ) && ( ${line} )` : line];
     };
-    const env = { FACTORY_SOURCE_REPO: repo };
+    // Checks run with the same Node as the factory (the build manager's private PATH may find an older one).
+    const env = { FACTORY_SOURCE_REPO: repo, PATH: `${path.dirname(node)}:/usr/local/bin:/usr/bin:/bin` };
     const entry = {
         id: settings.name, mode: settings.release ? 'release' : 'sandbox', repo,
         quick: [{ name: 'Quick check', argv: withSetup(settings.check.quick), timeoutSeconds: 300, env }],
