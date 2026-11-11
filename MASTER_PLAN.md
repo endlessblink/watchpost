@@ -678,10 +678,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1776: Factory: list every task list and which one is the truth
+### ~~TASK-1776~~: Factory: list every task list and which one is the truth (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1775
@@ -690,10 +690,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1777: Factory: make the other lists read-only views of the plan
+### ~~TASK-1777~~: Factory: make the other lists read-only views of the plan (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1775
@@ -702,10 +702,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1778: Factory: proof that one plan change shows the same everywhere
+### ~~TASK-1778~~: Factory: proof that one plan change shows the same everywhere (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1775
@@ -714,10 +714,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1779: Factory: ask Noam before retiring dead task lists
+### ~~TASK-1779~~: Factory: ask Noam before retiring dead task lists (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1775
@@ -726,10 +726,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1780: Factory stage 1: settings file and factory check
+### ~~TASK-1780~~: Factory stage 1: settings file and factory check (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1781, TASK-1782, TASK-1783, TASK-1784
@@ -737,10 +737,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1781: Factory: settings file format and loader (.watchpost/factory.json)
+### ~~TASK-1781~~: Factory: settings file format and loader (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1780
@@ -749,10 +749,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1782: Factory: factory check command that says exactly what is missing
+### ~~TASK-1782~~: Factory: factory check command that says exactly what is missing (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1780
@@ -761,10 +761,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1783: Factory: Watchpost's own settings file
+### ~~TASK-1783~~: Factory: Watchpost's own settings file (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1780
@@ -773,10 +773,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1784: Factory: stage 1 proof on Watchpost and a project with no tests
+### ~~TASK-1784~~: Factory: stage 1 proof on Watchpost and a project with no tests (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1780
@@ -785,10 +785,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1785: Factory stage 2: work contract and hidden checks
+### ~~TASK-1785~~: Factory stage 2: work contract and hidden checks (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1786, TASK-1787, TASK-1788
@@ -796,10 +796,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1786: Factory: work contract per task, stored outside the builder copy
+### ~~TASK-1786~~: Factory: work contract per task, stored outside the builder copy (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1785
@@ -808,10 +808,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1787: Factory: catch edits to protected paths and checks
+### ~~TASK-1787~~: Factory: catch edits to protected paths and checks (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1785
@@ -820,10 +820,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1788: Factory: stage 2 proof with a tampering builder
+### ~~TASK-1788~~: Factory: stage 2 proof with a tampering builder (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1785
@@ -832,10 +832,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1789: Factory stage 3: dispatcher with private copies and watchdogs
+### ~~TASK-1789~~: Factory stage 3: dispatcher with private copies and watchdogs (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1790, TASK-1791, TASK-1792, TASK-1793
@@ -843,10 +843,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1790: Factory: pick ready tasks that do not touch each other, cap three
+### ~~TASK-1790~~: Factory: pick ready tasks that do not touch each other, cap three (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1789
@@ -855,10 +855,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1791: Factory: run each builder in its own copy under .worktrees
+### ~~TASK-1791~~: Factory: run each builder in its own copy under .worktrees (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1789
@@ -867,10 +867,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1792: Factory: watchdogs for time, spend, stalls, retries and daily ceiling
+### ~~TASK-1792~~: Factory: watchdogs for time, spend, stalls, retries and daily ceiling (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1789
@@ -879,10 +879,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1793: Factory: stage 3 proof with three builders and one stuck
+### ~~TASK-1793~~: Factory: stage 3 proof with three builders and one stuck (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1789
@@ -891,10 +891,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1794: Factory stage 4: independent checker gate before release
+### ~~TASK-1794~~: Factory stage 4: independent checker gate before release (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1795, TASK-1796, TASK-1797
@@ -902,10 +902,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1795: Factory: independent checker on a fresh copy, never the builder
+### ~~TASK-1795~~: Factory: independent checker on a fresh copy, never the builder (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1794
@@ -914,10 +914,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1796: Factory: join checked changes one at a time, then hand to release
+### ~~TASK-1796~~: Factory: join checked changes one at a time, then hand to release (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1794
@@ -926,10 +926,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1797: Factory: stage 4 proof with a faked done
+### ~~TASK-1797~~: Factory: stage 4 proof with a faked done (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1794
@@ -938,10 +938,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1798: Factory stage 5: release for any project, watch and auto undo
+### TASK-1798: Factory stage 5: release for any project, watch and auto undo (⏸️ PAUSED)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Paused
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1799, TASK-1800, TASK-1801, TASK-1802
@@ -949,10 +949,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1799: Factory: build manager entry made from the settings file
+### ~~TASK-1799~~: Factory: build manager entry made from the settings file (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1798
@@ -961,10 +961,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1800: Factory: release step that watches health and undoes by itself
+### ~~TASK-1800~~: Factory: release step that watches health and undoes by itself (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1798
@@ -973,10 +973,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1801: Factory: stage 5 proof, bad Watchpost release undone by itself
+### ~~TASK-1801~~: Factory: stage 5 proof, bad Watchpost release undone by itself (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1798
@@ -985,10 +985,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1802: Factory: ask Noam before switching any live release path
+### TASK-1802: Factory: ask Noam before switching any live release path (⏸️ PAUSED)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Paused
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1798
@@ -997,10 +997,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1803: Factory stage 6: idea to live on two kinds of project
+### ~~TASK-1803~~: Factory stage 6: idea to live on two kinds of project (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1804, TASK-1805, TASK-1806, TASK-1807
@@ -1008,10 +1008,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1804: Factory: idea intake and plan-to-tasks command
+### ~~TASK-1804~~: Factory: idea intake and plan-to-tasks command (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1803
@@ -1020,10 +1020,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1805: Factory: run the whole line idea to live on Watchpost
+### ~~TASK-1805~~: Factory: run the whole line idea to live on Watchpost (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1803
@@ -1032,10 +1032,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1806: Factory: ask Noam which second project to try
+### ~~TASK-1806~~: Factory: ask Noam which second project to try (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1803
@@ -1044,10 +1044,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1807: Factory: idea to live on the second project, settings file only
+### ~~TASK-1807~~: Factory: idea to live on the second project, settings file only (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1803
@@ -1056,10 +1056,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1808: Factory stage 7: one board and batched questions
+### ~~TASK-1808~~: Factory stage 7: one board and batched questions (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1809, TASK-1810, TASK-1811
@@ -1067,10 +1067,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1809: Factory: board numbers (no-touch share, false done, undos, cost)
+### ~~TASK-1809~~: Factory: board numbers (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1808
@@ -1079,10 +1079,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1810: Factory: board mockup and Noam picks one
+### ~~TASK-1810~~: Factory: board mockup and Noam picks one (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1808
@@ -1091,10 +1091,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1811: Factory: build the picked board with batched questions
+### ~~TASK-1811~~: Factory: build the picked board with batched questions (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1808
@@ -1114,10 +1114,10 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 
 
 
-### TASK-1813: Factory: init command that adds the factory to a project
+### ~~TASK-1813~~: Factory: init command that adds the factory to a project (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Parent**: TASK-1812
@@ -1135,4 +1135,15 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 **Parent**: TASK-1812
 **Dependencies**: TASK-1813, TASK-1807
 **Passes when**: Proof output with timing.
+
+
+
+### TASK-1815: Fix three stale page tests (project filter, Flow agent rows)
+
+**Priority**: P2
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: none
+**Passes when**: tests/unit/project-archive-filter.test.js and tests/unit/agent-tracks-regression.test.js pass; then remove them from knownBroken in .watchpost/factory.json. Red since 2026-11-06. Flow page is being edited by another lane: coordinate first.
 
