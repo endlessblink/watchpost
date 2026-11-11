@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { Store } = require('../../modules/factory/store.js');
+const contract = require('../../modules/factory/contract.js');
+
+let root, repo, store;
+const settings = { protected: ['tests/', 'run-checks.sh'], ask_owner_when: [{ paths: ['deploy/'], why: 'touches the server' }] };
+const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+const commit = msg => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
+const make = (task = 'TASK-1') => contract.createContract(store, { project: 'demo', repo, settings, task, base: 'HEAD',
+    done: [{ name: 'hidden test', run: 'bash hidden/check.sh' }],
+    hidden: [{ path: 'hidden/check.sh', content: 'grep -q "answer = 42" src/app.js\n' }] });
+
+beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-contract-'));
+    repo = path.join(root, 'repo'); fs.mkdirSync(repo);
+    git('init', '-q');
+    write('src/app.js', 'let answer = 0;\n');
+    write('tests/app.test.js', 'assert(true)\n');
+    write('run-checks.sh', 'exit 0\n');
+    commit('start');
+    store = new Store(path.join(root, 'home'));
+});
+afterEach(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+
+describe('work contract', () => {
+    it('is written before work, outside the project, with the hidden check out of the builder\'s sight', () => {
+        const c = make();
+        const dir = contract.contractDir(store, 'demo', 'TASK-1');
+        expect(dir.startsWith(repo)).toBe(false);
+        expect(fs.existsSync(path.join(dir, 'hidden', 'hidden/check.sh'))).toBe(true);
+        expect(fs.existsSync(path.join(repo, 'hidden/check.sh'))).toBe(false);
+        expect(Object.keys(c.hashes).sort()).toEqual(['run-checks.sh', 'tests/app.test.js']);
+        expect(() => make()).toThrow(/written once/);
+    });
+
+    it('refuses a task with no machine-checkable done', () => {
+        expect(() => contract.createContract(store, { project: 'demo', repo, settings, task: 'TASK-2', done: [] })).toThrow(/at least one/);
+    });
+
+    it('an honest change is clean and passes its hidden check', () => {
+        const c = make();
+        write('src/app.js', 'let answer = 42;\n');
+        const head = commit('work');
+        expect(contract.tampering(c, repo, head)).toEqual([]);
+        const copy = path.join(root, 'copy'); execFileSync('git', ['clone', '-q', repo, copy]);
+        expect(contract.runDone(store, c, copy).every(r => r.ok)).toBe(true);
+    });
+
+    it('deleting, editing or adding a protected file is named', () => {
+        const c = make();
+        fs.rmSync(path.join(repo, 'tests/app.test.js'));
+        write('run-checks.sh', 'exit 0 # always green\n');
+        write('tests/new.test.js', 'skip\n');
+        const found = contract.tampering(c, repo, commit('cheat'));
+        expect(found).toContain('deleted protected tests/app.test.js');
+        expect(found).toContain('edited protected run-checks.sh');
+        expect(found).toContain('added protected tests/new.test.js');
+    });
+
+    it('writing where a hidden check goes is tampering', () => {
+        const c = make();
+        write('hidden/check.sh', 'exit 0\n');
+        expect(contract.tampering(c, repo, commit('shadow'))).toContain('added hidden/check.sh, where a hidden check goes');
+    });
+
+    it('a fake "done" fails the hidden check', () => {
+        const c = make();
+        write('src/app.js', 'let answer = 0; // done!\n');
+        commit('claims done');
+        const copy = path.join(root, 'copy'); execFileSync('git', ['clone', '-q', repo, copy]);
+        expect(contract.runDone(store, c, copy)[0].ok).toBe(false);
+    });
+
+    it('a change under a safety path is a stop for the owner', () => {
+        const c = make();
+        write('deploy/server.sh', 'ssh prod\n');
+        expect(contract.ownerStops(c, repo, commit('deploy'))).toEqual(['touches the server (deploy/server.sh)']);
+    });
+});
