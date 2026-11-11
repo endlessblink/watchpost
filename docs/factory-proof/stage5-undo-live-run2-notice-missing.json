@@ -1,0 +1,239 @@
+{
+  "proof": "factory stage 5 LIVE: a deliberately bad release of the running Watchpost is undone by itself",
+  "at": "2026-11-11T17:14:28.389Z",
+  "seconds": 167,
+  "note": "The running Watchpost on port 6010 (the main checkout), real settings (health every 30 s for 10 min, undo after 2 bad answers). Released by the factory's own release step, not through the live build manager, which was not touched.",
+  "badChange": {
+    "sha": "155f529c4ebc9090f61580be23832115095fc05d",
+    "branch": "factory/stage5-live-bad",
+    "what": "next task id answers 500 once the server has run 45 s"
+  },
+  "before": {
+    "base": "2d9743d0ca035985ad7ee2db95ef268e10654af7",
+    "serverJsClean": true,
+    "healthy": true,
+    "releaseLogExisted": true,
+    "watchpost": {
+      "MainPID": "2166920",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "2170901",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "checksOnBadChange": [
+    {
+      "name": "Quick check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 10,
+      "summary": " Test Files  17 passed (17) |       Tests  90 passed (90)"
+    },
+    {
+      "name": "Full check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 46,
+      "summary": " Test Files  43 passed (43) |       Tests  314 passed (314)"
+    },
+    {
+      "name": "Smoke check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 0,
+      "summary": "smoke ok: Watchpost answered on port 41193"
+    }
+  ],
+  "release": {
+    "exit": 1,
+    "seconds": 93,
+    "said": "undone: unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo ok; reopened -; learn task TASK-1824",
+    "record": {
+      "sha": "155f529c4ebc9090f61580be23832115095fc05d",
+      "result": "undone",
+      "detail": "unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo ok; reopened -; learn task TASK-1824",
+      "at": "2026-11-11T17:14:10.297Z"
+    }
+  },
+  "brokenForUsers": {
+    "from": "2026-11-11T17:13:23.065Z",
+    "to": "2026-11-11T17:14:08.265Z",
+    "polls": 10
+  },
+  "timeline": [
+    {
+      "at": "2026-11-11T17:12:37.802Z",
+      "sec": 56,
+      "watchpost": true,
+      "nextId": true,
+      "head": "2d9743d0ca035985ad7ee2db95ef268e10654af7"
+    },
+    {
+      "at": "2026-11-11T17:12:42.862Z",
+      "sec": 62,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:12:47.887Z",
+      "sec": 67,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:12:52.908Z",
+      "sec": 72,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:12:57.934Z",
+      "sec": 77,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:02.963Z",
+      "sec": 82,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:07.989Z",
+      "sec": 87,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:13.018Z",
+      "sec": 92,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:18.042Z",
+      "sec": 97,
+      "watchpost": true,
+      "nextId": true,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:23.065Z",
+      "sec": 102,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:28.088Z",
+      "sec": 107,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:33.111Z",
+      "sec": 112,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:38.131Z",
+      "sec": 117,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:43.148Z",
+      "sec": 122,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:48.169Z",
+      "sec": 127,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:53.188Z",
+      "sec": 132,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:13:58.209Z",
+      "sec": 137,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:14:03.232Z",
+      "sec": 142,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    },
+    {
+      "at": "2026-11-11T17:14:08.265Z",
+      "sec": 147,
+      "watchpost": false,
+      "nextId": false,
+      "head": "155f529c4ebc9090f61580be23832115095fc05d"
+    }
+  ],
+  "after": {
+    "head": "f6e46271423d6891db886608a3ab85a6087bc8c1",
+    "undoCommit": "f6e46271423d6891db886608a3ab85a6087bc8c1",
+    "savedOnTopByOthers": [],
+    "sameCodeAsBefore": true,
+    "healthy": true,
+    "nextIdAnswers": true,
+    "releaseLog": [
+      "2d9743d0ca035985ad7ee2db95ef268e10654af7 155f529c4ebc9090f61580be23832115095fc05d 2026-11-11T19:12:37+02:00 undone",
+      "155f529c4ebc9090f61580be23832115095fc05d f6e46271423d6891db886608a3ab85a6087bc8c1 2026-11-11T19:14:09+02:00 undo"
+    ],
+    "watchpost": {
+      "MainPID": "2350975",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "2170901",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "learnTask": "TASK-1824",
+  "toldNoam": null,
+  "checks": {
+    "badChangePassedTheProjectChecks": true,
+    "badChangeWasLive": true,
+    "usersSawTheBreak": true,
+    "factoryRecordedUndone": true,
+    "undoneByTheHealthWatch": true,
+    "mainHasTheFactoryUndo": true,
+    "liveCodeBackToBefore": true,
+    "watchpostAnswersAfter": true,
+    "learnTaskAdded": true,
+    "noamToldOnTheBoard": false,
+    "buildWorkerUntouched": true
+  },
+  "passed": false
+}

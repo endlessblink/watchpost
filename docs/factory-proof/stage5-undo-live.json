@@ -1,0 +1,246 @@
+{
+  "proof": "factory stage 5 LIVE: a deliberately bad release of the running Watchpost is undone by itself",
+  "at": "2026-11-11T17:18:22.809Z",
+  "seconds": 166,
+  "note": "The running Watchpost on port 6010 (the main checkout), real settings (health every 30 s for 10 min, undo after 2 bad answers). Released by the factory's own release step, not through the live build manager, which was not touched.",
+  "badChange": {
+    "sha": "3be374818e185bf92331089ce941d4e4949f0aba",
+    "branch": "factory/stage5-live-bad",
+    "what": "next task id answers 500 once the server has run 45 s"
+  },
+  "before": {
+    "base": "f6e46271423d6891db886608a3ab85a6087bc8c1",
+    "serverJsClean": true,
+    "healthy": true,
+    "releaseLogExisted": true,
+    "watchpost": {
+      "MainPID": "2350975",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "2170901",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "checksOnBadChange": [
+    {
+      "name": "Quick check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 11,
+      "summary": " Test Files  17 passed (17) |       Tests  90 passed (90)"
+    },
+    {
+      "name": "Full check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 39,
+      "summary": " Test Files  43 passed (43) |       Tests  314 passed (314)"
+    },
+    {
+      "name": "Smoke check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 0,
+      "summary": "smoke ok: Watchpost answered on port 37645"
+    }
+  ],
+  "release": {
+    "exit": 1,
+    "seconds": 96,
+    "said": "undone: unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo ok; reopened -; learn task TASK-1825",
+    "record": {
+      "sha": "3be374818e185bf92331089ce941d4e4949f0aba",
+      "result": "undone",
+      "detail": "unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo ok; reopened -; learn task TASK-1825",
+      "at": "2026-11-11T17:18:02.502Z"
+    }
+  },
+  "brokenForUsers": {
+    "from": "2026-11-11T17:17:12.367Z",
+    "to": "2026-11-11T17:17:57.577Z",
+    "polls": 10
+  },
+  "timeline": [
+    {
+      "at": "2026-11-11T17:16:27.079Z",
+      "sec": 50,
+      "watchpost": true,
+      "nextId": true,
+      "head": "f6e46271423d6891db886608a3ab85a6087bc8c1"
+    },
+    {
+      "at": "2026-11-11T17:16:32.142Z",
+      "sec": 55,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:16:37.169Z",
+      "sec": 60,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:16:42.194Z",
+      "sec": 65,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:16:47.225Z",
+      "sec": 70,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:16:52.251Z",
+      "sec": 75,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:16:57.280Z",
+      "sec": 80,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:02.306Z",
+      "sec": 85,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:07.335Z",
+      "sec": 90,
+      "watchpost": true,
+      "nextId": true,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:12.367Z",
+      "sec": 95,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:17.391Z",
+      "sec": 100,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:22.417Z",
+      "sec": 105,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:27.441Z",
+      "sec": 110,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:32.461Z",
+      "sec": 115,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:37.485Z",
+      "sec": 120,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:42.508Z",
+      "sec": 125,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:47.530Z",
+      "sec": 130,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:52.554Z",
+      "sec": 135,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:17:57.577Z",
+      "sec": 140,
+      "watchpost": false,
+      "nextId": false,
+      "head": "3be374818e185bf92331089ce941d4e4949f0aba"
+    },
+    {
+      "at": "2026-11-11T17:18:02.695Z",
+      "sec": 145,
+      "watchpost": true,
+      "nextId": true,
+      "head": "57ac5b7e34b33e8e086aba169b03f2b978d181c6"
+    }
+  ],
+  "after": {
+    "head": "57ac5b7e34b33e8e086aba169b03f2b978d181c6",
+    "undoCommit": "57ac5b7e34b33e8e086aba169b03f2b978d181c6",
+    "savedOnTopByOthers": [],
+    "sameCodeAsBefore": true,
+    "healthy": true,
+    "nextIdAnswers": true,
+    "releaseLog": [
+      "f6e46271423d6891db886608a3ab85a6087bc8c1 3be374818e185bf92331089ce941d4e4949f0aba 2026-11-11T19:16:27+02:00 undone",
+      "3be374818e185bf92331089ce941d4e4949f0aba 57ac5b7e34b33e8e086aba169b03f2b978d181c6 2026-11-11T19:17:59+02:00 undo"
+    ],
+    "watchpost": {
+      "MainPID": "2454859",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "2170901",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "learnTask": "TASK-1825",
+  "toldNoam": "watchpost: release 3be37481 became unhealthy and was undone by itself. Reopened: no task named. New task TASK-1825.",
+  "checks": {
+    "badChangePassedTheProjectChecks": true,
+    "badChangeWasLive": true,
+    "usersSawTheBreak": true,
+    "factoryRecordedUndone": true,
+    "undoneByTheHealthWatch": true,
+    "mainHasTheFactoryUndo": true,
+    "liveCodeBackToBefore": true,
+    "watchpostAnswersAfter": true,
+    "learnTaskAdded": true,
+    "noamToldOnTheBoard": true,
+    "buildWorkerUntouched": true
+  },
+  "passed": true
+}

@@ -94,7 +94,8 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
                 // Learn: a failure that reached release becomes a new permanent check.
                 const learn = plan.addTask(`Add a check that catches what broke release ${sha.slice(0, 8)}`,
                     `**Dependencies**: none\n**Passes when**: a check in tests/ fails on ${sha} and passes after the fix. Health said: ${last.replace(/\n/g, ' ').slice(0, 200)}`);
-                store.ask(project, '', 'undone', `${project}: release ${sha.slice(0, 8)} became unhealthy and was undone by itself${back.ok ? '' : ' — BUT THE UNDO FAILED, look now'}. Reopened: ${tasks.join(', ') || 'no task named'}. New task ${learn}.`, { safety: !back.ok });
+                // One notice per release: an unread notice about an earlier undo must not hide this one.
+                store.ask(project, '', `undone:${sha.slice(0, 8)}`,`${project}: release ${sha.slice(0, 8)} became unhealthy and was undone by itself${back.ok ? '' : ' — BUT THE UNDO FAILED, look now'}. Reopened: ${tasks.join(', ') || 'no task named'}. New task ${learn}.`, { safety: !back.ok });
                 return record(back.ok ? 'undone' : 'failed', `unhealthy ${bad}x after ${polls} health checks (${last}); undo ${back.ok ? 'ok' : 'FAILED: ' + back.out.slice(-200)}; reopened ${tasks.join(', ') || '-'}; learn task ${learn}`);
             }
         }

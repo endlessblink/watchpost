@@ -10,7 +10,7 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 | 2 | A builder that deletes or edits a check is caught and rejected | Passed (both tampering builders rejected with the file named; the honest one accepted) | `stage2-tamper.json` |
 | 3 | Three tasks run together without collision; a stuck one is stopped and reported | Passed (8 s overlap, each changed only its file; stuck one stopped after 15 s and reported) | `stage3-dispatch.json` |
 | 4 | A change with faked "done" does not get through | Passed (placeholder and empty "done" rejected; honest change joined) | `stage4-checker.json` |
-| 5 | A bad release on Watchpost is undone by itself | Passed on a private Watchpost with a private build manager (a change that passed every check but crashed 8 s after start was undone; task reopened; lesson task added; Noam told) | `stage5-undo.json` |
+| 5 | A bad release on Watchpost is undone by itself | Passed on a private Watchpost with a private build manager (a change that passed every check but crashed 8 s after start was undone; task reopened; lesson task added; Noam told). **Then passed on the running Watchpost (11.11, live run 3)**, see below | `stage5-undo.json`, `stage5-undo-live.json` |
 | 6 | A second, different project goes idea to live with no factory code changed | Passed: Watchpost (JavaScript) and the Jellyfin worker (Python, Noam's pick), both on private live copies, local AI builder, no question to Noam | `stage6-watchpost.json`, `stage6-jellyfin-worker.json` |
 | 7 | Noam sees both projects in one place | Passed: board A (Noam's pick) with both projects and all six numbers, desktop and phone width | `stage7-board.json` |
 | 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready with its quick check run green, no hand-written settings; its first idea built by a local model (gemma4 e4b), checked and joined; whole run 66 s. Earlier runs with qwen2.5 7B onboarded fine but that model failed the idea three times (refused by the checker each time) | `stage8-onboarding.json` |
@@ -88,6 +88,29 @@ into four tasks on a fresh private project. Result in `real-agents-bigger-trial.
   QA and reviewer (all four were code tasks, so the rule router sent none there). The plan was written as data by the
   planning Claude session.
 
+## Stage 5 on the running Watchpost, 11.11.2026: PASSED on the third run
+
+Noam's yes ("Prove undo on live"). Script `scripts/factory-proof-stage5-live.js`. A deliberately bad change (Watchpost's
+"next task id" answers an error once the server has run 45 s) was saved on top of main, passed the project's quick,
+full (314 tests) and smoke checks, and was put live on the running Watchpost (port 6010) by the factory's own release
+step with the real settings (health every 30 s for 10 min, undo after two bad answers). The live build manager and
+Freelance Desk were not used; the build worker kept running throughout.
+
+- **Run 1: FAILED, and found a real flaw** (`stage5-undo-live-run1-failed.json`). The health watch caught the break,
+  but another agent (the Release fixer) saved to main 30 s after the bad release, and the undo refused because newer
+  work sat on top. The bad code stayed live about 2 minutes until it was undone by hand (`e35b5d1`). **Fixed**
+  (`2d9743d`, Noam's yes): the undo now removes only the released change and keeps others' work; if the two clash
+  it changes nothing and asks a person. Tested on a throwaway repository (fails on the old script).
+- **Run 2: undo worked, notice missing** (`stage5-undo-live-run2-notice-missing.json`). Undone by itself in 93 s,
+  but the board did not tell Noam: an unread notice from run 1 hid it (one open notice per kind). **Fixed:** one
+  notice per release; test added (fails before the fix).
+- **Run 3: PASSED** (`stage5-undo-live.json`). Live 17:16:27 UTC; "next task id" broken for users 17:17:12-17:17:57
+  (45 s); undone by itself after 3 health checks (96 s from release); main's code back to before; Watchpost answering;
+  learn task added; Noam told on the board; build worker untouched.
+- On main's history: each bad change and the factory's undo commit right after it (`155f529`/`f6e4627`,
+  `3be3748`/`57ac5b7`), plus run 1's by-hand undo. The learn tasks the runs added (TASK-1823 to TASK-1825) are about
+  the deliberate breaks and were closed.
+
 ## Sign-in source of the real-agent trials
 
 Neither real-agent trial (1 or 2) recorded which sign-in its agents used. No provider key was set in this machine's
@@ -107,7 +130,7 @@ dollar figures in both trials ($0.91, $0.78) are Claude's own usage estimates, n
 | Reviewer | Stage 9: a script that always says yes | Codex reviewing a risky change |
 | Real cost per role | Stage 9: scripts printing a made-up `total_cost_usd` | Cost read from a real `claude -p` / Codex run |
 | Noam's answers | Stage 9: the proof script answered the mockup pick and the risky yes through the board's answer route | Noam answering on the board |
-| Release and undo | Stages 5, 6: real code, but only on private copies (own port, own home); stage 5 also through a private build manager | The running Watchpost, the real Jellyfin service, the live build manager |
+| Release and undo | Stages 5, 6: private copies; stage 5 also through a private build manager. Stage 5 live: the running Watchpost, released by the factory's own release step | The real Jellyfin service, the live build manager |
 | Stage 5 bad change | Written by the proof script, not by a builder | — |
 
 ## Honest limits

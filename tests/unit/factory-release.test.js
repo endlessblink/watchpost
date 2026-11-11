@@ -79,6 +79,23 @@ describe('release, watch, undo', () => {
         expect(store.db.prepare('SELECT result FROM releases').get().result).toBe('undone');
     });
 
+    it('a second undone release is told on the board even while the first notice is still unread', async () => {
+        // Found in the live stage 5 proof (11.11.2026): the second undo was swallowed by the first open notice.
+        const undoneOnce = async n => {
+            fs.writeFileSync(process.env.LIVE, 'healthy v1\n');
+            write('app.txt', `broken v${n}\n`);
+            git('add', '-A'); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', `v${n}`], { cwd: repo });
+            const sha = git('rev-parse', 'HEAD');
+            expect((await releaseAndWatch({ store, project: 'demo', repo, settings: settings(), sha })).result).toBe('undone');
+            return sha;
+        };
+        const a = await undoneOnce(2), b = await undoneOnce(3);
+        const told = store.openQuestions('demo').map(q => q.question);
+        expect(told).toHaveLength(2);
+        expect(told.some(q => q.includes(a.slice(0, 8)))).toBe(true);
+        expect(told.some(q => q.includes(b.slice(0, 8)))).toBe(true);
+    });
+
     it('a second release of the same project at once is told "busy"', async () => {
         fs.writeFileSync(path.join(store.projectDir('demo'), 'release.lock'), '');
         const r = await releaseAndWatch({ store, project: 'demo', repo, settings: settings(), sha: git('rev-parse', 'HEAD') });
