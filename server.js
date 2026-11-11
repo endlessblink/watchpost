@@ -875,8 +875,6 @@ const getNextId = (content, prefix = 'TASK') => {
 
 // API Endpoint to get the next available ID
 app.get('/api/next-id', (req, res) => {
-    // Deliberately bad change for the factory stage 5 live proof: the running server stops answering 45 s after start.
-    if (require.main === module && process.uptime() > 45) return res.status(500).json({ error: 'deliberate break: factory stage 5 live proof' });
     const prefix = req.query.prefix || 'TASK';
     const masterPlanPath = resolvePlanForRequest(req);
 
