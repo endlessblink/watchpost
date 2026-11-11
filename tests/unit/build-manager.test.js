@@ -76,6 +76,11 @@ describe('changed check settings', () => {
         await manager.quickStep();
         expect(manager.job(old.id).status).toBe('superseded');
         expect(manager.job(old.id).error).toMatch(/check settings changed/);
+        // ... and the same newest change is checked again under the new settings by itself
+        const again = manager.watch();
+        expect(again.map(job => [job.sha, job.status])).toEqual([[sha, 'pending']]);
+        expect(manager.watch()).toEqual([]);
+        await drain();
         config.projects[0].watch = false; reopen();
         const other = manager.submit({ project: 'demo', sha: save('good2') });
         config.projects[0].full = [pass('another')]; reopen();
@@ -140,6 +145,88 @@ describe('a failure that passes later clears itself', () => {
         manager.db.prepare("INSERT INTO phases(job,phase,name,attempt,result,seconds,log) VALUES(?,?,?,1,'passed',0,'')").run(job.id, 'quick', 'value check');
         manager.recover();
         expect(manager.job(broken.id).status).toBe('fixed');
+    });
+
+    it('a newer run that fails only on other tests clears the older failure; one that fails on the same test, or names none, does not', async () => {
+        const failed = (sha, tests) => {
+            const job = manager.submit({ project: 'demo', sha });
+            manager.db.prepare("UPDATE jobs SET status='failed',spec=? WHERE id=?").run(JSON.stringify({ phase: 'full', names: ['suite'] }), job.id);
+            manager.db.prepare("INSERT INTO phases(job,phase,name,attempt,result,seconds,log,detail) VALUES(?,'full','suite',1,'exit:2',0,'',?)").run(job.id, JSON.stringify(tests));
+            return job.id;
+        };
+        const first = failed(save('one'), ['browser_a', 'browser_b']);
+        failed(save('two'), ['browser_b', 'other']);                                   // browser_b still fails
+        manager.sweepFixed('demo');
+        expect(manager.job(first).status).toBe('failed');
+        failed(save('three'), []);                                                    // a crash names nothing
+        manager.sweepFixed('demo');
+        expect(manager.job(first).status).toBe('failed');
+        failed(save('four'), ['other']);                                              // only another test fails
+        manager.sweepFixed('demo');
+        expect(manager.job(first).status).toBe('fixed');
+    });
+});
+
+describe('a stopped release goes to a fixer agent by itself (Noam 11.11)', () => {
+    const starter = file => ({ projects: { demo: { fixer: { start: node(`const fs=require('fs');const a=process.argv.slice(1);fs.appendFileSync(${JSON.stringify(file)}, JSON.stringify({args:a,task:fs.readFileSync(a[a.length-1],'utf8')})+'\\n')`).concat(['{repo}', '{title}', '{task}']) } } } });
+    const started = file => existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+    const commit = (value, ...body) => {
+        writeFileSync(join(repo, 'value'), value); git('add', '-f', '--', 'value');
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', value, ...body.flatMap(line => ['-m', line]));
+        return git('rev-parse', 'HEAD');
+    };
+
+    it('a change that breaks the checks starts one fixer with the failing tests and that change\'s own message, shown as being built, ended by the next release', async () => {
+        const file = join(dir, 'fixers');
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify(starter(file)));
+        manager.submit({ project: 'demo', sha: commit('good') }); await drain();
+        const bad = commit('bad', 'Root cause: the approved card keeps his task', 'Agent: Desk planner agent');
+        manager.submit({ project: 'demo', sha: bad }); await drain();       // watcher-style: no terminal known
+        expect(manager.fixers('demo').map(f => [f.culprit, f.status])).toEqual([[bad, 'queued']]);
+        expect(manager.nowWorking().some(w => w.agent === 'Release fixer')).toBe(true);
+        // a second failure while the fixer works starts no second agent
+        manager.submit({ project: 'demo', sha: commit('bad', 'still bad') }); await drain();
+        await manager.notify(); await manager.notify();
+        const runs = started(file);
+        expect(runs).toHaveLength(1);
+        expect(runs[0].args.slice(-3, -1)).toEqual([repo, `Release fix ${bad.slice(0, 8)}`]);
+        expect(runs[0].task).toMatch(/Failing checks: quick checks failed: value check/);
+        expect(runs[0].task).toContain(`The change that broke them is ${bad.slice(0, 8)}`);
+        expect(runs[0].task).toContain('Root cause: the approved card keeps his task');
+        expect(runs[0].task).toMatch(/never weaken a check/);
+        expect(manager.fixers('demo')[0].status).toBe('started');
+        // the release moves again: the fixer is done and leaves "Being built"
+        manager.submit({ project: 'demo', sha: commit('fixed') }); await drain();
+        expect(manager.fixers('demo')[0].status).toBe('resolved');
+        expect(manager.nowWorking().some(w => w.agent === 'Release fixer')).toBe(false);
+    });
+
+    it('starts nothing without the setting, while a culprit is still being narrowed down, or a third time for the same change', async () => {
+        const file = join(dir, 'fixers');
+        manager.submit({ project: 'demo', sha: commit('good') }); await drain();
+        const bad = commit('bad');
+        manager.submit({ project: 'demo', sha: bad }); await drain();
+        expect(manager.fixers('demo')).toEqual([]);                           // no setting: off
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify(starter(file)));
+        expect(manager.handOff(manager.job(1), { suspects: ['a', 'b'] })).toBe(null);
+        const failed = manager.db.prepare("SELECT * FROM jobs WHERE status='failed'").get();
+        expect(manager.handOff(failed, { culprit: bad })).toBeTruthy();
+        manager.db.prepare("UPDATE fixers SET status='failed'").run();
+        expect(manager.handOff(failed, { culprit: bad })).toBeTruthy();
+        manager.db.prepare("UPDATE fixers SET status='failed'").run();
+        expect(manager.handOff(failed, { culprit: bad })).toBe(null);       // two tries: a person decides
+    });
+
+    it('when the first agent is refused, the fallback starts instead', async () => {
+        const file = join(dir, 'fixers');
+        const setting = starter(file);
+        setting.projects.demo.fixer = { start: node('process.exit(4)'), fallback: setting.projects.demo.fixer.start };
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify(setting));
+        manager.submit({ project: 'demo', sha: commit('good') }); await drain();
+        manager.submit({ project: 'demo', sha: commit('bad') }); await drain();
+        await manager.notify();
+        expect(started(file)).toHaveLength(1);
+        expect(manager.fixers('demo')[0].status).toBe('started');
     });
 });
 

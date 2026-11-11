@@ -34,6 +34,9 @@ class Interrupted extends Error {}
 class Busy extends Interrupted {}
 class PolicyChanged extends Error {}
 const MAX_ATTEMPTS = 3;
+const FIXER_AGENT = 'Release fixer';
+const FIXER_HOURS = 3;
+const FIXER_START_MS = 240000;
 
 // Plan items a saved change says it finished, on an explicit line: "Built: 13.5" or "Built: 13.5, 13.6".
 // A "Plan 13.2" citation alone never counts: a change can cite an item that is only half done.
@@ -137,6 +140,9 @@ class BuildManager {
             CREATE TABLE IF NOT EXISTS plan_marks (
                 id INTEGER PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL, sha TEXT NOT NULL, job INTEGER NOT NULL,
                 result TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS fixers (
+                id INTEGER PRIMARY KEY, project TEXT NOT NULL, job INTEGER NOT NULL, culprit TEXT NOT NULL,
+                status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, ended_at TEXT);
         `);
         // Server, worker and CLI open the same file at once: add columns under one write lock.
         this.db.transaction(() => {
@@ -209,7 +215,9 @@ class BuildManager {
             if (project.watch !== true) continue;
             try {
                 const tip = git(project.repo, 'rev-parse', '--verify', `${project.branch || 'HEAD'}^{commit}`);
-                if (tip !== this.latestSha(project.id) && !this.latestChange(project.id, tip, project.policy)) submitted.push(this.submit({ project: project.id, sha: tip }));
+                // Not yet checked under the current settings is enough: after a settings change the newest change is
+                // the same as before, and requiring a new one left the release with nothing to check (11.11, 09:17).
+                if (!this.latestChange(project.id, tip, project.policy)) submitted.push(this.submit({ project: project.id, sha: tip }));
             } catch (error) { this.watchError = `${project.id}: ${error.message}`; }
         }
         return submitted;
@@ -490,7 +498,94 @@ class BuildManager {
         this.finish(job.id, 'failed', error, blame.text);
         this.announce(this.job(job.id), project, blame, error);
         if (blame.suspects) this.scheduleBisect(job, blame);
+        else this.handOff(this.job(job.id), blame);
+        // A failed run can still show that older failures are gone (their tests pass in it).
+        this.sweepFixed(job.project);
     }
+
+    // ---- a failed release goes to an agent that fixes it ------------------------------------------------------
+    // Noam 11.11: "Every Desk release had been stopping since last night on two checks I hadn't updated for the new
+    // sorting card. I want to make this impossible - that the failed tests will be sent to a relevant agent to fix".
+    // The "your change broke it" message only reaches an agent with a TermFleet terminal, and changes seen by the
+    // watcher have none (all 97 Desk jobs up to 11.11), so nobody was told. Once a failure is pinned to a change (or
+    // there is no earlier pass to compare with), one fixer agent is started in the project with the failing tests
+    // and that change's own message. The agents who saved changes keep working; nobody waits for a person.
+    // Settings: view.json, projects.<id>.fixer.start (argv with {repo}, {title}, {task}); outside the check settings
+    // on purpose, so turning it on never resets the record of which checks passed before.
+    fixerSetting(id) {
+        let setting;
+        try { setting = JSON.parse(fs.readFileSync(path.join(this.stateDir, 'view.json'), 'utf8')).projects?.[id]?.fixer; } catch { return null; }
+        const argv = value => Array.isArray(value) && value.length > 0 && value.every(x => typeof x === 'string' && !x.includes('\0'));
+        // start, then fallback (another provider) when the first is refused, e.g. by TermFleet's usage limits.
+        return argv(setting?.start) ? { starts: [setting.start, setting.fallback].filter(argv) } : null;
+    }
+    handOff(job, blame) {
+        if (!job || job.kind !== 'change' || blame.suspects || !this.fixerSetting(job.project)) return null;
+        const culprit = blame.culprit || job.sha;
+        return this.db.transaction(() => {
+            // One fixer at a time per project; one that has said nothing for three hours no longer holds the place.
+            const since = new Date(Date.now() - FIXER_HOURS * 3600e3).toISOString();
+            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('queued','started') AND created_at>?").get(job.project, since)) return null;
+            // Two fixers for the same change and it still fails: that needs a person, not a third agent.
+            if (this.db.prepare('SELECT COUNT(*) AS n FROM fixers WHERE project=? AND culprit=?').get(job.project, culprit).n >= 2) return null;
+            this.db.prepare("UPDATE fixers SET status='stale',ended_at=? WHERE project=? AND status IN ('queued','started')").run(now(), job.project);
+            const id = Number(this.db.prepare("INSERT INTO fixers(project,job,culprit,status,created_at) VALUES(?,?,?,'queued',?)").run(job.project, job.id, culprit, now()).lastInsertRowid);
+            // Shown in "Being built" on the Releases board until its change is saved or the release passes.
+            this.db.prepare('INSERT INTO working(project,agent,title,plan,started_at,seen_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project,agent) DO UPDATE SET title=excluded.title,seen_at=excluded.seen_at')
+                .run(job.project, FIXER_AGENT, 'Fixing the stopped release', '', now(), now());
+            return id;
+        }).immediate();
+    }
+    fixerTask(fixer, project) {
+        const job = this.job(fixer.job);
+        const message = git(project.repo, 'log', '-1', '--format=%B', fixer.culprit).trim().slice(0, 4000);
+        const known = fixer.culprit !== job.sha || /^first failing change/.test(job.attribution);
+        return [
+            `You are the release fixer for ${job.project} (Watchpost build manager). Releases of this project are stopped: the complete checks of change ${short(job.sha)} failed, so nothing saved since goes live.`,
+            '',
+            `Failing checks: ${job.error}`,
+            '',
+            known ? `The change that broke them is ${short(fixer.culprit)} (its parent passed the same checks). Its own message, with what Noam approved and why:`
+                : `There is no earlier pass of these checks to compare with, so the breaking change is not known. The newest change (${short(fixer.culprit)}) says:`,
+            '-----', message, '-----',
+            '',
+            'Do this:',
+            `1. Work in ${project.repo}. Read the build-manager skill first and follow it.`,
+            '2. Run the failing tests yourself, headless (never a visible browser). If they pass on the newest saved version, a later change already fixed them: say so and stop.',
+            '3. Find why they fail. When a change Noam approved made a check outdated, update the check to the approved behaviour. When the code is wrong, fix the code. Never undo approved behaviour and never weaken a check to make it pass.',
+            `4. Save one change with the lines "Agent: ${FIXER_AGENT}", "Title: <3-5 everyday words>", and a "Root cause:" line. Do not run the release script; the build manager tests and releases it.`,
+            '5. Do not message Noam and do not stop other agents; they keep working. When your change is saved, close this terminal (termfleet-team close self).',
+        ].join('\n');
+    }
+    // Run from the notify lane, so starting an agent never holds up the checks.
+    async launchFixer() {
+        const fixer = this.db.prepare("SELECT * FROM fixers WHERE status='queued' ORDER BY id LIMIT 1").get();
+        if (!fixer) return false;
+        const project = this.projects.get(fixer.project);
+        const setting = this.fixerSetting(fixer.project);
+        if (!project || !setting) { this.db.prepare("UPDATE fixers SET status='skipped',ended_at=? WHERE id=?").run(now(), fixer.id); return true; }
+        const dir = path.join(this.stateDir, fixer.project, 'fixers');
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const task = path.join(dir, `${fixer.id}.md`);
+        fs.writeFileSync(task, this.fixerTask(fixer, project), { mode: 0o600 });
+        const title = `Release fix ${short(fixer.culprit)}`;
+        let result, output = '';
+        for (const start of setting.starts) {
+            result = await runQuiet(start.map(arg => arg.replace('{repo}', project.repo).replace('{title}', title).replace('{task}', task)), project.repo, FIXER_START_MS);
+            output = `${output}\n${result.output.trim()}`.trim();
+            if (result.ok) break;
+        }
+        this.db.prepare('UPDATE fixers SET status=?,output=? WHERE id=?').run(result.ok ? 'started' : 'failed', output.slice(-1000), fixer.id);
+        if (!result.ok) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
+        return true;
+    }
+    // The release is moving again: the fixer's work is done, whoever fixed it.
+    resolveFixers(projectId) {
+        const ended = this.db.prepare("UPDATE fixers SET status='resolved',ended_at=? WHERE project=? AND status IN ('queued','started')").run(now(), projectId).changes;
+        if (ended) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(projectId, FIXER_AGENT);
+        return ended;
+    }
+    fixers(id) { return this.db.prepare('SELECT * FROM fixers WHERE project=? ORDER BY id DESC LIMIT 20').all(id); }
 
     scheduleBisect(target, blame) {
         const unknown = blame.suspects.slice(0, -1);
@@ -509,7 +604,7 @@ class BuildManager {
         const blame = this.blame(target, project, phase, names);
         this.db.prepare('UPDATE jobs SET attribution=? WHERE id=?').run(blame.text, targetId);
         if (blame.suspects) this.scheduleBisect(target, blame);
-        else if (blame.culprit) this.announce(target, project, blame, target.error, 'found');
+        else if (blame.culprit) { this.announce(target, project, blame, target.error, 'found'); this.handOff(this.job(targetId), blame); }
     }
 
     // A failed change whose failing checks have since passed on a newer change that contains it is fixed: it leaves
@@ -523,9 +618,26 @@ class BuildManager {
             let spec;
             try { spec = JSON.parse(job.spec); } catch { continue; }
             if (!spec?.phase || !Array.isArray(spec.names) || !spec.names.length) continue;
-            const passers = this.db.prepare(`SELECT j.id, j.sha FROM jobs j WHERE j.project=? AND j.sha<>? AND j.kind='change' AND
-                (SELECT COUNT(DISTINCT p.name) FROM phases p WHERE p.job=j.id AND p.phase=? AND p.result='passed' AND p.name IN (${spec.names.map(() => '?').join(',')}))=?
-                ORDER BY j.id`).all(projectId, job.sha, spec.phase, ...spec.names, spec.names.length);
+            // Per check: the tests it failed on in its last attempt. A newer run clears a check when it passed it, or
+            // when it failed it only on other tests (one check runs a whole suite: Noam 11.11 "if anything is cleared
+            // it must be updated in watchpost! always"). A run that names no failing tests clears nothing.
+            const lastTests = (id, name) => {
+                const row = this.db.prepare('SELECT result,detail FROM phases WHERE job=? AND phase=? AND name=? ORDER BY attempt DESC, id DESC LIMIT 1').get(id, spec.phase, name);
+                if (!row) return null;
+                let tests = [];
+                try { tests = JSON.parse(row.detail || '[]'); } catch { tests = []; }
+                return { passed: row.result === 'passed', tests };
+            };
+            const broken = new Map(spec.names.map(name => [name, lastTests(job.id, name)?.tests || []]));
+            const clears = id => spec.names.every(name => {
+                const later = lastTests(id, name);
+                if (!later) return false;
+                if (later.passed) return true;
+                const mine = broken.get(name);
+                return mine.length > 0 && later.tests.length > 0 && !later.tests.some(test => mine.includes(test));
+            });
+            const passers = this.db.prepare("SELECT id, sha FROM jobs WHERE project=? AND sha<>? AND kind='change' AND id>? ORDER BY id").all(projectId, job.sha, job.id)
+                .filter(candidate => clears(candidate.id));
             const fixer = passers.find(passer => { try { return ancestor(project.repo, job.sha, passer.sha); } catch { return false; } });
             if (!fixer) continue;
             this.db.transaction(() => {
@@ -678,6 +790,7 @@ class BuildManager {
             this.db.prepare('UPDATE jobs SET deployed=? WHERE id=?').run(deployed ? 1 : 0, job.id);
             this.finish(job.id, 'passed');
         }).immediate();
+        this.resolveFixers(job.project);
         try { await this.markBuilt(job, project, live?.sha); } catch (error) { console.error('[Build manager] plan marks:', error.message); }
     }
 
@@ -754,6 +867,7 @@ class BuildManager {
     // Push is best effort (TermFleet may refuse a background sender). The message stays in the inbox either way,
     // where the terminal's own hook, or a person, reads it.
     async notify() {
+        if (await this.launchFixer()) return;
         const notice = this.db.prepare("SELECT * FROM outbox WHERE status='pending' AND attempts<3 AND read_at IS NULL ORDER BY id LIMIT 1").get();
         if (!notice) return;
         const result = await new Promise(resolve => {
