@@ -86,7 +86,10 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
             last = h.out.slice(-300);
             bad = h.ok ? 0 : bad + 1;
             if (bad >= unhealthyAfter) {
+                // The plan file is the task list, not released code: an undo must never rewind it.
+                const planBefore = fs.readFileSync(plan.file, 'utf8');
                 const back = run(settings.rollback, repo, env);
+                if (fs.readFileSync(plan.file, 'utf8') !== planBefore) { fs.writeFileSync(plan.file, planBefore); plan.mtime = null; }
                 for (const t of tasks) { try { plan.setStatus(t, 'planned'); } catch { /* not in this plan */ } store.event(project, t, 'undone', sha); }
                 // Learn: a failure that reached release becomes a new permanent check.
                 const learn = plan.addTask(`Add a check that catches what broke release ${sha.slice(0, 8)}`,
