@@ -121,7 +121,7 @@ class Dispatcher {
             const r = spawnSync(s[0], s.slice(1), { cwd: copy, env, encoding: 'utf8', timeout: 10 * 60 * 1000 });
             if (r.status !== 0) { this.finish(id, 'failed', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
         }
-        const argv = toArgv(this.builder.argv).map(a => a.replace('{brief}', brief).replace('{task}', task).replace('{copy}', copy));
+        const argv = toArgv(this.builder.argv).map(a => a.replace('{brief}', brief).replace('{task}', task).replace('{copy}', copy).replace('{runDir}', runDir));
         const log = fs.openSync(path.join(runDir, 'builder.log'), 'a');
         const child = spawn(argv[0], argv.slice(1), { cwd: copy, env, detached: true, stdio: ['ignore', log, log] });
         fs.closeSync(log);
