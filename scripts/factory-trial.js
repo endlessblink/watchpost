@@ -41,6 +41,11 @@ const repo = path.join(root, path.basename(trial.project));
         const t = Date.now();
         const r = require('../modules/factory/init').init(repo, { name: trial.name });
         const file = path.join(repo, '.watchpost/factory.json');
+        for (const [dest, src] of Object.entries(trial.addFiles || {})) {
+            fs.mkdirSync(path.dirname(path.join(repo, dest)), { recursive: true });
+            fs.copyFileSync(path.join(here, src), path.join(repo, dest)); // src: relative to the factory checkout
+            git('add', '--', dest);
+        }
         const merged = { ...JSON.parse(fs.readFileSync(file, 'utf8')), ...(trial.settingsPatch || {}) };
         fs.writeFileSync(file, JSON.stringify(merged, null, 2) + '\n');
         git('add', '-A', '--', '.watchpost/factory.json', '.gitignore', ...(r.wrote.includes(merged.plan) ? [merged.plan] : []));

@@ -81,7 +81,7 @@ echo $! > "$PIDF"\n`);
     fs.appendFileSync(path.join(live, '.git/factory-releases'), `${liveBefore} ${git('rev-parse', 'HEAD')} ${new Date().toISOString()} released\n`);
 
     // 4-9. Builder (local AI), independent checker, join, release, watch.
-    const factory = new Factory({ store, project: 'watchpost', repo: live, settings: { ...settings, setup: null },
+    const factory = new Factory({ store, project: 'watchpost', repo: live, settings,
         builder: { name: 'ollama-qwen2.5', argv: [process.execPath, path.join(live, 'scripts/factory/ollama-builder.js')] },
         checker: { name: 'watchpost-checker' }, release: 'direct', backoffSeconds: 5 });
     let log = [];
