@@ -1,8 +1,8 @@
 {
   "trial": "factory stage 6, first project: idea to live on Watchpost (private live copy), no hand in between",
-  "at": "2026-11-11T11:52:13.206Z",
-  "checkout": "bed4a9e",
-  "seconds": 104,
+  "at": "2026-11-11T12:14:46.479Z",
+  "checkout": "43f40b5",
+  "seconds": 108,
   "idea": {
     "id": "TASK-1775",
     "words": "I want plain durations everywhere: \"90 seconds\" should read \"1 min 30 s\", not raw seconds."
@@ -33,7 +33,7 @@
       "builder": "ollama-qwen2.5",
       "status": "joined",
       "error": "",
-      "seconds": 12.062
+      "seconds": 11.055
     }
   ],
   "verdicts": [
@@ -47,7 +47,7 @@
   ],
   "releases": [
     {
-      "sha": "717c8947e542396c3f4d8b7fa86f8208a5d2d824",
+      "sha": "859b1ac0b8a7e726a7da236b8654246b41d28871",
       "result": "live",
       "detail": "healthy for 0.5 min (10 checks); done: TASK-1776"
     }
