@@ -70,7 +70,7 @@ let lastOk = 0;
 function sentence(n) {
     summary.replaceChildren();
     const parts = [['Last 7 days: '], [pct(n.noTouchShare), 'b'], [` of finished tasks went live with no touch from you (${n.tasksFinished} finished). The checker caught `], [pct(n.falseDoneRate), 'b'],
-        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was' : 's were'} undone by itself. A task cost `],
+        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task cost `],
         [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
         [' on average. You were asked '], [String(n.questionsPerDay), 'b'], [' questions a day.']];
     for (const [text, tag] of parts) summary.append(tag ? el(tag, '', text) : document.createTextNode(text));

@@ -114,7 +114,7 @@ function runDone(store, contract, copy, { timeoutSeconds = 900, env = {} } = {})
         const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024,
             env: { ...process.env, ...env, FACTORY_TASK: contract.task } });
         results.push({ name: check.name, ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10,
-            tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n') });
+            tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-40).join('\n') });
     }
     return results;
 }

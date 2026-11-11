@@ -8,7 +8,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const { createContract } = require('../../modules/factory/contract.js');
-const { Checker } = require('../../modules/factory/checker.js');
+const { Checker, gist } = require('../../modules/factory/checker.js');
 const { normalize } = require('../../modules/factory/settings.js');
 
 let root, repo, store, checker, settings, joinedCalls;
@@ -48,6 +48,11 @@ beforeEach(() => {
 afterEach(() => { checker.close(); store.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe('independent checker', () => {
+    it('a failure reason names the error, not the last lines of a stack', () => {
+        const tail = "node:internal/x:1\n  throw err;\nTypeError: slug is not a function\n    at Object.<anonymous> (check.js:2:5)\n    at node:internal/main/run_main_module:36:49\n\nNode.js v22.19.0";
+        expect(gist(tail)).toBe('TypeError: slug is not a function');
+    });
+
     it('refuses to check its own work', () => {
         const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' }, { builder: 'codex' });
         expect(() => checker.check(id)).toThrow(/may not check its own work/);

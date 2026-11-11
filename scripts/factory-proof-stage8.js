@@ -23,7 +23,7 @@ const factory = (...args) => { try { return { code: 0, out: sh(process.execPath,
 
 // The fresh project, as someone would start it.
 fs.mkdirSync(path.join(repo, 'src'), { recursive: true }); fs.mkdirSync(path.join(repo, 'tests'));
-fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'fresh-lib', version: '0.1.0', private: true, main: 'src/index.js', scripts: { test: 'node --test tests/' } }, null, 2));
+fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'fresh-lib', version: '0.1.0', private: true, main: 'src/index.js', scripts: { test: 'node --test' } }, null, 2));
 fs.writeFileSync(path.join(repo, 'src/index.js'), "exports.hello = name => `Hello, ${name}`;\n");
 fs.writeFileSync(path.join(repo, 'tests/hello.test.js'), "const test = require('node:test'); const assert = require('node:assert');\nconst { hello } = require('../src');\ntest('hello', () => assert.strictEqual(hello('Noam'), 'Hello, Noam'));\n");
 sh('git', ['init', '-q']); sh('git', ['config', 'user.name', 'owner']); sh('git', ['config', 'user.email', 'owner@example.invalid']);

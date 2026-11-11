@@ -15,6 +15,12 @@ const { now } = require('./store');
 // The checker is a different agent from the builder (plan decision): by default Codex checks Claude's work.
 const DEFAULT_CHECKER = { name: 'codex', judge: ['codex', 'exec', '{prompt}'] };
 
+// The lines of a failed command that say what went wrong (an error or a wrong answer), not just its last lines.
+function gist(tail) {
+    const lines = tail.split('\n').map(l => l.trim()).filter(Boolean);
+    const telling = lines.filter(l => /error|Error|want|expected|assert|not found|Cannot|failed|FAIL/.test(l) && !/^at /.test(l));
+    return (telling.length ? telling.slice(0, 4) : lines.slice(-3)).join(' / ').slice(0, 600);
+}
 const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout || '').trim()}`);
@@ -83,14 +89,14 @@ class Checker {
             if (!s.ok) { reasons.push(`setup failed: ${s.tail.slice(-300)}`); return reject(); }
         }
         for (const r of runDone(this.store, contract, copy, { env: this.env(run) })) {
-            if (!r.ok) reasons.push(`done check "${r.name}" failed (exit ${r.exit}): ${r.tail.split('\n').slice(-3).join(' / ')}`);
+            if (!r.ok) reasons.push(`done check "${r.name}" failed (exit ${r.exit}): ${gist(r.tail)}`);
         }
         // The hidden check files are removed again before the project's own checks, so they never ride along.
         for (const rel of contract.hidden) fs.rmSync(path.join(copy, rel), { force: true });
         for (const [name, command] of [['quick check', this.settings.check?.quick], ['full check', this.settings.check?.full], ['smoke check', this.settings.smoke]]) {
             if (!command) continue;
             const r = runCommand(command, copy, this.env(run));
-            if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${r.tail.split('\n').slice(-3).join(' / ')}`);
+            if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${gist(r.tail)}`);
         }
         if (contract.judge && !reasons.length) {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
@@ -177,4 +183,4 @@ class Checker {
     close() { this.plan.close(); }
 }
 
-module.exports = { Checker, DEFAULT_CHECKER, freshCopy };
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist };

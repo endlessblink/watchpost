@@ -61,7 +61,8 @@ class Factory {
             }
         }
     }
-    busy() { return this.dispatcher.running().length > 0 || this.dispatcher.pick().length > 0; }
+    // Busy while builders run, while work may start, or while a retry waits out its back-off.
+    busy() { return this.dispatcher.running().length > 0 || this.dispatcher.pick().length > 0 || this.dispatcher.candidates({ ignoreBackoff: true }).length > 0; }
     async drain({ everyMs = 1000, maxMs = 60 * 60 * 1000 } = {}) {
         const until = Date.now() + maxMs;
         const log = [];

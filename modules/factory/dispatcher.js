@@ -41,7 +41,7 @@ class Dispatcher {
         return !!this.db().prepare("SELECT 1 FROM questions WHERE project=? AND task=? AND safety=1 AND status='open'").get(this.project, task);
     }
     // Tasks a builder may take now, in plan order.
-    candidates() {
+    candidates({ ignoreBackoff = false } = {}) {
         const busy = new Set(this.running().map(r => r.task));
         return this.plan.ready().filter(t => {
             if (busy.has(t.id) || this.stopped(t.id) || !loadContract(this.store, this.project, t.id)) return false;
@@ -49,7 +49,7 @@ class Dispatcher {
             if (runs.some(r => ['built', 'checked', 'joined'].includes(r.status))) return false;
             if (runs.length >= this.limits.attempts) return false;
             const last = runs[runs.length - 1];
-            if (last && last.ended_at) {
+            if (last && last.ended_at && !ignoreBackoff) {
                 const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
                 if (Date.parse(last.ended_at) + wait > this.clock()) return false;
             }
