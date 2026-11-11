@@ -228,6 +228,36 @@ describe('a stopped release goes to a fixer agent by itself (Noam 11.11)', () =>
         expect(started(file)).toHaveLength(1);
         expect(manager.fixers('demo')[0].status).toBe('started');
     });
+
+    it('a fixer waiting for Noam\'s approval holds the place (no new terminal per failure); a refused one leaves nothing open', async () => {
+        const closed = join(dir, 'closed');
+        const refuse = (pane, words) => node(`console.log(JSON.stringify({childPaneId:${JSON.stringify(pane)}}));console.log(${JSON.stringify(words)});process.exit(1)`);
+        const close = node(`require('fs').appendFileSync(${JSON.stringify(closed)}, process.argv[1]+'\\n')`).concat(['{pane}']);
+        const waits = 'The new terminal did NOT start its task. It is waiting for Noam to review 3 unknown hooks.';
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify({ projects: { demo: { fixer: { start: refuse('pane-a', waits), fallback: refuse('pane-b', waits), close } } } }));
+        const shut = () => existsSync(closed) ? readFileSync(closed, 'utf8').trim().split('\n') : [];
+        manager.submit({ project: 'demo', sha: commit('good') }); await drain();
+        manager.submit({ project: 'demo', sha: commit('bad') }); await drain();
+        await manager.notify();
+        expect(manager.fixers('demo').map(f => [f.status, JSON.parse(f.panes)])).toEqual([['waiting', ['pane-b']]]);
+        expect(shut()).toEqual(['pane-a']);                                   // only one terminal stays, the one that will start
+        expect(manager.nowWorking().find(w => w.agent === 'Release fixer').title).toBe('Waiting for your approval to start');
+        // the next stopped release opens no second terminal
+        manager.submit({ project: 'demo', sha: commit('bad', 'again') }); await drain();
+        await manager.notify();
+        expect(manager.fixers('demo')).toHaveLength(1);
+        // the release moves again: the waiting terminal is closed, its task is no longer current
+        manager.submit({ project: 'demo', sha: commit('fixed') }); await drain();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        expect(manager.fixers('demo')[0].status).toBe('resolved');
+        expect(shut()).toEqual(['pane-a', 'pane-b']);
+        // refused for another reason: whatever it opened is closed, and the place is free
+        writeFileSync(join(stateDir, 'view.json'), JSON.stringify({ projects: { demo: { fixer: { start: refuse('pane-c', 'usage limit reached'), close } } } }));
+        manager.submit({ project: 'demo', sha: commit('bad', 'broken again') }); await drain();
+        await manager.notify();
+        expect(manager.fixers('demo')[0].status).toBe('failed');
+        expect(shut()).toEqual(['pane-a', 'pane-b', 'pane-c']);
+    });
 });
 
 describe('the plan follows the releases (Desk P-0145)', () => {

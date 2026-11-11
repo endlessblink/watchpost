@@ -154,6 +154,7 @@ class BuildManager {
                 ['subject', "TEXT NOT NULL DEFAULT ''"], ['deployed', 'INTEGER NOT NULL DEFAULT 0'],
                 ['agent', "TEXT NOT NULL DEFAULT ''"], ['title', "TEXT NOT NULL DEFAULT ''"]]);
             add('phases', [['detail', "TEXT NOT NULL DEFAULT '[]'"]]);
+            add('fixers', [['panes', "TEXT NOT NULL DEFAULT '[]'"]]);
             this.db.exec(`INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,attempts,error,created_at)
                 SELECT job,terminal,'result',message,status,attempts,error,'' FROM notices`);
         }).immediate();
@@ -517,7 +518,8 @@ class BuildManager {
         try { setting = JSON.parse(fs.readFileSync(path.join(this.stateDir, 'view.json'), 'utf8')).projects?.[id]?.fixer; } catch { return null; }
         const argv = value => Array.isArray(value) && value.length > 0 && value.every(x => typeof x === 'string' && !x.includes('\0'));
         // start, then fallback (another provider) when the first is refused, e.g. by TermFleet's usage limits.
-        return argv(setting?.start) ? { starts: [setting.start, setting.fallback].filter(argv) } : null;
+        // close ({pane}): ends a terminal a start opened but that will not do the task.
+        return argv(setting?.start) ? { starts: [setting.start, setting.fallback].filter(argv), close: argv(setting.close) ? setting.close : null } : null;
     }
     handOff(job, blame) {
         if (!job || job.kind !== 'change' || blame.suspects || !this.fixerSetting(job.project)) return null;
@@ -525,10 +527,11 @@ class BuildManager {
         return this.db.transaction(() => {
             // One fixer at a time per project; one that has said nothing for three hours no longer holds the place.
             const since = new Date(Date.now() - FIXER_HOURS * 3600e3).toISOString();
-            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('queued','started') AND created_at>?").get(job.project, since)) return null;
+            // 'waiting': its terminal is open and starts once Noam allows it, so no second one is opened meanwhile.
+            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('queued','started','waiting') AND created_at>?").get(job.project, since)) return null;
             // Two fixers for the same change and it still fails: that needs a person, not a third agent.
             if (this.db.prepare('SELECT COUNT(*) AS n FROM fixers WHERE project=? AND culprit=?').get(job.project, culprit).n >= 2) return null;
-            this.db.prepare("UPDATE fixers SET status='stale',ended_at=? WHERE project=? AND status IN ('queued','started')").run(now(), job.project);
+            this.endFixers(job.project, 'stale');
             const id = Number(this.db.prepare("INSERT INTO fixers(project,job,culprit,status,created_at) VALUES(?,?,?,'queued',?)").run(job.project, job.id, culprit, now()).lastInsertRowid);
             // Shown in "Being built" on the Releases board until its change is saved or the release passes.
             this.db.prepare('INSERT INTO working(project,agent,title,plan,started_at,seen_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project,agent) DO UPDATE SET title=excluded.title,seen_at=excluded.seen_at')
@@ -570,18 +573,39 @@ class BuildManager {
         fs.writeFileSync(task, this.fixerTask(fixer, project), { mode: 0o600 });
         const title = `Release fix ${short(fixer.culprit)}`;
         let result, output = '';
+        const panes = new Set();
         for (const start of setting.starts) {
             result = await runQuiet(start.map(arg => arg.replace('{repo}', project.repo).replace('{title}', title).replace('{task}', task)), project.repo, FIXER_START_MS);
             output = `${output}\n${result.output.trim()}`.trim();
+            for (const match of result.output.matchAll(/"childPaneId":"([^"]+)"/g)) panes.add(match[1]);
             if (result.ok) break;
         }
-        this.db.prepare('UPDATE fixers SET status=?,output=? WHERE id=?').run(result.ok ? 'started' : 'failed', output.slice(-1000), fixer.id);
-        if (!result.ok) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
+        // A terminal that only waits for Noam's approval keeps its place; any other refused start leaves nothing open.
+        const waiting = !result.ok && panes.size > 0 && /waiting for Noam/i.test(output);
+        let open = [...panes];
+        if (!result.ok && !waiting) { await this.closePanes(setting, open); open = []; }
+        else if (waiting) { const keep = open.pop(); await this.closePanes(setting, open); open = [keep]; }
+        this.db.prepare('UPDATE fixers SET status=?,output=?,panes=? WHERE id=?')
+            .run(result.ok ? 'started' : waiting ? 'waiting' : 'failed', output.slice(-1000), JSON.stringify(open), fixer.id);
+        if (!result.ok && !waiting) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
+        if (waiting) this.db.prepare('UPDATE working SET title=? WHERE project=? AND agent=?').run('Waiting for your approval to start', fixer.project, FIXER_AGENT);
         return true;
+    }
+    async closePanes(setting, panes) {
+        if (!setting?.close) return;
+        for (const pane of panes) await runQuiet(setting.close.map(arg => arg.replace('{pane}', pane)), this.stateDir, 30000);
+    }
+    // Ends open fixers; a terminal still waiting for approval is closed, since its task is no longer current.
+    endFixers(projectId, status) {
+        const waiting = this.db.prepare("SELECT panes FROM fixers WHERE project=? AND status='waiting'").all(projectId)
+            .flatMap(row => { try { return JSON.parse(row.panes); } catch { return []; } });
+        const ended = this.db.prepare("UPDATE fixers SET status=?,ended_at=? WHERE project=? AND status IN ('queued','started','waiting')").run(status, now(), projectId).changes;
+        if (waiting.length) this.closePanes(this.fixerSetting(projectId), waiting).catch(() => {});
+        return ended;
     }
     // The release is moving again: the fixer's work is done, whoever fixed it.
     resolveFixers(projectId) {
-        const ended = this.db.prepare("UPDATE fixers SET status='resolved',ended_at=? WHERE project=? AND status IN ('queued','started')").run(now(), projectId).changes;
+        const ended = this.endFixers(projectId, 'resolved');
         if (ended) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(projectId, FIXER_AGENT);
         return ended;
     }
