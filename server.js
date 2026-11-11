@@ -2295,8 +2295,8 @@ function mapNativeTaskToIssue(task) {
         status: mapNativeTaskStatus(task.status),
         issue_type: prefix,
         external_ref: task.id,
-        dependency_count: 0,
-        dependent_count: 0
+        dependency_count: Array.isArray(task.deps) ? task.deps.length : (task.dep_count || 0),
+        dependent_count: task.dependent_count || 0
     };
 }
 

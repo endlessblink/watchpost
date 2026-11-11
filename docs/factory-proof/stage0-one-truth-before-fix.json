@@ -1,0 +1,234 @@
+{
+  "proof": "factory stage 0: one task changed in the plan shows the same everywhere",
+  "at": "2026-11-11T11:10:56.458Z",
+  "source": "../../../my-projects/ai-development/devops/watchpost/.worktrees/factory/MASTER_PLAN.md",
+  "checkout": "/media/endlessblink/data/.dev-tmp/endlessblink/tmp.nqXQwG9QQ6",
+  "passed": false,
+  "steps": [
+    {
+      "what": "new task added through the task API",
+      "views": {
+        "plan": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "planned",
+          "lane": ""
+        },
+        "beadsList": {
+          "status": "planned",
+          "lane": "",
+          "deps": 0
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "planned",
+          "lane": "",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "planned",
+          "found": true
+        }
+      },
+      "problems": [
+        "engine lane \"\" != plan \"Proof lane\"",
+        "beads list lane \"\" != plan \"Proof lane\"",
+        "graph lane \"\" != plan \"Proof lane\"",
+        "dependencies differ: engine undefined, beads 0, graph [\"TASK-1775\"]"
+      ]
+    },
+    {
+      "what": "status changed through the plan route (/api/task/:id/status)",
+      "views": {
+        "plan": {
+          "status": "in_progress",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "in_progress",
+          "lane": ""
+        },
+        "beadsList": {
+          "status": "in_progress",
+          "lane": "",
+          "deps": 0
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "in_progress",
+          "lane": "",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "in_progress",
+          "found": true
+        }
+      },
+      "problems": [
+        "engine lane \"\" != plan \"Proof lane\"",
+        "beads list lane \"\" != plan \"Proof lane\"",
+        "graph lane \"\" != plan \"Proof lane\"",
+        "dependencies differ: engine undefined, beads 0, graph [\"TASK-1775\"]"
+      ]
+    },
+    {
+      "what": "status changed through the engine route (/api/tasks/:id/close)",
+      "views": {
+        "plan": {
+          "status": "done",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "done",
+          "lane": ""
+        },
+        "beadsList": {
+          "status": "done",
+          "lane": "",
+          "deps": 0
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "done",
+          "lane": "",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "done",
+          "found": true
+        }
+      },
+      "problems": [
+        "engine lane \"\" != plan \"Proof lane\"",
+        "beads list lane \"\" != plan \"Proof lane\"",
+        "graph lane \"\" != plan \"Proof lane\"",
+        "dependencies differ: engine undefined, beads 0, graph [\"TASK-1775\"]"
+      ]
+    },
+    {
+      "what": "status changed by editing the plan file by hand",
+      "views": {
+        "plan": {
+          "status": "review",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "review",
+          "lane": ""
+        },
+        "beadsList": {
+          "status": "review",
+          "lane": "",
+          "deps": 0
+        },
+        "beadsReady": {
+          "ready": false,
+          "expected": false
+        },
+        "graph": {
+          "status": "review",
+          "lane": "",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "review",
+          "found": true
+        }
+      },
+      "problems": [
+        "engine lane \"\" != plan \"Proof lane\"",
+        "beads list lane \"\" != plan \"Proof lane\"",
+        "graph lane \"\" != plan \"Proof lane\"",
+        "dependencies differ: engine undefined, beads 0, graph [\"TASK-1775\"]"
+      ]
+    },
+    {
+      "what": "prerequisite done and task back to planned: it must appear as ready",
+      "views": {
+        "plan": {
+          "status": "planned",
+          "lane": "Proof lane",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "apiMasterPlan": {
+          "containsHeader": true
+        },
+        "engine": {
+          "status": "planned",
+          "lane": ""
+        },
+        "beadsList": {
+          "status": "planned",
+          "lane": "",
+          "deps": 0
+        },
+        "beadsReady": {
+          "ready": true,
+          "expected": true
+        },
+        "graph": {
+          "status": "planned",
+          "lane": "",
+          "deps": [
+            "TASK-1775"
+          ]
+        },
+        "terminalBoard": {
+          "status": "planned",
+          "found": true
+        }
+      },
+      "problems": [
+        "engine lane \"\" != plan \"Proof lane\"",
+        "beads list lane \"\" != plan \"Proof lane\"",
+        "graph lane \"\" != plan \"Proof lane\"",
+        "dependencies differ: engine undefined, beads 0, graph [\"TASK-1775\"]"
+      ]
+    }
+  ]
+}
