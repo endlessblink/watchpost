@@ -70,11 +70,11 @@ let lastOk = 0;
 function sentence(n) {
     summary.replaceChildren();
     const parts = [['Last 7 days: '], [pct(n.noTouchShare), 'b'], [` of finished tasks went live with no touch from you (${n.tasksFinished} finished). The checker caught `], [pct(n.falseDoneRate), 'b'],
-        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task cost `],
-        [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
+        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task used about `],
+        [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' of plan usage (the CLIs\' own estimate; agents run on your signed-in accounts, so nothing is charged per use) and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
         [' on average. You were asked '], [String(n.questionsPerDay), 'b'], [' questions a day.']];
     const roles = Object.entries(n.costByRole || {});
-    if (roles.length) parts.push([` Cost by role: ${roles.map(([r, usd]) => `${{ builder: 'builder', designer: 'designer', qa: 'QA', review: 'reviewer' }[r] || r} $${usd.toFixed(2)}`).join(', ')}.`]);
+    if (roles.length) parts.push([` Usage by role (estimate): ${roles.map(([r, usd]) => `${{ builder: 'builder', designer: 'designer', qa: 'QA', review: 'reviewer' }[r] || r} $${usd.toFixed(2)}`).join(', ')}.`]);
     for (const [text, tag] of parts) summary.append(tag ? el(tag, '', text) : document.createTextNode(text));
 }
 async function answer(id, value, buttons) {
@@ -115,7 +115,7 @@ function render(data) {
         const section = el('section', 'project');
         const head = el('div', 'head');
         head.append(el('h2', '', p.project),
-            el('small', '', `${p.live ? `Live: ${p.live.sha.slice(0, 7)}, ${ago(p.live.at)}` : 'Not released by the factory yet'} · $${p.spentToday.toFixed(2)} spent today`));
+            el('small', '', `${p.live ? `Live: ${p.live.sha.slice(0, 7)}, ${ago(p.live.at)}` : 'Not released by the factory yet'} · about $${p.spentToday.toFixed(2)} of usage today${p.agentsOn && p.agentsOn.length ? ` · agents on: ${p.agentsOn.join('; ')}` : ''}`));
         const cols = el('div', 'cols');
         cols.append(
             column('Waiting for you', 'var(--act)', p.waiting, question, 'Nothing needs you.'),

@@ -8,11 +8,13 @@
 // sign-in of the agent tools, and the FACTORY_* values of the task. A project may add names in "agentEnv".
 const PASS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'TERM',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
-    'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'OPENAI_API_KEY', 'CODEX_HOME', 'OLLAMA_URL', 'FACTORY_OLLAMA_MODEL',
+    'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'OLLAMA_URL', 'FACTORY_OLLAMA_MODEL',
     'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
 const PASS_PREFIX = ['LC_', 'FACTORY_'];
-// Never passed, even if a project asks: markers of the session that started the factory.
-const NEVER = /^(CLAUDE_CODE_|CLAUDECODE$|CLAUDE_SESSION|CODEX_COMPANION|CODEX_SESSION|TERMFLEET_|CCD_|MCP_|VSCODE_|INVOCATION_ID$)/;
+// Never passed, even if a project asks: markers of the session that started the factory, and every model-provider
+// key, token or provider switch (Noam, 11.11.2026: "never use paid credits, only CLI auth"). The agent CLIs then
+// fall back to their own signed-in accounts, which signin.js checks before an agent starts.
+const NEVER = /^(CLAUDE_CODE_|CLAUDECODE$|CLAUDE_SESSION|CODEX_COMPANION|CODEX_SESSION|TERMFLEET_|CCD_|MCP_|VSCODE_|INVOCATION_ID$|ANTHROPIC_|OPENAI_|AZURE_OPENAI|AWS_|GOOGLE_APPLICATION_CREDENTIALS$|GOOGLE_CLOUD_PROJECT$|VERTEX|BEDROCK|GEMINI_|GROQ_|MISTRAL_|OPENROUTER_|COHERE_|DEEPSEEK_|XAI_)|(_API_KEY|_AUTH_TOKEN|_ACCESS_TOKEN|_SECRET_KEY)$/;
 
 function agentEnv(extra = {}, { from = process.env, allow = [] } = {}) {
     const env = {};

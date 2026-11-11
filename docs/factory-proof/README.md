@@ -57,6 +57,13 @@ Noam's second yes (same limits), run after the clean-environment fix. Result in 
   unreadable verdicts it waits for Noam. Tests use captured Codex-style output (stop-hook lines and a token count on
   the second stream, the answer only in the file). A third paid run needs Noam's yes.
 
+## Sign-in source of the real-agent trials
+
+Neither real-agent trial (1 or 2) recorded which sign-in its agents used. No provider key was set in this machine's
+environment at the time, so they most likely ran on the CLI sign-ins, but that is not proven. From 11.11.2026 every
+run records it, and the factory refuses to start a Claude or Codex agent that is not on its signed-in account. The
+dollar figures in both trials ($0.91, $0.78) are Claude's own usage estimates, not proven charges.
+
 ## Shown only with stand-ins, or never run (exact list)
 
 | Piece | What the proofs used | Never run for real |

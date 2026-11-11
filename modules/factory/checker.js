@@ -128,6 +128,14 @@ class Checker {
             const answerFile = path.join(this.store.projectDir(this.project), 'check', `judge-${run.id}.txt`);
             fs.rmSync(answerFile, { force: true });
             const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt).replace('{answerFile}', answerFile));
+            const signin = argv.length ? require('./signin').signedIn(argv, require('./agent-env').agentEnv({}, { allow: this.settings.agentEnv || [] })) : { ok: true, source: '' };
+            if (!signin.ok) {
+                fs.rmSync(copy, { recursive: true, force: true });
+                this.db().prepare("UPDATE runs SET status='judge-stuck', error=? WHERE id=?").run(`judge not started: ${signin.detail}`, run.id);
+                this.store.ask(this.project, run.task, 'signin', `${run.task}: the judge (${this.checker.name}) was not started: ${signin.detail}. Sign the CLI in, then judge again.`, { safety: true });
+                return { result: 'no-verdict', reasons: [`judge not started: ${signin.detail}`] };
+            }
+            this.store.event(this.project, run.task, 'signin', `judge ${this.checker.name}: ${signin.source}`);
             const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured', stdout: '' };
             const answer = (fs.existsSync(answerFile) ? fs.readFileSync(answerFile, 'utf8') : r.stdout || '').trim();
             const said = judgeVerdict(answer);
@@ -152,6 +160,11 @@ class Checker {
         let reviewed = [];
         if (!reasons.length) {
             const r = roles.runReviewers(this.store, { project: this.project, run, contract, copy, settings: this.settings });
+            if (r.refused) {
+                fs.rmSync(copy, { recursive: true, force: true });
+                this.db().prepare("UPDATE runs SET status='judge-stuck', error=? WHERE id=?").run(r.refused, run.id);
+                return { result: 'no-verdict', reasons: [r.refused] };
+            }
             reasons.push(...r.reasons);
             reviewed = r.verdicts;
         }

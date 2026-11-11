@@ -38,6 +38,9 @@ class Store {
                 id INTEGER PRIMARY KEY, project TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
                 detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
         `);
+        // Sign-in source of each run's agent (added 11.11.2026; older records have none).
+        const cols = this.db.prepare("SELECT name FROM pragma_table_info('runs')").all().map(c => c.name);
+        if (!cols.includes('signin')) this.db.exec("ALTER TABLE runs ADD COLUMN signin TEXT NOT NULL DEFAULT ''");
     }
     projectDir(project) {
         const dir = path.join(this.home, project);

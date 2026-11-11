@@ -28,7 +28,9 @@ function boardData(store, { now = Date.now() } = {}) {
             const done = db.prepare("SELECT task, kind, detail, at FROM events WHERE project=? AND kind IN ('live','undone','finished') AND task!='' AND at>=? ORDER BY id DESC").all(project, today)
                 .map(e => ({ task: e.task, title: title(project, e.task), state: e.kind, at: e.at,
                     touched: !!db.prepare('SELECT 1 FROM questions WHERE project=? AND task=?').get(project, e.task) }));
-            return { project, live, spentToday, waiting, building, checking, done, numbers: metrics(store, { project, now }) };
+            const signins = db.prepare("SELECT detail FROM events WHERE project=? AND kind='signin' ORDER BY id DESC LIMIT 20").all(project).map(e => e.detail);
+            const agentsOn = [...new Map(signins.map(d => [d.split(':')[0], d])).values()];
+            return { project, live, spentToday, agentsOn, waiting, building, checking, done, numbers: metrics(store, { project, now }) };
         }),
     };
 }

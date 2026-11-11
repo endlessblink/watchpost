@@ -60,7 +60,7 @@ class Dispatcher {
     }
     pick() {
         if (this.spentToday() >= this.limits.spendPerDayUsd) {
-            this.store.ask(this.project, '', 'daily-ceiling', `Daily spend ceiling reached for ${this.project} ($${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd}). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
+            this.store.ask(this.project, '', 'daily-ceiling', `Daily usage limit reached for ${this.project} (about $${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd} by the CLIs' own estimate). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
             return [];
         }
         const running = this.running();
@@ -101,6 +101,15 @@ class Dispatcher {
     }
     start(task) {
         const contract = loadContract(this.store, this.project, task);
+        // Only on the signed-in CLI account, never paid credits: ask the agent's CLI first, with the agent's own
+        // clean environment. Not signed in, or cannot tell: the agent is not started and Noam is asked.
+        const signin = require('./signin').signedIn(this.builder.argv, require('./agent-env').agentEnv({}, { allow: this.settings.agentEnv || [] }));
+        if (!signin.ok) {
+            this.store.ask(this.project, task, 'signin', `${task} was not started: ${signin.detail}. Sign the CLI in to your account, then retry.`, { safety: true });
+            this.store.event(this.project, task, 'signin-refused', `${this.builder.name}: ${signin.detail}`);
+            this.plan.setStatus(task, 'paused');
+            return null;
+        }
         const attempt = this.runs(task).length + 1;
         const branch = `factory/${task.toLowerCase()}-a${attempt}`;
         const copy = path.join(this.repo, '.worktrees', `factory-${task.toLowerCase()}-a${attempt}`);
@@ -130,7 +139,8 @@ class Dispatcher {
         child.on('exit', (code, signal) => { entry.exit = code === null ? `signal ${signal}` : code; });
         child.on('error', e => { entry.exit = `could not start: ${e.message}`; });
         this.children.set(Number(id), entry);
-        this.db().prepare('UPDATE runs SET pid=? WHERE id=?').run(child.pid || null, id);
+        this.db().prepare('UPDATE runs SET pid=?, signin=? WHERE id=?').run(child.pid || null, signin.source, id);
+        this.store.event(this.project, task, 'signin', `builder ${this.builder.name}: ${signin.source}`);
         this.plan.setStatus(task, 'in_progress');
         this.store.event(this.project, task, 'started', `run ${id}, attempt ${attempt}, builder ${this.builder.name}, copy ${path.relative(this.repo, copy)}`);
         return Number(id);
@@ -196,7 +206,7 @@ class Dispatcher {
             }
             const elapsed = (t - Date.parse(run.started_at)) / 1000;
             if (elapsed > this.limits.minutesPerTask * 60) { this.stop(run, 'over-time', `over its time limit (${this.limits.minutesPerTask} min)`); continue; }
-            if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its spend limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd})`); continue; }
+            if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
             let lastCommit = 0;
             try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
             const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit);
@@ -208,7 +218,7 @@ class Dispatcher {
     // One step: watchdogs, then start what may start. Returns the ids of runs started.
     step() {
         this.tick();
-        return this.pick().map(task => this.start(task));
+        return this.pick().map(task => this.start(task)).filter(id => id !== null);
     }
     async drain({ everyMs = 1000, maxMs = 30 * 60 * 1000 } = {}) {
         const until = Date.now() + maxMs;

@@ -25,7 +25,8 @@ section "AI Work Factory (R-26913)". Proof of every stage: [factory-proof/](fact
 
 `setup`, `check.quick`, `check.full`, `smoke`, `release`, `rollback`, `watch` (`command`, `minutes` ≤ 40,
 `everySeconds`), `plan`, `protected`, `limits` (`builders` ≤ 3, `minutesPerTask`, `stallMinutes`,
-`spendPerTaskUsd`, `spendPerDayUsd`, `attempts`), `ask_owner_when` (`[{ paths, why }]`), `knownBroken`
+`spendPerTaskUsd`, `spendPerDayUsd` — usage limits measured by the agent CLIs' own dollar estimate; on sign-in
+nothing is charged per use — `attempts`), `ask_owner_when` (`[{ paths, why }]`), `knownBroken`
 (`[{ test, why }]`, shown as warnings), optional `branch`, `builder`, `checker`. Commands are a shell line or a
 list of words. A project without `release` stops at "checked and joined".
 
@@ -74,3 +75,16 @@ Rules decide, AI does the creative and judgment work. `modules/factory/roles.js`
   A "no" goes back to the builder with the finding; risky changes still wait for Noam's yes.
 - **Real cost:** every agent's own report (`total_cost_usd`) is kept per role and shown on the board.
 - **Intake:** an idea's risk label is its strictest task; an idea the planner calls unclear pauses and asks Noam.
+
+## Accounts: signed-in CLIs only, never paid credits (Noam, 11.11.2026)
+
+"It should never use paid ctedits. Only cli auth." Enforced in code:
+
+- No model-provider key, token or provider switch ever reaches an agent (`ANTHROPIC_*`, `OPENAI_*`, `*_API_KEY`,
+  `*_AUTH_TOKEN`, Bedrock/Vertex/AWS/Google credentials, …), even if a project lists it (`modules/factory/agent-env.js`).
+- Before a Claude or Codex agent starts (builder, AI judge, QA, reviewer, designer), the factory asks that CLI for its
+  own sign-in status with the agent's environment: Claude must say `claude.ai` / `firstParty`; Codex must say
+  "Logged in using ChatGPT". Otherwise, or if it cannot tell, the agent is not started and Noam is asked
+  (`modules/factory/signin.js`). Local models and scripts use no account.
+- Each run records its sign-in source; the board shows which accounts the agents ran on. Dollar figures are the
+  CLIs' estimate of usage, not money charged.

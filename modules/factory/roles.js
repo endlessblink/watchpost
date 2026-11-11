@@ -70,6 +70,11 @@ function runDesigner(store, { project, repo, settings, task, contract, brief }) 
     if (fs.existsSync(dir) && fs.readdirSync(dir).length) return;
     fs.mkdirSync(dir, { recursive: true });
     const d = settings.designer;
+    const si = require('./signin').signedIn(d.argv, require('./agent-env').agentEnv({}, { allow: settings.agentEnv || [] }));
+    if (!si.ok) {
+        store.ask(project, task, 'signin', `${task}: the designer (${d.name}) was not started: ${si.detail}. Sign the CLI in, then retry.`, { safety: true });
+        return;
+    }
     const prompt = `${brief}\n\nYou are the designer. Do not change the project. Write two different mockups of the screen this task changes, as self-contained HTML files, into the folder named by FACTORY_DESIGN_DIR.`;
     const argv = toArgv(d.argv).map(a => a.replace('{brief}', prompt).replace('{task}', task));
     const r = spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
@@ -94,6 +99,15 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
     const reasons = [];
     for (const [role, agent] of roles) if (agent.name === run.builder) reasons.push(`${role}: refused, ${agent.name} built this change and may not judge it`);
     if (reasons.length) return { reasons, verdicts: [] };
+    const signin = require('./signin');
+    for (const [role, agent] of roles) {
+        const si = signin.signedIn(agent.argv, require('./agent-env').agentEnv({}, { allow: settings.agentEnv || [] }));
+        if (!si.ok) {
+            store.ask(project, run.task, 'signin', `${run.task}: ${role} (${agent.name}) was not started: ${si.detail}. Sign the CLI in, then check again.`, { safety: true });
+            return { reasons: [], verdicts: [], refused: `${role} not started: ${si.detail}` };
+        }
+        store.event(project, run.task, 'signin', `${role} ${agent.name}: ${si.source}`);
+    }
     const scenarios = (contract.scenarios || []).map(s => (typeof s === 'string' ? s : s.text));
     const workdir = path.join(store.projectDir(project), 'review', String(run.id));
     fs.mkdirSync(workdir, { recursive: true });
