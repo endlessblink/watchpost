@@ -71,6 +71,23 @@ Noam's yes in this session ("Yes, run it"), after the sign-in rule and the judge
 - Seen in Codex's answer: it tried to record completion in TermFleet (its own instructions) and its read-only sandbox
   refused; nothing was written. Not a factory problem, but the judge prompt could tell it not to.
 
+## Bigger real-agent trial, 11.11.2026: PASSED (sign-in only; about $1.38 of Claude plan usage)
+
+Noam's yes ("Bigger real trial first"). One idea ("a title card: slug, word count and Title Case in one call") split
+into four tasks on a fresh private project. Result in `real-agents-bigger-trial.json`:
+
+- Three independent tasks (slug, word count, Title Case) were built by **real Claude at the same time**, each passed
+  its hidden test and the project's tests, was judged by **real Codex (PASS)**, and joined one at a time with the full
+  check again on top. The dependent task (the card) waited until all three had joined.
+- The card failed once: its private copy started from the plan-time version, so its hidden test could not find
+  `./slug`. The retry, told why, passed the hidden test, Codex and the join check. **Fixed since:** every builder's
+  copy now starts from the newest main line (tested; stages 3 and 9 pass again).
+- 5 builder runs, 4 tasks joined, no collisions, idea closed, every agent on sign-in (Claude claude.ai Max; Codex
+  ChatGPT). Total 282 s. Usage about $1.38 by Claude's own estimate (not a charge); Codex reports tokens only.
+- Not exercised in this trial: release, health watch and undo (no release step on a private copy); the design step,
+  QA and reviewer (all four were code tasks, so the rule router sent none there). The plan was written as data by the
+  planning Claude session.
+
 ## Sign-in source of the real-agent trials
 
 Neither real-agent trial (1 or 2) recorded which sign-in its agents used. No provider key was set in this machine's
