@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+// AI Work Factory command line. See docs/ai-work-factory.md.
+'use strict';
+const path = require('path');
+const settings = require('../modules/factory/settings');
+
+const [cmd, ...rest] = process.argv.slice(2);
+const flag = name => { const i = rest.indexOf(name); if (i < 0) return false; rest.splice(i, 1); return true; };
+
+function usage() {
+    console.log(`watchpost-factory — the AI Work Factory
+
+  check [DIR] [--run] [--json]   Say exactly what DIR is missing before the factory can run on it
+                                 (--run also runs its quick check)
+  help                           This text`);
+}
+
+async function main() {
+    switch (cmd) {
+    case 'check': {
+        const json = flag('--json'), run = flag('--run');
+        const result = settings.inspect(path.resolve(rest[0] || '.'), { run });
+        console.log(json ? JSON.stringify(result, null, 2) : settings.format(result));
+        return result.ready ? 0 : 1;
+    }
+    case undefined: case 'help': case '--help': usage(); return 0;
+    default: console.error(`Unknown command: ${cmd}`); usage(); return 2;
+    }
+}
+
+main().then(code => process.exit(code), e => { console.error(e.message); process.exit(2); });

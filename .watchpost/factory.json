@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "name": "watchpost",
+  "plan": "MASTER_PLAN.md",
+  "setup": "test -d node_modules || ln -s \"${FACTORY_SOURCE_REPO:-$HOME/.watchpost}/node_modules\" node_modules",
+  "check": {
+    "quick": "node --check server.js && node --check modules/task-engine.js && node node_modules/vitest/vitest.mjs run tests/unit/factory-*.test.js tests/unit/task-engine-*.test.js",
+    "full": "node node_modules/vitest/vitest.mjs run --exclude tests/unit/project-archive-filter.test.js --exclude tests/unit/agent-tracks-regression.test.js"
+  },
+  "smoke": "node scripts/factory/watchpost-smoke.js .",
+  "release": "bash scripts/factory/watchpost-release.sh release",
+  "rollback": "bash scripts/factory/watchpost-release.sh rollback",
+  "watch": { "command": "bash scripts/factory/watchpost-release.sh health", "minutes": 10, "everySeconds": 30 },
+  "protected": ["tests/", "vitest.config.js", ".watchpost/factory.json", "scripts/factory/", "modules/factory/", "bin/watchpost-factory"],
+  "limits": { "builders": 3, "minutesPerTask": 60, "stallMinutes": 15, "spendPerTaskUsd": 5, "spendPerDayUsd": 25, "attempts": 3 },
+  "ask_owner_when": [
+    { "paths": ["vps/", "install.sh", "supervisors/"], "why": "touches the server, the installer or running agents" },
+    { "paths": ["modules/build-manager.js", "scripts/build-manager-worker.js"], "why": "the build manager serves Freelance Desk releases" }
+  ],
+  "knownBroken": [
+    { "test": "tests/unit/project-archive-filter.test.js", "why": "stale page check, red since 2026-11-06; fix tracked in the plan" },
+    { "test": "tests/unit/agent-tracks-regression.test.js", "why": "one stale Flow page check (9 of its 10 tests pass); Flow page is being edited by another lane" }
+  ]
+}

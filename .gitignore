@@ -20,7 +20,8 @@ local/
 .omx/
 
 # Per-project task databases
-.watchpost/
+.watchpost/*
+!.watchpost/factory.json
 
 # Private development and acceptance copies
 .worktrees/
