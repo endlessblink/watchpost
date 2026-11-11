@@ -51,10 +51,16 @@ case "${1:-}" in
     [ -s "$LOG" ] || { echo "nothing to undo" >&2; exit 4; }
     read -r PREV SHA _ STATE < <(grep ' released$' "$LOG" | tail -1)
     [ -n "${SHA:-}" ] || { echo "nothing to undo" >&2; exit 4; }
-    [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "refusing: newer changes are saved on top of $SHA; a person must decide" >&2; exit 5; }
+    git merge-base --is-ancestor "$SHA" HEAD || { echo "refusing: the released $SHA is no longer in the live folder; a person must decide" >&2; exit 5; }
+    # Other work saved on top of the release (common: several agents save to the same main line) stays; only the
+    # released change is undone. If undoing it clashes with that newer work, nothing changes and a person decides.
+    [ "$(git rev-parse HEAD)" = "$SHA" ] || echo "newer changes are saved on top of $SHA; undoing only the released change"
     RANGE="${PREV:+${PREV}..}${SHA}"; [ -n "$PREV" ] || RANGE="${SHA}^..${SHA}"
-    git -c user.name="${GIT_AUTHOR_NAME:-Watchpost factory}" -c user.email="${GIT_AUTHOR_EMAIL:-factory@localhost}" \
-      revert --no-edit "$RANGE" >/dev/null
+    if ! git -c user.name="${GIT_AUTHOR_NAME:-Watchpost factory}" -c user.email="${GIT_AUTHOR_EMAIL:-factory@localhost}" \
+      revert --no-edit "$RANGE" >/dev/null 2>&1; then
+      git revert --abort >/dev/null 2>&1 || true
+      echo "refusing: undoing $SHA clashes with newer changes saved on top of it; a person must decide" >&2; exit 5
+    fi
     sed -i "s/^${PREV} ${SHA} \(.*\) released$/${PREV} ${SHA} \1 undone/" "$LOG"
     echo "$SHA $(git rev-parse HEAD) $(date -Iseconds) undo" >> "$LOG"
     restart_and_wait

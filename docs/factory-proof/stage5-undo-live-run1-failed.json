@@ -1,0 +1,238 @@
+{
+  "proof": "factory stage 5 LIVE: a deliberately bad release of the running Watchpost is undone by itself",
+  "at": "2026-11-11T17:02:29.948Z",
+  "seconds": 156,
+  "note": "The running Watchpost on port 6010 (the main checkout), real settings (health every 30 s for 10 min, undo after 2 bad answers). Released by the factory's own release step, not through the live build manager, which was not touched.",
+  "badChange": {
+    "sha": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91",
+    "branch": "factory/stage5-live-bad",
+    "what": "next task id answers 500 once the server has run 45 s"
+  },
+  "before": {
+    "base": "f98bb51794850dcc31706a53709311222af51fc8",
+    "serverJsClean": true,
+    "healthy": true,
+    "releaseLogExisted": false,
+    "watchpost": {
+      "MainPID": "1123397",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "1117932",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "checksOnBadChange": [
+    {
+      "name": "Quick check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 9,
+      "summary": " Test Files  16 passed (16) |       Tests  87 passed (87)"
+    },
+    {
+      "name": "Full check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 36,
+      "summary": " Test Files  42 passed (42) |       Tests  310 passed (310)"
+    },
+    {
+      "name": "Smoke check",
+      "passed": true,
+      "exit": 0,
+      "seconds": 0,
+      "summary": "smoke ok: Watchpost answered on port 46477"
+    }
+  ],
+  "release": {
+    "exit": 1,
+    "seconds": 92,
+    "said": "failed: unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo FAILED: refusing: newer changes are saved on top of d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91; a person must decide; reopened -; learn task TASK-1823",
+    "record": {
+      "sha": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91",
+      "result": "failed",
+      "detail": "unhealthy 2x after 3 health checks (unhealthy: Watchpost on port 6010 does not answer); undo FAILED: refusing: newer changes are saved on top of d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91; a person must decide; reopened -; learn task TASK-1823",
+      "at": "2026-11-11T17:02:10.869Z"
+    }
+  },
+  "brokenForUsers": {
+    "from": "2026-11-11T17:01:24.611Z",
+    "to": "2026-11-11T17:02:09.866Z",
+    "polls": 10
+  },
+  "timeline": [
+    {
+      "at": "2026-11-11T17:00:39.318Z",
+      "sec": 46,
+      "watchpost": true,
+      "nextId": true,
+      "head": "f98bb51794850dcc31706a53709311222af51fc8"
+    },
+    {
+      "at": "2026-11-11T17:00:44.374Z",
+      "sec": 51,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:00:49.411Z",
+      "sec": 56,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:00:54.447Z",
+      "sec": 61,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:00:59.477Z",
+      "sec": 66,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:04.502Z",
+      "sec": 71,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:09.527Z",
+      "sec": 76,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:14.552Z",
+      "sec": 81,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:19.582Z",
+      "sec": 86,
+      "watchpost": true,
+      "nextId": true,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:24.611Z",
+      "sec": 91,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:29.639Z",
+      "sec": 96,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:34.676Z",
+      "sec": 101,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:39.704Z",
+      "sec": 106,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:44.730Z",
+      "sec": 111,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:49.753Z",
+      "sec": 116,
+      "watchpost": false,
+      "nextId": false,
+      "head": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91"
+    },
+    {
+      "at": "2026-11-11T17:01:54.785Z",
+      "sec": 121,
+      "watchpost": false,
+      "nextId": false,
+      "head": "ca86a67c879655ea0d09118e45a173f440c173a4"
+    },
+    {
+      "at": "2026-11-11T17:01:59.819Z",
+      "sec": 126,
+      "watchpost": false,
+      "nextId": false,
+      "head": "ca86a67c879655ea0d09118e45a173f440c173a4"
+    },
+    {
+      "at": "2026-11-11T17:02:04.843Z",
+      "sec": 131,
+      "watchpost": false,
+      "nextId": false,
+      "head": "ca86a67c879655ea0d09118e45a173f440c173a4"
+    },
+    {
+      "at": "2026-11-11T17:02:09.866Z",
+      "sec": 136,
+      "watchpost": false,
+      "nextId": false,
+      "head": "ca86a67c879655ea0d09118e45a173f440c173a4"
+    }
+  ],
+  "after": {
+    "head": "ca86a67c879655ea0d09118e45a173f440c173a4",
+    "headSubject": "Release fixer: one waiting terminal holds the place; a refused start leaves nothing open",
+    "headParent": "d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91",
+    "sameCodeAsBefore": false,
+    "healthy": false,
+    "nextIdAnswers": false,
+    "releaseLog": [
+      "f98bb51794850dcc31706a53709311222af51fc8 d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91 2026-11-11T19:00:39+02:00 released"
+    ],
+    "watchpost": {
+      "MainPID": "2128337",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    },
+    "buildWorker": {
+      "MainPID": "1117932",
+      "NRestarts": "0",
+      "ActiveState": "active"
+    }
+  },
+  "learnTask": "TASK-1823",
+  "toldNoam": "watchpost: release d4a64d27 became unhealthy and was undone by itself — BUT THE UNDO FAILED, look now. Reopened: no task named. New task TASK-1823.",
+  "checks": {
+    "badChangePassedTheProjectChecks": true,
+    "badChangeWasLive": true,
+    "usersSawTheBreak": true,
+    "factoryRecordedUndone": false,
+    "undoneByTheHealthWatch": true,
+    "mainNewestCommitIsTheUndo": false,
+    "liveCodeBackToBefore": false,
+    "watchpostAnswersAfter": false,
+    "learnTaskAdded": true,
+    "noamToldOnTheBoard": true,
+    "buildWorkerUntouched": true
+  },
+  "passed": false
+}
