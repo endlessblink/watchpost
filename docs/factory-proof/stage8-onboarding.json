@@ -1,8 +1,8 @@
 {
   "proof": "factory stage 8: a fresh project is onboarded in under fifteen minutes",
-  "at": "2026-11-11T13:08:54.135Z",
-  "checkout": "7360342",
-  "totalSeconds": 396,
+  "at": "2026-11-11T14:13:12.238Z",
+  "checkout": "00eaea9",
+  "totalSeconds": 66,
   "settingsMadeByInit": {
     "version": 1,
     "name": "fresh-lib",
@@ -83,35 +83,32 @@
     },
     {
       "name": "run: build, check, join",
-      "seconds": 396,
+      "seconds": 66,
       "exit": 0,
       "out": [
-        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\"",
-        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\"",
-        "TASK-2: rejected — done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\""
+        "TASK-2: passed"
       ]
     },
     {
       "name": "status",
-      "seconds": 396,
+      "seconds": 66,
       "exit": 0,
       "out": [
         "Factory: fresh-lib",
-        "  finished tasks 0, live with no touch from Noam -",
-        "  false \"done\" 100% of 3 claims",
+        "  finished tasks 1, live with no touch from Noam 100%",
+        "  false \"done\" 0% of 1 claims",
         "  releases: 0 live, 0 undone by themselves, 0 failed",
-        "  per task: $0 and 0.6 min",
-        "  questions to Noam: 0.1/day, 1 open",
-        "  STOP fresh-lib TASK-2 TASK-2 stopped: 3 failed attempts; last: done check \"slugs are web-safe\" failed (exit 1): slug(\"Hello World!\") = \"hello-world-\", want \"hello-world\" / slug(\"  Many   spaces \") = \"-many-spaces-\", want \"many-spaces\". Retry, change the task, or drop it?"
+        "  per task: $0 and 1.1 min",
+        "  questions to Noam: 0/day, 0 open"
       ]
     }
   ],
   "checks": {
     "readyAfterOneCommand": true,
     "noSettingsWrittenByHand": true,
-    "ideaWentThrough": false,
-    "joinedToMainLine": false,
+    "ideaWentThrough": true,
+    "joinedToMainLine": true,
     "underFifteenMinutes": true
   },
-  "passed": false
+  "passed": true
 }

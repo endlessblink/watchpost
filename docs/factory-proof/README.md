@@ -13,14 +13,14 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 | 5 | A bad release on Watchpost is undone by itself | Passed on a private Watchpost with a private build manager (a change that passed every check but crashed 8 s after start was undone; task reopened; lesson task added; Noam told) | `stage5-undo.json` |
 | 6 | A second, different project goes idea to live with no factory code changed | Passed: Watchpost (JavaScript) and the Jellyfin worker (Python, Noam's pick), both on private live copies, local AI builder, no question to Noam | `stage6-watchpost.json`, `stage6-jellyfin-worker.json` |
 | 7 | Noam sees both projects in one place | Passed: board A (Noam's pick) with both projects and all six numbers, desktop and phone width | `stage7-board.json` |
-| 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready (quick check run green), no hand-written settings, under a second; whole run 396 s. Extra step not passed: its first idea did not get through because the local 7B builder left stray dashes three times; the checker refused it each time and it stopped to ask | `stage8-onboarding.json` |
+| 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready with its quick check run green, no hand-written settings; its first idea built by a local model (gemma4 e4b), checked and joined; whole run 66 s. Earlier runs with qwen2.5 7B onboarded fine but that model failed the idea three times (refused by the checker each time) | `stage8-onboarding.json` |
 | 9 | Roles: rules route screen/code/risky; a screen task waits for the mockup pick; QA and reviewer send work back with the reason; real cost per role on the board | Passed (planner said "code" for all three tasks, the rules made them code, screen and risky; the screen task waited for the pick; QA rejected the first try for a missing title and it passed on the retry; the risky task was reviewed and then waited for Noam's yes; cost by role on the board). Agents were scripts; Noam's two answers were given by the script through the board route | `stage9-roles.json` |
 
 ## Shown only with stand-ins, or never run (exact list)
 
 | Piece | What the proofs used | Never run for real |
 |---|---|---|
-| Builder | Stages 2, 3, 4, 9: shell scripts. Stages 6 and 8: a small local model (qwen2.5 7B; gemma tried in stage 8) through Ollama | Claude as builder (the default, `claude -p`) |
+| Builder | Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
 | Planner | Every plan was written as data by this Claude session; the factory has no planner agent | A planner agent of any kind |
 | Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real | The AI judge (Codex) for things tests cannot decide |
 | Designer | Stage 9: a script writing two HTML files | A real designer agent |
