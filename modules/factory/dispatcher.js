@@ -139,7 +139,11 @@ class Dispatcher {
         this.db().prepare('UPDATE runs SET status=?, error=?, ended_at=?, seconds=?, head=? WHERE id=?')
             .run(status, error, new Date(this.clock()).toISOString(), seconds, head, id);
         this.store.event(this.project, run.task, status, error);
-        if (status === 'built') { this.plan.setStatus(run.task, 'review'); return; }
+        if (status === 'built') {
+            this.db().prepare('UPDATE runs SET claimed_done=1 WHERE id=?').run(id);
+            this.plan.setStatus(run.task, 'review');
+            return;
+        }
         const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined'].includes(r.status)).length;
         const safety = status === 'over-time' || status === 'over-spend';
         if (safety || failures >= this.limits.attempts) {

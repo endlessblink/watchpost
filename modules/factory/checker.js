@@ -159,6 +159,7 @@ class Checker {
                 this.db().prepare("UPDATE runs SET status='joined', head=? WHERE id=?").run(joined, run.id);
                 this.store.event(this.project, run.task, 'joined', joined);
                 this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
+                if (!this.settings.release) this.store.event(this.project, run.task, 'finished', joined);
                 if (this.onJoined) this.onJoined({ run, sha: joined });
                 return joined;
             } finally {

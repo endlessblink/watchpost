@@ -10,11 +10,20 @@ const flag = name => { const i = rest.indexOf(name); if (i < 0) return false; re
 function usage() {
     console.log(`watchpost-factory — the AI Work Factory
 
+  init [DIR] [--name ID]         Add the factory to DIR: draft its settings file, ignore private copies,
+                                 make sure it has a plan file, then say what is left
   check [DIR] [--run] [--json]   Say exactly what DIR is missing before the factory can run on it
                                  (--run also runs its quick check)
   entry DIR [--home H]           Print the build-manager entry made from DIR's settings file
   release DIR [SHA] [--home H]   Put SHA (or $WATCHPOST_BUILD_SHA) live, watch health, undo by itself when
                                  unhealthy. Exit 0 live, 1 undone or failed, 75 busy (another release running)
+  idea DIR "WORDS" [--ledger R-1] Record an idea in Noam's words in DIR's plan file; prints its task id
+  plan DIR PLAN.json [--idea ID] Turn a plan (tasks with touches, done checks, hidden checks) into plan tasks
+                                 with work contracts
+  run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
+                                 Run the factory on DIR: builders, independent checker, join, release
+  status [DIR] [--json]          The board numbers and the open questions for Noam
+  Every command takes --home H (factory state folder; default ~/.local/share/watchpost-factory).
   help                           This text`);
 }
 const option = name => { const i = rest.indexOf(name); if (i < 0) return null; const v = rest[i + 1]; rest.splice(i, 2); return v; };
@@ -31,6 +40,14 @@ async function main() {
         const result = settings.inspect(path.resolve(rest[0] || '.'), { run });
         console.log(json ? JSON.stringify(result, null, 2) : settings.format(result));
         return result.ready ? 0 : 1;
+    }
+    case 'init': {
+        const name = option('--name');
+        const r = require('../modules/factory/init').init(path.resolve(rest[0] || '.'), { name });
+        console.log(`Project kind: ${r.kind}. Wrote: ${r.wrote.join(', ') || 'nothing (settings file already there)'}.`);
+        for (const n of r.notes) console.log(`Note: ${n}`);
+        console.log(settings.format(r.result));
+        return r.result.ready ? 0 : 1;
     }
     case 'entry': {
         const home = option('--home');
@@ -50,6 +67,52 @@ async function main() {
             const r = await require('../modules/factory/release').releaseAndWatch({ store, project: s.name, repo: dir, settings: s, sha });
             console.log(`${r.result}: ${r.detail}`);
             return r.result === 'live' ? 0 : r.result === 'busy' ? 75 : 1;
+        } finally { store.close(); }
+    }
+    case 'idea': case 'plan': case 'run': case 'status': {
+        const fs = require('fs');
+        const home = option('--home');
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        try {
+            if (cmd === 'status') {
+                const json = flag('--json');
+                const { metrics } = require('../modules/factory/metrics');
+                const s = rest[0] ? project(path.resolve(rest[0])) : null;
+                const m = metrics(store, { project: s?.name || null });
+                const q = store.openQuestions(s?.name || null);
+                if (json) { console.log(JSON.stringify({ metrics: m, questions: q }, null, 2)); return 0; }
+                const pct = x => (x === null ? '-' : `${Math.round(x * 100)}%`);
+                console.log(`Factory: ${m.project}\n  finished tasks ${m.tasksFinished}, live with no touch from Noam ${pct(m.noTouchShare)}\n  false "done" ${pct(m.falseDoneRate)} of ${m.doneClaims} claims\n  releases: ${m.releasesLive} live, ${m.releasesUndone} undone by themselves, ${m.releasesFailed} failed\n  per task: $${m.costPerTask ?? '-'} and ${m.minutesPerTask ?? '-'} min\n  questions to Noam: ${m.questionsPerDay}/day, ${m.openQuestions} open`);
+                for (const x of q) console.log(`  ${x.safety ? 'STOP' : 'ask '} ${x.project} ${x.task} ${x.question}`);
+                return 0;
+            }
+            const dir = path.resolve(rest[0] || '.');
+            const s = project(dir);
+            if (cmd === 'idea') {
+                const ledger = option('--ledger') || '';
+                console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger }));
+                return 0;
+            }
+            if (cmd === 'plan') {
+                const ideaId = option('--idea');
+                const tasks = JSON.parse(fs.readFileSync(rest[1], 'utf8'));
+                console.log(JSON.stringify(require('../modules/factory/intake').planTasks(store, { project: s.name, repo: dir, settings: s, ideaId, tasks: tasks.tasks || tasks })));
+                return 0;
+            }
+            const once = flag('--once');
+            const release = option('--release') || undefined;
+            const read = f => (f ? JSON.parse(fs.readFileSync(f, 'utf8')) : undefined);
+            const { Factory } = require('../modules/factory/runner');
+            const f = new Factory({ store, project: s.name, repo: dir, settings: s, release, builder: read(option('--builder')), checker: read(option('--checker')) });
+            try {
+                const log = once ? [await f.step()] : await f.drain();
+                for (const step of log) {
+                    for (const d of step.decided) console.log(`${d.task}: ${d.result}${d.reasons.length ? ' — ' + d.reasons.join('; ') : ''}`);
+                    for (const r of step.released) console.log(`release ${r.sha.slice(0, 10)}: ${r.result}${r.detail ? ' — ' + r.detail : ''}`);
+                }
+                return 0;
+            } finally { f.close(); }
         } finally { store.close(); }
     }
     case undefined: case 'help': case '--help': usage(); return 0;

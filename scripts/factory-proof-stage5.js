@@ -48,7 +48,7 @@ const health = () => spawnSync('bash', [path.join(live, 'scripts/factory/watchpo
     const restart = path.join(root, 'restart.sh');
     fs.writeFileSync(restart, `PIDF=${root}/server.pid
 [ -f "$PIDF" ] && kill -- -"$(cat "$PIDF")" 2>/dev/null; sleep 0.5
-cd ${live} && HOME=${home} PORT=${port} INVOCATION_ID= MASTER_PLAN_PATH=${live}/MASTER_PLAN.md setsid ${process.execPath} server.js >> ${root}/server.log 2>&1 < /dev/null &
+setsid env -C ${live} HOME=${home} PORT=${port} INVOCATION_ID= MASTER_PLAN_PATH=${live}/MASTER_PLAN.md ${process.execPath} server.js >> ${root}/server.log 2>&1 < /dev/null &
 echo $! > "$PIDF"\n`);
     Object.assign(process.env, { WATCHPOST_LIVE_DIR: live, WATCHPOST_LIVE_PORT: String(port), WATCHPOST_LIVE_RESTART: `bash ${restart}` });
     spawnSync('bash', [restart]);

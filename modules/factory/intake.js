@@ -1,0 +1,69 @@
+'use strict';
+// AI Work Factory, pipeline stages 1-3: intake (the idea in Noam's words, kept verbatim with its ledger id), plan
+// (sized to the job; a small fix is one task) and the work contract for every task, all written to the project's
+// own plan file before any builder starts.
+const path = require('path');
+const { Plan } = require('./plan');
+const { createContract } = require('./contract');
+const { commandOk } = require('./settings');
+
+function openPlan(store, project, repo, settings) {
+    return new Plan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+}
+
+// Record an idea. Returns its task id in the plan.
+function idea(store, { project, repo, settings, words, ledger = '' }) {
+    if (!words || !words.trim()) throw new Error('An idea needs Noam\'s words.');
+    const plan = openPlan(store, project, repo, settings);
+    try {
+        const short = words.trim().replace(/\s+/g, ' ');
+        const id = plan.addTask(`Idea: ${short.length > 70 ? short.slice(0, 67) + '...' : short}`,
+            `**Noam's words**: "${words.trim()}"\n${ledger ? `**Ledger**: ${ledger}\n` : ''}**Dependencies**: none\n**Passes when**: every task planned for it is live.`);
+        store.event(project, id, 'idea', `${ledger ? ledger + ': ' : ''}${short}`);
+        return id;
+    } finally { plan.close(); }
+}
+
+// Turn a plan into tasks with contracts. tasks: [{ key, title, touches, done: [{name, run}], hidden: [{path, content}],
+// after: [keys], judge }]. Every task must have a machine-checkable "done" and say what it touches.
+function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD' }) {
+    if (!Array.isArray(tasks) || !tasks.length) throw new Error('A plan needs at least one task.');
+    const keys = new Set();
+    for (const t of tasks) {
+        const where = `task "${t.key || t.title}"`;
+        if (!t.key || keys.has(t.key)) throw new Error(`${where}: needs a unique key`);
+        keys.add(t.key);
+        if (!t.title || t.title.length > 80) throw new Error(`${where}: title of 1-80 characters`);
+        if (!Array.isArray(t.touches) || !t.touches.length) throw new Error(`${where}: say which files it touches`);
+        if (!Array.isArray(t.done) || !t.done.length || !t.done.every(d => d.name && commandOk(d.run))) throw new Error(`${where}: needs at least one machine-checkable done check`);
+        for (const k of t.after || []) if (!keys.has(k)) throw new Error(`${where}: depends on "${k}", which must come earlier`);
+    }
+    const plan = openPlan(store, project, repo, settings);
+    const ids = {};
+    try {
+        for (const t of tasks) {
+            const deps = (t.after || []).map(k => ids[k]);
+            ids[t.key] = plan.addTask(t.title, [ideaId ? `**Parent**: ${ideaId}` : '', `**Dependencies**: ${deps.length ? deps.join(', ') : 'none'}`,
+                `**Touches**: ${t.touches.join(', ')}`, `**Passes when**: ${t.done.map(d => d.name).join('; ')} (checked by the factory's independent checker)`].filter(Boolean).join('\n'));
+            createContract(store, { project, repo, settings, task: ids[t.key], title: t.title, base, done: t.done, hidden: t.hidden || [], touches: t.touches });
+            if (t.judge) {
+                const { loadContract, contractDir } = require('./contract');
+                const fs = require('fs');
+                const c = loadContract(store, project, ids[t.key]);
+                fs.writeFileSync(path.join(contractDir(store, project, ids[t.key]), 'contract.json'), JSON.stringify({ ...c, judge: t.judge }, null, 2));
+            }
+        }
+        if (ideaId) {
+            // The idea is finished when all its tasks are: it depends on them.
+            const fs = require('fs');
+            const text = fs.readFileSync(plan.file, 'utf8');
+            const re = new RegExp(`(### ${ideaId}: [^\\n]*\\n(?:(?!### )[^\\n]*\\n)*?)\\*\\*Dependencies\\*\\*: none`);
+            fs.writeFileSync(plan.file, text.replace(re, `$1**Dependencies**: ${Object.values(ids).join(', ')}`));
+            plan.setStatus(ideaId, 'in_progress');
+        }
+        store.event(project, ideaId || '', 'planned', `${tasks.length} task(s): ${Object.values(ids).join(', ')}`);
+        return ids;
+    } finally { plan.close(); }
+}
+
+module.exports = { idea, planTasks };

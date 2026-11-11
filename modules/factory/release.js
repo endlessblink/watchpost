@@ -86,7 +86,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
             bad = h.ok ? 0 : bad + 1;
             if (bad >= unhealthyAfter) {
                 const back = run(settings.rollback, repo, env);
-                for (const t of tasks) { try { plan.setStatus(t, 'planned'); } catch { /* not in this plan */ } }
+                for (const t of tasks) { try { plan.setStatus(t, 'planned'); } catch { /* not in this plan */ } store.event(project, t, 'undone', sha); }
                 // Learn: a failure that reached release becomes a new permanent check.
                 const learn = plan.addTask(`Add a check that catches what broke release ${sha.slice(0, 8)}`,
                     `**Dependencies**: none\n**Passes when**: a check in tests/ fails on ${sha} and passes after the fix. Health said: ${last.replace(/\n/g, ' ').slice(0, 200)}`);
@@ -94,7 +94,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
                 return record(back.ok ? 'undone' : 'failed', `unhealthy ${bad}x after ${polls} health checks (${last}); undo ${back.ok ? 'ok' : 'FAILED: ' + back.out.slice(-200)}; reopened ${tasks.join(', ') || '-'}; learn task ${learn}`);
             }
         }
-        for (const t of tasks) { try { plan.setStatus(t, 'done'); } catch { /* not in this plan */ } }
+        for (const t of tasks) { try { plan.setStatus(t, 'done'); } catch { /* not in this plan */ } store.event(project, t, 'live', sha); }
         return record('live', `healthy for ${watch.minutes || 10} min (${polls} checks); done: ${tasks.join(', ') || '-'}`);
     } finally {
         plan.close();
