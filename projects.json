@@ -2289,6 +2289,14 @@
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-11-11"
+    },
+    {
+      "name": "factory-one-truth-58nILg/project",
+      "root": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-58nILg/project",
+      "masterPlan": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-58nILg/project/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-11"
     }
   ]
 }

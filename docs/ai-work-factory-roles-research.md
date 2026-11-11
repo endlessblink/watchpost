@@ -31,13 +31,29 @@ router; this is the proposed addition. Nothing here is built yet.
 | Reviewer | Reads the change for security and money risks; only on risky paths | Different family (Codex / GPT) | No blocking finding | Back to the builder; a dispute → you |
 | Release + watch | Live, watch health, undo by itself | No AI | Healthy for the watch window | Undo, reopen, add a lesson test, tell you |
 
-## The router (one rule)
+## The router: rules, not AI (Noam, 11.11: decisions must not drift)
 
-The planner labels each task when it writes it: **screen** (anything you see), **code** (logic, data, scripts) or
-**risky** (money, public, deletes, secrets, the server). Screen tasks go designer → builder (UI brief) → checker →
-QA. Code tasks go builder → checker, plus QA when the app has a screen they affect. Risky tasks add the reviewer
-and your yes. A path rule backs the label up: a task touching page or style files is treated as a screen task
-even if the planner said "code".
+The router is plain code that gives the same answer every time. Each project's settings file lists path rules:
+`screenPaths` (pages, styles, components), `riskyPaths` (money, public, deletes, secrets, the server). A task's
+kind comes from the files its contract says it touches:
+
+- touches a risky path → **risky**: builder → checker → reviewer → your yes (plus QA if it is also a screen)
+- else touches a screen path → **screen**: designer (your mockup pick) → builder with the UI brief → checker → QA
+- else → **code**: builder → checker (plus QA if the project has a screen and a smoke scenario)
+
+The planner may suggest a kind, but the rule decides; when they disagree, the stricter kind wins and it is logged.
+After the build, the rule runs again on the files actually changed: a "code" task that touched a screen or risky
+file is sent through the stricter path before it can join.
+
+## Where AI is used, and where it is not
+
+| Decided by code (same answer every time) | Done by AI (creative or judgment work) |
+|---|---|
+| Task kind and route, which builder slot, file overlap | Writing the plan, tests and scenarios (then checked by rules: every task needs them) |
+| Every gate's pass/fail: tests, protected files, limits, health | Designing mockups, writing code |
+| Retries, back-off, 3-strike stop, spend and time limits | QA's walk through the app (its verdict is "every scenario passed", each a yes/no check) |
+| Join order, release, undo, reopening tasks, lesson tasks | Reviewer's reading of risky changes |
+| What reaches you (only safety stops and 3 strikes) | |
 
 ## The failure loop
 
