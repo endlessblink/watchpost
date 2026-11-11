@@ -63,7 +63,7 @@
     }
   ],
   "notes": {
-    "size": "Python module with one function plain_size(n: int) -> str. Units B, KB, MB, GB, TB with 1024 steps; pick the largest unit where the value is at least 1; at most one decimal; drop a trailing .0; a space before the unit. Examples: 0 -> \"0 B\", 512 -> \"512 B\", 1024 -> \"1 KB\", 1536 -> \"1.5 KB\", 1610612736 -> \"1.5 GB\"."
+    "size": "Python module with one function plain_size(n: int) -> str. Rule: units = ['B', 'KB', 'MB', 'GB', 'TB']; value = float(n); i = 0; while value >= 1024 and i < 4: value /= 1024; i += 1. text = f'{value:.1f}'; if text ends with '.0', remove the '.0'. Return text + ' ' + units[i]. So whole values never show '.0'. Examples: 0 -> '0 B', 512 -> '512 B', 1024 -> '1 KB', 1536 -> '1.5 KB', 1048576 -> '1 MB', 1610612736 -> '1.5 GB'."
   },
   "cleanup": "kill -- -$(cat $CLONE-trial-home/live.pid) 2>/dev/null; true"
 }
