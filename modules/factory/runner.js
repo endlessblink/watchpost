@@ -2,6 +2,7 @@
 // AI Work Factory: one loop that joins the stages. Each step: watchdogs and new builders (dispatcher), the
 // independent check of every finished build, joining checked changes one at a time, and handing each joined
 // change to release. Release modes:
+// Default: none (Noam 11.11: automatic release stays off until proven; ask for it with --release direct).
 //   direct          the factory's own release step (release, watch health, undo by itself)
 //   build-manager   submit to Watchpost's build manager (one change at a time, culprit search) whose release step
 //                   is the factory's; the project must be registered there (needs Noam's yes)
@@ -12,7 +13,7 @@ const { Checker } = require('./checker');
 const { releaseAndWatch } = require('./release');
 
 class Factory {
-    constructor({ store, project, repo, settings, builder, checker, release = settings.release ? 'direct' : 'none', buildManagerUrl = 'http://127.0.0.1:6010', backoffSeconds }) {
+    constructor({ store, project, repo, settings, builder, checker, release = 'none', buildManagerUrl = 'http://127.0.0.1:6010', backoffSeconds }) {
         Object.assign(this, { store, project, repo: path.resolve(repo), settings, release, buildManagerUrl });
         this.dispatcher = new Dispatcher({ store, project, repo, settings, ...(builder ? { builder } : {}), ...(backoffSeconds !== undefined ? { backoffSeconds } : {}) });
         this.checker = new Checker({ store, project, repo, settings, ...(checker ? { checker } : {}) });

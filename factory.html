@@ -68,6 +68,7 @@ const ago = iso => { const m = mins(iso); return m < 60 ? `${m} min ago` : m < 1
 let lastOk = 0;
 
 function sentence(n) {
+    if (!n.tasksFinished && !n.doneClaims) { summary.textContent = 'Nothing has gone through the factory yet. No project is switched on; agents run only on your signed-in accounts.'; return; }
     summary.replaceChildren();
     const parts = [['Last 7 days: '], [pct(n.noTouchShare), 'b'], [` of finished tasks went live with no touch from you (${n.tasksFinished} finished). The checker caught `], [pct(n.falseDoneRate), 'b'],
         [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task used about `],
