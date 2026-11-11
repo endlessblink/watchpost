@@ -61,6 +61,7 @@ const runs = db.prepare('SELECT id, task, attempt, builder, status, error, secon
 const verdicts = db.prepare('SELECT run, checker, result, reasons FROM verdicts ORDER BY id').all();
 let costs = []; try { costs = db.prepare('SELECT task, run, role, agent, usd FROM costs ORDER BY id').all(); } catch { /* none */ }
 const questions = db.prepare('SELECT task, kind, question, status FROM questions').all();
+const judgeSaid = db.prepare("SELECT detail FROM events WHERE kind='judge' ORDER BY id").all().map(e => e.detail);
 db.close();
 const runLogs = runs.map(r => { const f = path.join(home, 'fresh-lib', 'runs', String(r.id), 'builder.log'); return { run: r.id, tail: fs.existsSync(f) ? fs.readFileSync(f, 'utf8').slice(-1500) : '' }; });
 const plan = fs.readFileSync(planFile, 'utf8');
@@ -79,7 +80,10 @@ const result = { trial: 'one small task with real agents on a private copy (Noam
     roles: { planner: 'this Claude session (plan written as data)', builder: `claude -p (Claude Code ${execFileSync('/home/endlessblink/.npm-global/bin/claude', ['--version'], { encoding: 'utf8' }).trim()}), $${PER_ATTEMPT_USD} cap per attempt`,
         checker: 'automatic: hidden test + project tests (code, no AI)', judge: `codex exec, read-only (${execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim()})` },
     runs, verdicts: verdicts.map(v => ({ ...v, reasons: JSON.parse(v.reasons) })), costs, builderSpendUsd: Math.round(builderSpend * 10000) / 10000,
-    codexCost: 'not reported by the Codex CLI output; check the OpenAI usage page', questions, checkOutput: check.out.split('\n').slice(-8), planOutput: planOut.out.trim(),
+    judgeSaid,
+    codexCost: costs.some(c => c.role === 'judge') ? `measured: $${costs.filter(c => c.role === 'judge').reduce((s, c) => s + c.usd, 0)}`
+        : judgeSaid.some(t => /tokens used/i.test(t)) ? `not measurable in dollars: the Codex CLI prints only tokens (${(judgeSaid.join(' ').match(/tokens used[^/]*/i) || [''])[0].trim()}); dollars are on the OpenAI usage page`
+        : judgeSaid.length ? 'not measurable: the Codex CLI printed no cost or token count' : 'Codex did not run (nothing reached the judge)', questions, checkOutput: check.out.split('\n').slice(-8), planOutput: planOut.out.trim(),
     runOutput: run.out.split('\n').slice(-20), runLogs, checks, passed };
 for (const [k, v] of Object.entries(checks)) console.log(`${v ? 'ok  ' : 'FAIL'} ${k}`);
 for (const r of runs) console.log(`  run ${r.id} ${r.task} #${r.attempt} ${r.builder}: ${r.status} ${Math.round(r.seconds || 0)}s $${(r.spend || 0).toFixed(4)} ${r.error ? '— ' + r.error.slice(0, 160) : ''}`);

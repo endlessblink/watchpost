@@ -115,7 +115,10 @@ class Checker {
             const prompt = `You are the independent checker. Decide only this, answer PASS or FAIL on the last line: ${contract.judge}`;
             const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt));
             const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured' };
-            if (!r.ok || !/PASS\s*$/.test(r.tail)) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
+            // Keep what the judge said at the end (Codex prints its token use there) and any cost it reports.
+            this.store.event(this.project, run.task, 'judge', `${this.checker.name} ${r.ok ? 'ran' : 'failed'}: ${r.tail.split('\n').slice(-6).join(' / ').slice(0, 800)}`);
+            roles.recordCost(this.store, { project: this.project, task: run.task, run: run.id, role: 'judge', agent: this.checker.name, usd: roles.costFromOutput(r.tail) });
+            if (!r.ok || !/PASS\W*$/.test(r.tail.trim())) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
         }
         // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
         let reviewed = [];
