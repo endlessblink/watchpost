@@ -21,6 +21,7 @@ const { metrics } = require('../modules/factory/metrics');
 
 const trialFile = path.resolve(process.argv[2]);
 const outAt = process.argv.indexOf('--out');
+const homeAt = process.argv.indexOf('--home'); // keep the factory records (for the board)
 const out = outAt > 0 ? path.resolve(process.argv[outAt + 1]) : null;
 const trial = JSON.parse(fs.readFileSync(trialFile, 'utf8'));
 const here = path.join(__dirname, '..');
@@ -56,7 +57,7 @@ const repo = path.join(root, path.basename(trial.project));
     const { settings: base, problems } = load(repo);
     if (!base || problems.length) throw new Error(`settings file not usable: ${problems.join(' ')}`);
     const settings = { ...base, ...(trial.settingsOverride || {}) };
-    const store = new Store(path.join(root, 'factory-home'));
+    const store = new Store(homeAt > 0 ? path.resolve(process.argv[homeAt + 1]) : path.join(root, 'factory-home'));
     const ideaId = idea(store, { project: settings.name, repo, settings, words: trial.idea, ledger: trial.ledger || '' });
     const ids = planTasks(store, { project: settings.name, repo, settings, ideaId, tasks: trial.plan });
     const planFile = path.join(repo, settings.plan);

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory · Watchpost</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* The board Noam picked on 11.11 (docs/mockups/factory-board-a.html): a Factory tab beside Releases, one row per
+   project, four columns left to right: waiting for you, being built, being checked, live today. Same tokens as
+   build-manager.html. */
+:root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4; --text-3:#868DA2;
+  --accent:#7CC3B3; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A; --see:#8FB4E0; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 'Geist',system-ui,sans-serif; }
+.page { max-width:1240px; margin:0 auto; padding:32px 32px 72px; }
+.bar { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+.tabs { display:flex; gap:6px; background:var(--surface); padding:5px; border-radius:12px; width:max-content; max-width:100%; }
+.tab { padding:8px 16px; border-radius:9px; color:var(--text-2); font-weight:600; font-size:14.5px; text-decoration:none; }
+.tab:hover { color:var(--text); }
+.tab[aria-current="page"] { background:var(--card); color:var(--text); }
+.fresh { color:var(--text-3); font-size:13px; } .fresh.stale { color:var(--p1); }
+h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.summary { margin:28px 0 30px; color:var(--text-2); font-size:15px; max-width:80ch; }
+.summary b { color:var(--text); font-weight:600; }
+.project { padding:22px 0 26px; border-top:1px solid var(--line); }
+.head { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; margin-bottom:16px; }
+.head h2 { margin:0; font-size:19px; font-weight:600; }
+.head small { color:var(--text-3); font-size:13.5px; }
+.cols { display:grid; grid-template-columns:1.2fr 1fr 1fr 1fr; gap:14px; }
+.col h3 { margin:0 0 10px; font-size:13.5px; color:var(--text-2); font-weight:600; display:flex; gap:8px; align-items:center; }
+.dot { width:8px; height:8px; border-radius:50%; flex:none; }
+.item { background:var(--surface); border-radius:10px; padding:11px 13px; margin-bottom:8px; font-size:14.5px; overflow-wrap:anywhere; }
+.item small { display:block; color:var(--text-3); font-size:13px; margin-top:3px; }
+.item.ask { background:#2A2620; } .item.stop { background:#2A2024; }
+.item.undone { background:#2A2024; } .item.undone small { color:#C9A39C; }
+.btns { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+button { font:inherit; font-weight:600; font-size:13.5px; border-radius:8px; padding:6px 13px; cursor:pointer; border:1px solid transparent; }
+button.yes { background:var(--accent); color:#10221E; }
+button.no { background:none; color:var(--text-2); border-color:var(--line); }
+button:hover { filter:brightness(1.08); } button:focus-visible, .tab:focus-visible { outline:2px solid var(--see); outline-offset:2px; }
+button:disabled { opacity:.5; cursor:default; }
+.empty { color:var(--text-3); font-size:13.5px; padding:4px 2px; margin:0; }
+.none { color:var(--text-3); padding:40px 0; }
+@media (max-width:860px) { .cols { grid-template-columns:1fr 1fr; } }
+@media (max-width:560px) { .page { padding:20px 16px 56px; } .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <h1>AI Work Factory</h1>
+  <div class="bar">
+    <nav class="tabs" aria-label="Board"><a class="tab" href="/builds">Releases</a><a class="tab" href="/factory" aria-current="page">Factory</a></nav>
+    <span class="fresh" id="fresh">Loading</span>
+  </div>
+  <p class="summary" id="summary"></p>
+  <div id="root"></div>
+</main>
+<script>
+const root = document.getElementById('root'), summary = document.getElementById('summary'), fresh = document.getElementById('fresh');
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const pct = x => (x === null || x === undefined ? 'no' : `${Math.round(x * 100)}%`);
+const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const mins = iso => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+const ago = iso => { const m = mins(iso); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+let lastOk = 0;
+
+function sentence(n) {
+    summary.replaceChildren();
+    const parts = [['Last 7 days: '], [pct(n.noTouchShare), 'b'], [` of finished tasks went live with no touch from you (${n.tasksFinished} finished). The checker caught `], [pct(n.falseDoneRate), 'b'],
+        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was' : 's were'} undone by itself. A task cost `],
+        [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
+        [' on average. You were asked '], [String(n.questionsPerDay), 'b'], [' questions a day.']];
+    for (const [text, tag] of parts) summary.append(tag ? el(tag, '', text) : document.createTextNode(text));
+}
+async function answer(id, value, buttons) {
+    for (const b of buttons) b.disabled = true;
+    try {
+        const r = await fetch(`/api/factory/questions/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: value }) });
+        if (!r.ok) throw new Error(String(r.status));
+        refresh();
+    } catch { for (const b of buttons) b.disabled = false; fresh.className = 'fresh stale'; fresh.textContent = 'Your answer was not saved; try again'; }
+}
+function question(q) {
+    const box = el('div', `item ${q.stop ? 'stop' : 'ask'}`, q.question);
+    if (q.title) box.append(el('small', '', `${q.task} · ${q.title}`));
+    const btns = el('div', 'btns');
+    const info = /undone by itself/.test(q.question) && !/UNDO FAILED/.test(q.question);
+    const choices = info ? [['seen', 'Got it', 'yes']] : [['yes', 'Yes', 'yes'], ['later', 'Not now', 'no']];
+    const buttons = choices.map(([value, word, cls]) => { const b = el('button', cls, word); b.type = 'button'; return [b, value]; });
+    for (const [b, value] of buttons) { b.addEventListener('click', () => answer(q.id, value, buttons.map(x => x[0]))); btns.append(b); }
+    box.append(btns);
+    return box;
+}
+function column(title, color, items, render, empty) {
+    const col = el('section', 'col');
+    const h = el('h3'); const dot = el('span', 'dot'); dot.style.background = color;
+    h.append(dot, `${title} · ${items.length}`); col.append(h);
+    if (!items.length) col.append(el('p', 'empty', empty));
+    for (const item of items) col.append(render(item));
+    return col;
+}
+function item(text, note, cls = '') { const box = el('div', `item ${cls}`, text); if (note) box.append(el('small', '', note)); return box; }
+
+function render(data) {
+    sentence(data.numbers);
+    root.replaceChildren();
+    if (!data.projects.length) { root.append(el('p', 'none', 'The factory has not run on any project yet.')); return; }
+    for (const p of data.projects) {
+        const section = el('section', 'project');
+        const head = el('div', 'head');
+        head.append(el('h2', '', p.project),
+            el('small', '', `${p.live ? `Live: ${p.live.sha.slice(0, 7)}, ${ago(p.live.at)}` : 'Not released by the factory yet'} · $${p.spentToday.toFixed(2)} spent today`));
+        const cols = el('div', 'cols');
+        cols.append(
+            column('Waiting for you', 'var(--act)', p.waiting, question, 'Nothing needs you.'),
+            column('Being built', 'var(--accent)', p.building, b => item(b.title, `attempt ${b.attempt} · ${b.builder} · ${mins(b.startedAt)} min · $${b.spend.toFixed(2)}`), 'Nothing.'),
+            column('Being checked', 'var(--see)', p.checking, c => item(c.title, c.state), 'Nothing.'),
+            column('Live today', 'var(--done)', p.done, d => d.state === 'undone'
+                ? item(d.title, `Unhealthy, undone by itself ${clock(d.at)}. Task reopened, check added.`, 'undone')
+                : item(d.title, `${d.state === 'finished' ? 'finished' : 'live'} ${clock(d.at)} · ${d.touched ? 'you were asked' : 'no touch'}`), 'Nothing yet today.'));
+        section.append(head, cols);
+        root.append(section);
+    }
+}
+async function refresh() {
+    try {
+        const r = await fetch('/api/factory/board', { cache: 'no-store' });
+        if (!r.ok) throw new Error(String(r.status));
+        render(await r.json()); lastOk = Date.now();
+        fresh.className = 'fresh'; fresh.textContent = 'Up to date';
+    } catch {
+        fresh.className = 'fresh stale'; fresh.textContent = lastOk ? `Lost contact ${ago(new Date(lastOk).toISOString())}` : 'Cannot reach Watchpost';
+    }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

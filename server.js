@@ -501,6 +501,8 @@ const { BuildManager } = require('./modules/build-manager');
 const { mountBuildManagerRoutes } = require('./modules/build-manager-api');
 const buildManager = new BuildManager();
 mountBuildManagerRoutes(app, buildManager);
+// AI Work Factory board (/factory) and its data; read-only except recording Noam's answers to its questions.
+require('./modules/factory/board').mountFactoryRoutes(app);
 
 // ============================================================================
 // MULTI-PROJECT API

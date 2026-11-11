@@ -21,6 +21,7 @@ const { metrics } = require('../modules/factory/metrics');
 
 const here = path.join(__dirname, '..');
 const outAt = process.argv.indexOf('--out');
+const homeAt = process.argv.indexOf('--home'); // keep the factory records (for the board)
 const out = outAt > 0 ? process.argv[outAt + 1] : null;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-trial-wp-'));
 const live = path.join(root, 'watchpost');
@@ -70,7 +71,7 @@ echo $! > "$PIDF"\n`);
     const liveBefore = git('rev-parse', 'HEAD');
 
     const { settings } = load(live);
-    const store = new Store(path.join(root, 'factory-home'));
+    const store = new Store(homeAt > 0 ? path.resolve(process.argv[homeAt + 1]) : path.join(root, 'factory-home'));
     // 1. Intake, 2. plan, 3. contracts: written to the project's own plan file before any builder starts.
     const ideaId = idea(store, { project: 'watchpost', repo: live, settings, words: IDEA, ledger: 'R-26913 trial' });
     const ids = planTasks(store, { project: 'watchpost', repo: live, settings, ideaId, tasks: PLAN });
