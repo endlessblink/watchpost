@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory board B</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Mockup B: "your questions first". Same tokens as build-manager.html. Sample data. */
+:root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4; --text-3:#868DA2;
+  --accent:#7CC3B3; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A; --see:#8FB4E0; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 'Geist',system-ui,sans-serif; }
+.page { max-width:860px; margin:0 auto; padding:36px 24px 72px; }
+h2 { font-size:15px; color:var(--text-2); font-weight:600; margin:36px 0 12px; }
+h2:first-child { margin-top:0; }
+.ask { background:var(--surface); border-radius:14px; padding:18px 20px; margin-bottom:10px; display:grid; grid-template-columns:22px 1fr; gap:4px 12px; }
+.ask svg { width:20px; height:20px; margin-top:2px; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.ask p { margin:0; font-size:16px; max-width:65ch; }
+.ask small { grid-column:2; color:var(--text-3); font-size:13.5px; }
+.btns { grid-column:2; display:flex; gap:8px; margin-top:10px; }
+button { font:inherit; font-weight:600; font-size:14px; border-radius:9px; padding:7px 16px; cursor:pointer; border:1px solid transparent; }
+button.yes { background:var(--accent); color:#10221E; }
+button.no { background:none; color:var(--text-2); border-color:var(--line); }
+button:hover { filter:brightness(1.08); } button:focus-visible { outline:2px solid var(--see); outline-offset:2px; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:12px 10px; border-bottom:1px solid var(--line); font-size:14.5px; vertical-align:top; }
+th { color:var(--text-3); font-weight:500; font-size:13px; }
+td small { display:block; color:var(--text-3); font-size:13px; }
+.ok { color:var(--done); } .warn { color:var(--act); }
+td.n { font-variant-numeric:tabular-nums; font-weight:600; text-align:right; width:7ch; }
+@media (max-width:600px) { .page { padding:22px 16px 56px; } .hide-s { display:none; } }
+</style>
+</head>
+<body>
+<main class="page">
+  <h2>Waiting for you · 2</h2>
+  <div class="ask">
+    <svg viewBox="0 0 24 24" stroke="#E3877A" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+    <p>Watchpost: a release became unhealthy and was undone by itself.</p>
+    <small>"Server change" · task reopened · a check that catches it was added to the plan</small>
+    <div class="btns"><button class="yes">Got it</button></div>
+  </div>
+  <div class="ask">
+    <svg viewBox="0 0 24 24" stroke="#D9B26F" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+    <p>Watchpost: "Faster plan sync" touches the build manager, which serves Freelance Desk. Release it?</p>
+    <small>Passed every check · built by Claude · checked by Codex</small>
+    <div class="btns"><button class="yes">Release</button><button class="no">Not now</button></div>
+  </div>
+
+  <h2>Projects</h2>
+  <table>
+    <thead><tr><th>Project</th><th>Live</th><th>Now</th><th class="hide-s">Today</th></tr></thead>
+    <tbody>
+      <tr><td>Watchpost</td><td class="ok">Healthy<small>3f2a91c · 2 h ago</small></td><td>2 being built<small>1 being checked</small></td><td class="hide-s">2 live, 1 undone<small>$4.10 of $25</small></td></tr>
+      <tr><td>Second project</td><td class="ok">Healthy<small>a91be20 · yesterday</small></td><td>1 being built</td><td class="hide-s">1 live<small>$0.40 of $25</small></td></tr>
+    </tbody>
+  </table>
+
+  <h2>How the factory did · last 7 days</h2>
+  <table>
+    <tbody>
+      <tr><td>Went live with no touch from you</td><td class="n">82%</td></tr>
+      <tr><td>False "done" caught by the checker</td><td class="n">6%</td></tr>
+      <tr><td>Releases undone by themselves</td><td class="n warn">1</td></tr>
+      <tr><td>Cost per task</td><td class="n">$0.90</td></tr>
+      <tr><td>Time per task</td><td class="n">14 min</td></tr>
+      <tr><td>Questions to you per day</td><td class="n">1.4</td></tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>
