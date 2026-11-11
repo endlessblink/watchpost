@@ -25,7 +25,7 @@ const out = outAt > 0 ? process.argv[outAt + 1] : null;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-stage5-'));
 const live = path.join(root, 'watchpost');
 const git = (...a) => execFileSync('git', a, { cwd: live, encoding: 'utf8' }).trim();
-const commit = msg => { git('add', '-A', '--', '.', ':(exclude)node_modules'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
+const commit = msg => { git('add', '-A'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
 const freePort = () => new Promise(res => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const health = () => spawnSync('bash', [path.join(live, 'scripts/factory/watchpost-release.sh'), 'health'], { cwd: live, env: process.env, encoding: 'utf8' }).status === 0;
 
