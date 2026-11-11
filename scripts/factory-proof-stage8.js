@@ -44,7 +44,7 @@ step('plan with its hidden check', factory('plan', repo, path.join(root, 'plan.j
 const planFile = path.join(repo, 'MASTER_PLAN.md');
 fs.writeFileSync(planFile, fs.readFileSync(planFile, 'utf8').replace('**Touches**: src/slug.js', "**Touches**: src/slug.js\n**What to build**: CommonJS module that ends with exactly: module.exports = { slug }; where slug(text) does: text.normalize('NFKD'), remove combining marks (/[\\u0300-\\u036f]/g), lowercase, replace every run of characters that are not a-z or 0-9 with one '-', trim '-' from both ends. Example: 'Hello World!' -> 'hello-world', 'Ünïcödé & more' -> 'unicode-more'."));
 sh('git', ['add', '-A']); sh('git', ['commit', '-qm', 'plan']);
-fs.writeFileSync(path.join(root, 'builder.json'), JSON.stringify({ name: 'ollama-qwen2.5', argv: [process.execPath, path.join(here, 'scripts/factory/ollama-builder.js')] }));
+fs.writeFileSync(path.join(root, 'builder.json'), JSON.stringify({ name: `ollama-${process.env.FACTORY_OLLAMA_MODEL || 'qwen2.5:7b'}`, argv: [process.execPath, path.join(here, 'scripts/factory/ollama-builder.js')] }));
 const run = step('run: build, check, join', factory('run', repo, '--builder', path.join(root, 'builder.json')));
 const status = step('status', factory('status', repo));
 const total = Math.round((Date.now() - t0) / 1000);

@@ -67,13 +67,13 @@ const repo = path.join(root, path.basename(trial.project));
     }
     fs.writeFileSync(planFile, text);
     git('add', '--', settings.plan); git('commit', '-qm', `plan: ${ideaId} (${Object.values(ids).join(', ')})`);
-    const builder = trial.builder === 'ollama' ? { name: 'ollama-qwen2.5', argv: [process.execPath, path.join(here, 'scripts/factory/ollama-builder.js')] } : trial.builder;
+    const builder = trial.builder === 'ollama' ? { name: `ollama-${process.env.FACTORY_OLLAMA_MODEL || 'qwen2.5:7b'}`, argv: [process.execPath, path.join(here, 'scripts/factory/ollama-builder.js')] } : trial.builder;
     const factory = new Factory({ store, project: settings.name, repo, settings, builder, checker: { name: 'factory-checker' }, release: trial.release || 'direct', backoffSeconds: 5 });
     try { await factory.drain({ everyMs: 1000, maxMs: 30 * 60 * 1000 }); } finally { factory.close(); }
 
-    const runs = store.db.prepare('SELECT task, attempt, builder, status, error, seconds FROM runs ORDER BY id').all();
-    const verdicts = store.db.prepare('SELECT r.task, r.attempt, v.checker, v.result, v.reasons FROM verdicts v JOIN runs r ON r.id=v.run ORDER BY v.id').all();
-    const releases = store.db.prepare('SELECT sha, result, detail FROM releases ORDER BY id').all();
+    const runs = store.db.prepare('SELECT task, attempt, builder, status, error, seconds FROM runs WHERE project=? ORDER BY id').all(settings.name);
+    const verdicts = store.db.prepare('SELECT r.task, r.attempt, v.checker, v.result, v.reasons FROM verdicts v JOIN runs r ON r.id=v.run WHERE r.project=? ORDER BY v.id').all(settings.name);
+    const releases = store.db.prepare('SELECT sha, result, detail FROM releases WHERE project=? ORDER BY id').all(settings.name);
     const finalPlan = fs.readFileSync(planFile, 'utf8');
     const factoryNow = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim();
     const checks = {

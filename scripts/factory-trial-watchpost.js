@@ -88,10 +88,10 @@ echo $! > "$PIDF"\n`);
     let log = [];
     try { log = await factory.drain({ everyMs: 1000, maxMs: 20 * 60 * 1000 }); } finally { factory.close(); }
 
-    const runs = store.db.prepare('SELECT task, attempt, builder, status, error, seconds FROM runs ORDER BY id').all();
+    const runs = store.db.prepare('SELECT task, attempt, builder, status, error, seconds FROM runs WHERE project=? ORDER BY id').all('watchpost');
     const verdicts = store.db.prepare('SELECT v.result, v.checker, v.reasons, r.task, r.attempt FROM verdicts v JOIN runs r ON r.id=v.run ORDER BY v.id').all();
-    const releases = store.db.prepare('SELECT sha, result, detail FROM releases ORDER BY id').all();
-    const events = store.db.prepare('SELECT task, kind, detail FROM events ORDER BY id').all();
+    const releases = store.db.prepare('SELECT sha, result, detail FROM releases WHERE project=? ORDER BY id').all('watchpost');
+    const events = store.db.prepare('SELECT task, kind, detail FROM events WHERE project=? ORDER BY id').all('watchpost');
     const plan = fs.readFileSync(planFile, 'utf8');
     const builtFile = fs.existsSync(path.join(live, 'modules/plain-duration.js')) ? fs.readFileSync(path.join(live, 'modules/plain-duration.js'), 'utf8') : null;
     const m = metrics(store, { project: 'watchpost' });
