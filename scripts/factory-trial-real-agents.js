@@ -57,11 +57,12 @@ const totalSeconds = Math.round((Date.now() - t0) / 1000);
 // Read the record the factory kept.
 const Database = require('better-sqlite3');
 const db = new Database(path.join(home, 'factory.sqlite'), { readonly: true });
-const runs = db.prepare('SELECT id, task, attempt, builder, status, error, seconds, spend FROM runs ORDER BY id').all();
+const runs = db.prepare('SELECT id, task, attempt, builder, status, error, seconds, spend, signin FROM runs ORDER BY id').all();
 const verdicts = db.prepare('SELECT run, checker, result, reasons FROM verdicts ORDER BY id').all();
 let costs = []; try { costs = db.prepare('SELECT task, run, role, agent, usd FROM costs ORDER BY id').all(); } catch { /* none */ }
 const questions = db.prepare('SELECT task, kind, question, status FROM questions').all();
 const judgeSaid = db.prepare("SELECT detail FROM events WHERE kind='judge' ORDER BY id").all().map(e => e.detail);
+const signins = db.prepare("SELECT detail FROM events WHERE kind IN ('signin','signin-refused') ORDER BY id").all().map(e => e.detail);
 db.close();
 const runLogs = runs.map(r => { const f = path.join(home, 'fresh-lib', 'runs', String(r.id), 'builder.log'); return { run: r.id, tail: fs.existsSync(f) ? fs.readFileSync(f, 'utf8').slice(-1500) : '' }; });
 const plan = fs.readFileSync(planFile, 'utf8');
@@ -80,7 +81,7 @@ const result = { trial: 'one small task with real agents on a private copy (Noam
     roles: { planner: 'this Claude session (plan written as data)', builder: `claude -p (Claude Code ${execFileSync('/home/endlessblink/.npm-global/bin/claude', ['--version'], { encoding: 'utf8' }).trim()}), $${PER_ATTEMPT_USD} cap per attempt`,
         checker: 'automatic: hidden test + project tests (code, no AI)', judge: `codex exec, read-only (${execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim()})` },
     runs, verdicts: verdicts.map(v => ({ ...v, reasons: JSON.parse(v.reasons) })), costs, builderSpendUsd: Math.round(builderSpend * 10000) / 10000,
-    judgeSaid,
+    judgeSaid, signins, usageNote: 'dollar figures are the CLI usage estimate on the signed-in account, not money charged',
     codexCost: costs.some(c => c.role === 'judge') ? `measured: $${costs.filter(c => c.role === 'judge').reduce((s, c) => s + c.usd, 0)}`
         : judgeSaid.some(t => /tokens used/i.test(t)) ? `not measurable in dollars: the Codex CLI prints only tokens (${(judgeSaid.join(' ').match(/tokens used[^/]*/i) || [''])[0].trim()}); dollars are on the OpenAI usage page`
         : judgeSaid.length ? 'not measurable: the Codex CLI printed no cost or token count' : 'Codex did not run (nothing reached the judge)', questions, checkOutput: check.out.split('\n').slice(-8), planOutput: planOut.out.trim(),
