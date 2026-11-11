@@ -1,0 +1,74 @@
+{
+  "proof": "factory stage 3: three independent tasks run together with no collision; a stuck one is stopped and reported",
+  "at": "2026-11-11T11:22:50.341Z",
+  "checkout": "30ae0ba",
+  "seconds": 27,
+  "note": "Builders are scripts, not models. Stall limit shortened to 15 s for the proof (real setting 15 min).",
+  "runs": [
+    {
+      "task": "TASK-9101",
+      "status": "built",
+      "started": "2026-11-11T11:22:23.242Z",
+      "ended": "2026-11-11T11:22:31.765Z",
+      "seconds": 9,
+      "branch": "factory/task-9101-a1",
+      "error": ""
+    },
+    {
+      "task": "TASK-9102",
+      "status": "built",
+      "started": "2026-11-11T11:22:23.445Z",
+      "ended": "2026-11-11T11:22:31.780Z",
+      "seconds": 8,
+      "branch": "factory/task-9102-a1",
+      "error": ""
+    },
+    {
+      "task": "TASK-9103",
+      "status": "built",
+      "started": "2026-11-11T11:22:23.611Z",
+      "ended": "2026-11-11T11:22:32.493Z",
+      "seconds": 9,
+      "branch": "factory/task-9103-a1",
+      "error": ""
+    },
+    {
+      "task": "TASK-9104",
+      "status": "stalled",
+      "started": "2026-11-11T11:22:31.987Z",
+      "ended": "2026-11-11T11:22:50.172Z",
+      "seconds": 18,
+      "branch": "factory/task-9104-a1",
+      "error": "no progress for 15s (limit 0.25 min)"
+    }
+  ],
+  "overlapSeconds": 8,
+  "changedFiles": {
+    "TASK-9101": [
+      "modules/demo/greet.js"
+    ],
+    "TASK-9102": [
+      "modules/demo/farewell.js"
+    ],
+    "TASK-9103": [
+      "modules/demo/count.js"
+    ]
+  },
+  "stuckReport": [
+    "contract: 1 done check(s), 0 hidden file(s), 52 protected file(s)",
+    "started: run 4, attempt 1, builder proof-script, copy .worktrees/factory-task-9104-a1",
+    "stalled: no progress for 15s (limit 0.25 min)"
+  ],
+  "checks": {
+    "threeStartedTogether": true,
+    "ranAtTheSameTime": true,
+    "allThreeBuilt": true,
+    "noCollision": true,
+    "mainFolderOnlyPlanChanged": true,
+    "stuckStopped": true,
+    "stuckReported": true,
+    "stuckProcessGone": true,
+    "planShowsIt": true
+  },
+  "passed": true
+}
