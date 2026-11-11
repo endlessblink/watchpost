@@ -18,11 +18,30 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 
 Note on stage 6: the two trials once shared one factory record (so the board could show both), and the trial report listed every project's runs, so the Jellyfin proof showed a Watchpost task. The factory's own lookups always filter by project; the report now does too, and the Jellyfin proof was re-run in its own record.
 
+## Real-agent trial, 11.11.2026: FAILED (cost $0.91)
+
+Noam's yes: one small task, private copy, under $5, nothing live. Real Claude (`claude -p`, capped at $1.50 per
+attempt) built; real Codex was to be the AI judge. Result in `real-agents-trial.json`:
+
+- All three Claude attempts ended "builder ended without saying done"; the factory stopped after three, as designed,
+  and asked Noam. Nothing was checked by Codex and nothing joined. Total 489 s, builder cost **$0.91**.
+- Why: the builders inherited this desktop session's environment (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`), so
+  Noam's task-list rule, which switches itself off for headless runs, treated them as desktop sessions and asked for
+  a task-list tool they do not have.
+- Fix: every agent the factory starts (builder, designer, QA, reviewer, AI judge) now gets a clean, explicit
+  environment (`modules/factory/agent-env.js`): only paths, user, language, temp folders, the agent tools' sign-in,
+  the `FACTORY_*` values, and names a project lists in `agentEnv`; never `CLAUDE_CODE_*`, `CLAUDECODE`,
+  `CODEX_COMPANION_*`, `TERMFLEET_*`. Test: a builder started from a "claude-desktop" environment does not receive it.
+  The factory check warns when it runs inside an agent session. Not re-tried: a second paid run needs Noam's yes.
+- Still likely to stop a headless builder (read, not changed): these of Noam's gates have no headless exemption and
+  only their own off-switches: the "sure" gate, plan gate, no-patch gate and design gate (block edits), and the claim,
+  no-trial and plan-continue gates (block stopping). Whether factory builders should be exempt is Noam's decision.
+
 ## Shown only with stand-ins, or never run (exact list)
 
 | Piece | What the proofs used | Never run for real |
 |---|---|---|
-| Builder | Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
+| Builder | Real Claude tried once (11.11, failed before building anything, see above). Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
 | Planner | Every plan was written as data by this Claude session; the factory has no planner agent | A planner agent of any kind |
 | Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real | The AI judge (Codex) for things tests cannot decide |
 | Designer | Stage 9: a script writing two HTML files | A real designer agent |

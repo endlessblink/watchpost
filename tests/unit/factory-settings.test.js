@@ -122,6 +122,13 @@ describe('factory check', () => {
         expect(levels(ran, 'ok')).toContain('Quick check ran green');
     });
 
+    it('warns when it runs inside an agent session', () => {
+        write('.watchpost/factory.json', JSON.stringify(good));
+        process.env.CLAUDE_CODE_ENTRYPOINT = 'claude-desktop';
+        try { const w = levels(settings.inspect(dir), 'warn'); expect(w).toContain('runs inside an agent session'); expect(w).toContain('CLAUDE_CODE_ENTRYPOINT'); }
+        finally { delete process.env.CLAUDE_CODE_ENTRYPOINT; }
+    });
+
     it('--run reports a red quick check', () => {
         write('.watchpost/factory.json', JSON.stringify({ ...good, check: { quick: 'exit 3', full: 'true' } }));
         const r = settings.inspect(dir, { run: true });

@@ -73,7 +73,7 @@ function runDesigner(store, { project, repo, settings, task, contract, brief }) 
     const prompt = `${brief}\n\nYou are the designer. Do not change the project. Write two different mockups of the screen this task changes, as self-contained HTML files, into the folder named by FACTORY_DESIGN_DIR.`;
     const argv = toArgv(d.argv).map(a => a.replace('{brief}', prompt).replace('{task}', task));
     const r = spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, FACTORY_TASK: task, FACTORY_DESIGN_DIR: dir, FACTORY_BRIEF_TEXT: prompt } });
+        env: require('./agent-env').agentEnv({ FACTORY_TASK: task, FACTORY_DESIGN_DIR: dir, FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });
     recordCost(store, { project, task, role: 'designer', agent: d.name, usd: costFromOutput(r.stdout) });
     const files = fs.readdirSync(dir).filter(f => /\.(html|png|jpg|svg)$/.test(f)).map(f => path.join(dir, f));
     if (r.status !== 0 || !files.length) {
@@ -111,7 +111,7 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
     // Side by side: one shell starts every reviewer in the background and waits for all of them.
     const q = s => `'${String(s).replace(/'/g, "'\\''")}'`;
     const script = jobs.map(j => `( env ${Object.entries(j.env).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${j.argv.map(q).join(' ')} > ${q(j.log)} 2>&1 ) &`).join('\n') + '\nwait\n';
-    spawnSync('/bin/bash', ['-c', script], { cwd: copy, timeout: 30 * 60 * 1000 });
+    spawnSync('/bin/bash', ['-c', script], { cwd: copy, timeout: 30 * 60 * 1000, env: require('./agent-env').agentEnv({}, { allow: settings.agentEnv || [] }) });
     const verdicts = [];
     for (const j of jobs) {
         let v = null;

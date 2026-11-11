@@ -23,6 +23,7 @@ case "$b" in
   stuck) echo '{"note":"starting"}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   spender) echo '{"spentUsd":9}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   fails) echo boom; exit 3;;
+  envdump) env > "$FACTORY_PROGRESS.env"; echo '{"done":true}' > "$FACTORY_PROGRESS";;
 esac`;
 
 function plan(tasks) {
@@ -32,7 +33,7 @@ function plan(tasks) {
 function setup(limits = {}, tasks = [['TASK-1'], ['TASK-2'], ['TASK-3'], ['TASK-4']]) {
     plan(tasks);
     git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'plan');
-    const settings = normalize({ version: 1, name: 'demo', protected: ['tests/'],
+    const settings = normalize({ version: 1, name: 'demo', protected: ['tests/'], agentEnv: ['BEHAVIOUR_DIR'],
         limits: { builders: 3, minutesPerTask: 1, stallMinutes: 0.02, spendPerTaskUsd: 5, spendPerDayUsd: 50, attempts: 3, ...limits } });
     d = new Dispatcher({ store, project: 'demo', repo, settings, builder: { name: 'script', argv: BUILDER }, backoffSeconds: 0, killGraceMs: 500 });
     return settings;
@@ -132,6 +133,23 @@ describe('dispatcher', () => {
         const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'));
         expect(brief).toContain('This is attempt 2. Earlier attempts were not accepted:');
         expect(brief).toContain('- attempt 1: builder ended: exit 3');
+    });
+
+    it('a builder never inherits the session that started the factory', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'envdump');
+        process.env.CLAUDE_CODE_ENTRYPOINT = 'claude-desktop';
+        process.env.CLAUDECODE = '1';
+        process.env.CODEX_COMPANION_SESSION_ID = 'abc';
+        try { d.step(); await settle(); } finally {
+            delete process.env.CLAUDE_CODE_ENTRYPOINT; delete process.env.CLAUDECODE; delete process.env.CODEX_COMPANION_SESSION_ID;
+        }
+        const run = d.runs('TASK-1')[0];
+        const seen = fs.readFileSync(path.join(store.projectDir('demo'), 'runs', String(run.id), 'progress.json.env'), 'utf8');
+        expect(seen).not.toMatch(/CLAUDE_CODE_ENTRYPOINT|CLAUDECODE|CODEX_COMPANION_SESSION_ID/);
+        expect(seen).toMatch(/^FACTORY_TASK=TASK-1$/m);
+        expect(seen).toMatch(/^PATH=/m);
+        expect(seen).toMatch(/^BEHAVIOUR_DIR=/m); // a name the project allows on purpose
     });
 
     it('three failed attempts stop for Noam', async () => {

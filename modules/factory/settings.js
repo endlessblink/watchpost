@@ -96,6 +96,7 @@ function validate(s) {
     if (s.knownBroken !== undefined && (!Array.isArray(s.knownBroken) || !s.knownBroken.every(k => k && typeof k.test === 'string' && typeof k.why === 'string'))) {
         p.push('"knownBroken" must be a list of { test, why }.');
     }
+    if (s.agentEnv !== undefined && (!Array.isArray(s.agentEnv) || !s.agentEnv.every(x => typeof x === 'string' && /^[A-Z_][A-Z0-9_]*$/.test(x)))) p.push('"agentEnv" must be a list of environment variable names.');
     for (const k of ['screenPaths', 'riskyPaths']) {
         if (s[k] !== undefined && (!Array.isArray(s[k]) || !s[k].every(x => typeof x === 'string' && x))) p.push(`"${k}" must be a list of paths.`);
     }
@@ -187,6 +188,8 @@ function inspect(dir, { run = false } = {}) {
     else ok(`Protected from builders: ${settings.protected.join(', ')}.`);
     if (!settings.protected.includes(SETTINGS)) warn(`"protected" should include ${SETTINGS} itself.`);
 
+    const inside = require('./agent-env').insideAgentSession();
+    if (inside.length) warn(`This check runs inside an agent session (${inside.join(', ')}). The factory starts its agents with a clean environment so they are not mistaken for this session; start the factory from a plain terminal or service when you can.`);
     const l = settings.limits;
     ok(`Limits: ${l.builders} builder(s), ${l.minutesPerTask} min and $${l.spendPerTaskUsd} per task, $${l.spendPerDayUsd} per day, stop after ${l.attempts} failed attempts.`);
     for (const k of settings.knownBroken) warn(`Known broken test, left out of the checks: ${k.test} (${k.why}).`);

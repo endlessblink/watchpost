@@ -46,7 +46,7 @@ const planFile = path.join(repo, 'MASTER_PLAN.md');
 fs.writeFileSync(planFile, fs.readFileSync(planFile, 'utf8').replace('**Touches**: src/slug.js', "**Touches**: src/slug.js\n**What to build**: CommonJS module src/slug.js ending with module.exports = { slug }; slug(text) returns a lowercase, web-safe slug: accents removed, every run of characters other than a-z and 0-9 becomes one '-', no '-' at either end."));
 sh('git', ['add', '-A']); sh('git', ['commit', '-qm', 'plan']);
 
-const builder = { name: 'claude', argv: ['claude', '-p', '--output-format', 'json', '--max-budget-usd', String(PER_ATTEMPT_USD), '--permission-mode', 'acceptEdits', '--add-dir', '{runDir}',
+const builder = { name: 'claude', argv: ['/home/endlessblink/.npm-global/bin/claude', '-p', '--output-format', 'json', '--max-budget-usd', String(PER_ATTEMPT_USD), '--permission-mode', 'acceptEdits', '--add-dir', '{runDir}',
     '--allowedTools', 'Read', 'Edit', 'Write', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(node:*)', 'Bash(cat:*)', '--', '{brief}'] };
 const checker = { name: 'codex', judge: ['codex', 'exec', '--skip-git-repo-check', '-s', 'read-only', '{prompt}'] };
 fs.writeFileSync(path.join(root, 'builder.json'), JSON.stringify(builder));
@@ -76,7 +76,7 @@ const checks = {
 const passed = Object.values(checks).every(Boolean);
 const result = { trial: 'one small task with real agents on a private copy (Noam yes 11.11, relayed by local_b3b89bcb, checked in its transcript)', at: new Date().toISOString(),
     checkout: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim(), totalSeconds,
-    roles: { planner: 'this Claude session (plan written as data)', builder: `claude -p (Claude Code ${execFileSync('claude', ['--version'], { encoding: 'utf8' }).trim()}), $${PER_ATTEMPT_USD} cap per attempt`,
+    roles: { planner: 'this Claude session (plan written as data)', builder: `claude -p (Claude Code ${execFileSync('/home/endlessblink/.npm-global/bin/claude', ['--version'], { encoding: 'utf8' }).trim()}), $${PER_ATTEMPT_USD} cap per attempt`,
         checker: 'automatic: hidden test + project tests (code, no AI)', judge: `codex exec, read-only (${execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim()})` },
     runs, verdicts: verdicts.map(v => ({ ...v, reasons: JSON.parse(v.reasons) })), costs, builderSpendUsd: Math.round(builderSpend * 10000) / 10000,
     codexCost: 'not reported by the Codex CLI output; check the OpenAI usage page', questions, checkOutput: check.out.split('\n').slice(-8), planOutput: planOut.out.trim(),

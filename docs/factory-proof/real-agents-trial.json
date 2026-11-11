@@ -1,0 +1,115 @@
+{
+  "trial": "one small task with real agents on a private copy (Noam yes 11.11, relayed by local_b3b89bcb, checked in its transcript)",
+  "at": "2026-11-11T14:33:30.927Z",
+  "checkout": "73ecf4f",
+  "totalSeconds": 489,
+  "roles": {
+    "planner": "this Claude session (plan written as data)",
+    "builder": "claude -p (Claude Code 2.1.288 (Claude Code)), $1.5 cap per attempt",
+    "checker": "automatic: hidden test + project tests (code, no AI)",
+    "judge": "codex exec, read-only (codex-cli 0.164.0)"
+  },
+  "runs": [
+    {
+      "id": 1,
+      "task": "TASK-2",
+      "attempt": 1,
+      "builder": "claude",
+      "status": "failed",
+      "error": "builder ended without saying done",
+      "seconds": 42.588,
+      "spend": 0.36203080000000004
+    },
+    {
+      "id": 2,
+      "task": "TASK-2",
+      "attempt": 2,
+      "builder": "claude",
+      "status": "failed",
+      "error": "builder ended without saying done",
+      "seconds": 46.568,
+      "spend": 0.27439600000000003
+    },
+    {
+      "id": 3,
+      "task": "TASK-2",
+      "attempt": 3,
+      "builder": "claude",
+      "status": "failed",
+      "error": "builder ended without saying done",
+      "seconds": 38.53,
+      "spend": 0.2771218
+    }
+  ],
+  "verdicts": [],
+  "costs": [
+    {
+      "task": "TASK-2",
+      "run": 1,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.36203080000000004
+    },
+    {
+      "task": "TASK-2",
+      "run": 2,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.27439600000000003
+    },
+    {
+      "task": "TASK-2",
+      "run": 3,
+      "role": "builder",
+      "agent": "claude",
+      "usd": 0.2771218
+    }
+  ],
+  "builderSpendUsd": 0.9135,
+  "codexCost": "not reported by the Codex CLI output; check the OpenAI usage page",
+  "questions": [
+    {
+      "task": "TASK-2",
+      "kind": "attempts",
+      "question": "TASK-2 stopped: 3 failed attempts; last: builder ended without saying done. Retry, change the task, or drop it?",
+      "status": "open"
+    }
+  ],
+  "checkOutput": [
+    "  warn    Only 1 test file(s): the factory is only as reliable as these checks.",
+    "  warn    No \"release\": changes stop at \"checked and ready\" and never go live by themselves.",
+    "  ok      Protected from builders: tests/, .watchpost/factory.json.",
+    "  ok      Limits: 3 builder(s), 20 min and $5 per task, $25 per day, stop after 3 failed attempts.",
+    "  ok      Private copies (.worktrees/) are ignored by git.",
+    "  ok      Quick check ran green in 0s.",
+    "READY: the factory can run on this project.",
+    ""
+  ],
+  "planOutput": "{\"slug\":\"TASK-2\"}",
+  "runOutput": [
+    ""
+  ],
+  "runLogs": [
+    {
+      "run": 1,
+      "tail": "gents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":7,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"I still haven't built the slug helper, and I couldn't mark the request as blocked either. The same rule that blocks file writes also blocks the command that records its status, and it needs a plan tool this session doesn't have.\\n\\nNoam needs to either give this session that plan tool or switch the rule off. Once he does, writing and checking the helper takes a couple of minutes.\",\"ttft_ms\":3294,\"type\":\"result\",\"duration_ms\":34491,\"uuid\":\"c09b2379-3e1a-4710-8542-9912ede636f3\",\"ttft_stream_ms\":2573,\"time_to_request_ms\":670,\"time_to_request_phases_ms\":{\"other\":69,\"system_prompt\":41,\"resume_other\":0,\"process_user_input\":1,\"input_attachments\":23,\"input_hooks\":502,\"transcript_persist\":3,\"tool_pool_refresh\":4,\"init_message\":3,\"engine_pickup\":0,\"message_prep\":1,\"model_config_wait\":1,\"autocompact\":1,\"query_setup\":0,\"model_gates\":1,\"tool_schema_build\":12,\"message_normalization\":1,\"client_creation\":2,\"request_build\":5},\"turn_start_resume_kind\":\"none\",\"process_turn_index\":0,\"time_to_request_loop_lag_ms\":93,\"time_to_request_cpu_ms\":204,\"time_to_request_major_faults\":17,\"input_attachments_detail\":{\"slowest_producer\":\"queued_commands\",\"slowest_producer_ms\":15,\"cpu_ms\":43,\"major_faults\":3},\"first_content_frame_ms\":2574,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "run": 2,
+      "tail": "led\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":8,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"I couldn't build the slug helper, and I couldn't mark this request as waiting either. The same gate that blocks writing and running anything also blocks that marking command. It wants a plan tool that doesn't exist in this session, so nothing was written, committed or spent.\\n\\nSomeone needs to either turn that gate off for this builder or give it the plan tool. Then the build is a small job and I'll do it right away.\",\"ttft_ms\":7689,\"type\":\"result\",\"duration_ms\":42684,\"uuid\":\"d0be4022-f4cd-46cd-9da8-b8e16a3e961e\",\"ttft_stream_ms\":6863,\"time_to_request_ms\":589,\"time_to_request_phases_ms\":{\"other\":15,\"system_prompt\":26,\"resume_other\":0,\"process_user_input\":1,\"input_attachments\":23,\"input_hooks\":493,\"transcript_persist\":4,\"tool_pool_refresh\":3,\"init_message\":3,\"engine_pickup\":1,\"message_prep\":0,\"model_config_wait\":0,\"autocompact\":1,\"query_setup\":0,\"model_gates\":1,\"tool_schema_build\":11,\"message_normalization\":2,\"client_creation\":1,\"request_build\":4},\"turn_start_resume_kind\":\"none\",\"process_turn_index\":0,\"time_to_request_loop_lag_ms\":14,\"time_to_request_cpu_ms\":295,\"time_to_request_major_faults\":0,\"input_attachments_detail\":{\"slowest_producer\":\"queued_commands\",\"slowest_producer_ms\":15,\"cpu_ms\":46,\"major_faults\":0},\"first_content_frame_ms\":6863,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "run": 3,
+      "tail": "type\":\"success\",\"api_error_status\":null,\"result\":\"I couldn't mark any of the three items, and TASK-2 (the slug helper) still isn't built. The same block that stops me writing files also stops the command that records them. It wants a task list sent through a planning tool that doesn't exist in this session, so I haven't worked around it.\\n\\nThe first item is the slug helper itself, and it is waiting on that block. The other two are only the note about earlier failed attempts.\\n\\nNext I'm doing: nothing until the block is lifted. Once it is, I'll write the helper, check it, save it and mark all three items.\",\"ttft_ms\":3272,\"type\":\"result\",\"duration_ms\":34062,\"uuid\":\"ee6f41ef-1afc-49c2-ba66-3fbe910581c8\",\"ttft_stream_ms\":2273,\"time_to_request_ms\":608,\"time_to_request_phases_ms\":{\"other\":16,\"system_prompt\":24,\"resume_other\":1,\"process_user_input\":1,\"input_attachments\":39,\"input_hooks\":494,\"transcript_persist\":4,\"tool_pool_refresh\":3,\"init_message\":3,\"engine_pickup\":0,\"message_prep\":1,\"model_config_wait\":0,\"autocompact\":1,\"query_setup\":0,\"model_gates\":1,\"tool_schema_build\":12,\"message_normalization\":2,\"client_creation\":2,\"request_build\":4},\"turn_start_resume_kind\":\"none\",\"process_turn_index\":0,\"time_to_request_loop_lag_ms\":30,\"time_to_request_cpu_ms\":300,\"time_to_request_major_faults\":0,\"input_attachments_detail\":{\"slowest_producer\":\"deferred_tools_delta\",\"slowest_producer_ms\":31,\"cpu_ms\":131,\"major_faults\":0},\"first_content_frame_ms\":2273,\"queued_turn_count\":0,\"result_index\":0}\n"
+    }
+  ],
+  "checks": {
+    "settingsReady": true,
+    "builtByRealClaude": false,
+    "judgedByRealCodex": false,
+    "joined": false,
+    "underFiveDollars": true,
+    "atMostThreeAttempts": true
+  },
+  "passed": false
+}

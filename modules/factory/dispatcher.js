@@ -113,9 +113,10 @@ class Dispatcher {
         const brief = this.brief(task, contract);
         fs.writeFileSync(path.join(runDir, 'brief.md'), brief);
         fs.writeFileSync(path.join(runDir, 'progress.json'), '{}');
-        const env = { ...process.env, FACTORY_TASK: task, FACTORY_ATTEMPT: String(attempt), FACTORY_COPY: copy, FACTORY_PROJECT: this.project,
+        // A clean environment: the agents never inherit the session that started the factory (agent-env.js).
+        const env = require('./agent-env').agentEnv({ FACTORY_TASK: task, FACTORY_ATTEMPT: String(attempt), FACTORY_COPY: copy, FACTORY_PROJECT: this.project,
             FACTORY_BRIEF: path.join(runDir, 'brief.md'), FACTORY_PROGRESS: path.join(runDir, 'progress.json'), FACTORY_SOURCE_REPO: this.repo,
-            FACTORY_TOUCHES: (contract.touches || []).join('\n') };
+            FACTORY_TOUCHES: (contract.touches || []).join('\n') }, { allow: this.settings.agentEnv || [] });
         if (this.settings.setup) {
             const s = toArgv(this.settings.setup);
             const r = spawnSync(s[0], s.slice(1), { cwd: copy, env, encoding: 'utf8', timeout: 10 * 60 * 1000 });

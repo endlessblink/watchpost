@@ -44,7 +44,7 @@ beforeEach(() => {
     write(repo, 'MASTER_PLAN.md', ['TASK-1', 'TASK-2', 'TASK-3'].map(t => `### ${t}: work\n\n**Status**: In Progress\n`).join('\n'));
     git(repo, 'add', '-A'); git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'start');
     settings = normalize({ version: 1, name: 'demo', check: { quick: 'bash tests/t.sh', full: 'bash tests/t.sh' }, protected: ['tests/'],
-        riskyPaths: ['billing/'], qa: reviewer('codex-qa'), review: reviewer('codex-review') });
+        riskyPaths: ['billing/'], qa: reviewer('codex-qa'), review: reviewer('codex-review'), agentEnv: ['VERDICTS'] });
     store = new Store(path.join(root, 'home'));
 });
 afterEach(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });

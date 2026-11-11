@@ -26,10 +26,12 @@ const git = (cwd, ...args) => {
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout || '').trim()}`);
     return r.stdout.trim();
 };
-function runCommand(command, cwd, env, timeoutSeconds = 1800) {
+function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, allow = [] } = {}) {
     const argv = toArgv(command);
     const t0 = Date.now();
-    const r = spawnSync(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env }, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024 });
+    // An agent (the AI judge) gets a clean environment; project commands keep the machine's.
+    const fullEnv = agent ? require('./agent-env').agentEnv(env, { allow }) : { ...process.env, ...env };
+    const r = spawnSync(argv[0], argv.slice(1), { cwd, env: fullEnv, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024 });
     return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n') };
 }
 // A fresh copy of exactly one saved change, outside the builder's folder.
@@ -112,7 +114,7 @@ class Checker {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
             const prompt = `You are the independent checker. Decide only this, answer PASS or FAIL on the last line: ${contract.judge}`;
             const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt));
-            const r = argv.length ? runCommand(argv, copy, this.env(run), 900) : { ok: false, tail: 'no judge agent configured' };
+            const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured' };
             if (!r.ok || !/PASS\s*$/.test(r.tail)) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
         }
         // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
