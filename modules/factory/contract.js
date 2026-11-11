@@ -104,8 +104,8 @@ function tampering(contract, repo, head) {
 }
 
 // Paths that need Noam before the change may go further (safety stops from the settings file).
-function ownerStops(contract, repo, head) {
-    const files = changedFiles(repo, contract.base, head).map(c => c.file);
+function ownerStops(contract, repo, head, base = contract.base) {
+    const files = changedFiles(repo, base, head).map(c => c.file);
     const stops = [];
     for (const rule of contract.ask_owner_when) {
         const hit = files.filter(f => rule.paths.some(p => covers(p, f)));

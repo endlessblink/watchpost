@@ -41,6 +41,8 @@ class Store {
         // Sign-in source of each run's agent (added 11.11.2026; older records have none).
         const cols = this.db.prepare("SELECT name FROM pragma_table_info('runs')").all().map(c => c.name);
         if (!cols.includes('signin')) this.db.exec("ALTER TABLE runs ADD COLUMN signin TEXT NOT NULL DEFAULT ''");
+        // The version a run's private copy started from (added 11.11.2026).
+        if (!cols.includes('base')) this.db.exec("ALTER TABLE runs ADD COLUMN base TEXT");
     }
     projectDir(project) {
         const dir = path.join(this.home, project);

@@ -135,6 +135,20 @@ describe('dispatcher', () => {
         expect(brief).toContain('- attempt 1: builder ended: exit 3');
     });
 
+    it('a builder starts from the newest main line, so it sees what joined before it', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'src/dep.js'), 'module.exports = 1;\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a dependency joined');
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(fs.existsSync(path.join(run.copy, 'src/dep.js'))).toBe(true);
+        expect(run.base).toBe(git('rev-parse', 'HEAD'));
+        d.kill(run);
+    });
+
     it('a builder never inherits the session that started the factory', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'envdump');

@@ -2273,30 +2273,6 @@
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-11-05"
-    },
-    {
-      "name": "project",
-      "root": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-YWRRdX/project",
-      "masterPlan": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-YWRRdX/project/MASTER_PLAN.md",
-      "modules": [],
-      "source": "auto-discovered",
-      "addedAt": "2026-11-11"
-    },
-    {
-      "name": "factory-one-truth-4e5bwj/project",
-      "root": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-4e5bwj/project",
-      "masterPlan": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-4e5bwj/project/MASTER_PLAN.md",
-      "modules": [],
-      "source": "auto-discovered",
-      "addedAt": "2026-11-11"
-    },
-    {
-      "name": "factory-one-truth-58nILg/project",
-      "root": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-58nILg/project",
-      "masterPlan": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-one-truth-58nILg/project/MASTER_PLAN.md",
-      "modules": [],
-      "source": "auto-discovered",
-      "addedAt": "2026-11-11"
     }
   ]
 }

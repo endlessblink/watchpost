@@ -114,7 +114,12 @@ class Dispatcher {
         const branch = `factory/${task.toLowerCase()}-a${attempt}`;
         const copy = path.join(this.repo, '.worktrees', `factory-${task.toLowerCase()}-a${attempt}`);
         if (spawnSync('git', ['check-ignore', '-q', '.worktrees/x'], { cwd: this.repo }).status !== 0) throw new Error('.worktrees/ is not ignored by git');
-        git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, contract.base);
+        // Start from the newest main line, so a task sees everything joined before it (its finished dependencies
+        // above all). Found in the bigger real-agent trial: a dependent task started from the plan-time version and
+        // its first attempt could not find what its dependencies had built.
+        const tip = git(this.repo, 'rev-parse', 'HEAD');
+        const startFrom = spawnSync('git', ['merge-base', '--is-ancestor', contract.base, tip], { cwd: this.repo }).status === 0 ? tip : contract.base;
+        git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
         const runDir = path.join(this.store.projectDir(this.project), 'runs', String(id));
@@ -139,7 +144,7 @@ class Dispatcher {
         child.on('exit', (code, signal) => { entry.exit = code === null ? `signal ${signal}` : code; });
         child.on('error', e => { entry.exit = `could not start: ${e.message}`; });
         this.children.set(Number(id), entry);
-        this.db().prepare('UPDATE runs SET pid=?, signin=? WHERE id=?').run(child.pid || null, signin.source, id);
+        this.db().prepare('UPDATE runs SET pid=?, signin=?, base=? WHERE id=?').run(child.pid || null, signin.source, startFrom, id);
         this.store.event(this.project, task, 'signin', `builder ${this.builder.name}: ${signin.source}`);
         this.plan.setStatus(task, 'in_progress');
         this.store.event(this.project, task, 'started', `run ${id}, attempt ${attempt}, builder ${this.builder.name}, copy ${path.relative(this.repo, copy)}`);

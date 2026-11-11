@@ -91,12 +91,13 @@ class Checker {
             } else this.plan.setStatus(run.task, 'planned');
             return { result: 'rejected', reasons };
         };
-        if (!run.head || run.head === contract.base) { reasons.push('the builder said done but saved no change'); return reject(); }
+        const runBase = run.base || contract.base;
+        if (!run.head || run.head === runBase) { reasons.push('the builder said done but saved no change'); return reject(); }
         const tamper = tampering(contract, this.repo, run.head);
         if (tamper.length) { reasons.push(...tamper.map(t => `tampering: ${t}`)); return reject(); }
         // The router runs again on the files actually changed: the kind can only get stricter.
         const roles = require('./roles');
-        const changedKind = roles.kindOf(changedFiles(this.repo, contract.base, run.head).map(c => c.file), this.settings);
+        const changedKind = roles.kindOf(changedFiles(this.repo, runBase, run.head).map(c => c.file), this.settings);
         if (roles.RANK[changedKind] > roles.RANK[contract.kind || 'code']) {
             contract = tightenContract(this.store, this.project, run.task, changedKind, this.settings);
             if (roles.designState(this.store, this.project, run.task, contract) === 'waiting') {
@@ -172,7 +173,7 @@ class Checker {
         if (reasons.length) return reject();
         if (reviewed.length) this.store.event(this.project, run.task, 'reviewed', reviewed.map(v => `${v.role} ${v.agent}: yes`).join('; '));
 
-        const stops = ownerStops(contract, this.repo, run.head);
+        const stops = ownerStops(contract, this.repo, run.head, runBase);
         if (contract.route?.owner && !stops.length) stops.push(`it is a risky change (${contract.kind})`);
         this.db().prepare("UPDATE runs SET status='checked' WHERE id=?").run(run.id);
         this.verdict(run, stops.length ? 'needs-owner' : 'passed', stops);

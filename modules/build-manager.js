@@ -281,8 +281,7 @@ class BuildManager {
     snapshot(job, project, root = path.join(this.stateDir, job.project, 'runs', String(job.id))) {
         fs.mkdirSync(root, { recursive: true, mode: 0o700 });
         const tree = git(project.repo, 'ls-tree', '-rz', job.sha).split('\0').filter(Boolean);
-        // A template such as .env.example holds no secret (AI Work Factory: any project may release here).
-        if (tree.some(line => /^(120000|160000) /.test(line) || /\t(?:.*\/)?(?:\.env(?!\.(?:example|sample|template)$)(?:\..*)?|credentials\.json|token\.json|id_rsa|id_ed25519)$/.test(line))) {
+        if (tree.some(line => /^(120000|160000) /.test(line) || /\t(?:.*\/)?(?:\.env(?:\..*)?|credentials\.json|token\.json|id_rsa|id_ed25519)$/.test(line))) {
             throw new Error('Snapshot contains links, submodules, or credential files; owner review required');
         }
         const archive = path.join(root, 'source.tar');
