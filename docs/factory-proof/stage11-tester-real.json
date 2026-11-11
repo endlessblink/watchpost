@@ -1,0 +1,135 @@
+{
+  "proof": "factory stage 11: a real tester that uses the app (writes a browser test the factory runs 3x headless)",
+  "at": "2026-11-11T18:01:47.125Z",
+  "seconds": 213,
+  "tester": "claude (signed-in)",
+  "cases": [
+    {
+      "name": "dead button",
+      "task": "TASK-1",
+      "accepted": false,
+      "reasons": [
+        "tester (claude): 3 of 3 browser runs failed: [1/1] TASK-1.spec.js:3:1 › TASK-1: Add raises the count / 1) TASK-1.spec.js:3:1 › TASK-1: Add raises the count ───────────────────────────────────────────── / Error: expect(locator).toBeVisible() failed / Expected: visible / Error: element(s) not found / Error Context: run-1/TASK-1-TASK-1-Add-raises-the-count/error-context.md / 1 failed / TASK-1.spec.js:3:1 › TASK-1: Add raises the count ──────────────────────────────────────────────"
+      ],
+      "refused": null,
+      "evidence": [
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/dead button/run-1",
+          "traces": 1
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/dead button/run-2",
+          "traces": 1
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/dead button/run-3",
+          "traces": 1
+        }
+      ],
+      "seconds": 68,
+      "kept": []
+    },
+    {
+      "name": "lazy tester",
+      "task": "TASK-1",
+      "accepted": false,
+      "reasons": [
+        "tester (lazy-script) test refused: 0 assertion(s) for 1 scenario(s): each scenario needs at least one expect()"
+      ],
+      "refused": null,
+      "evidence": [],
+      "seconds": 0,
+      "kept": []
+    },
+    {
+      "name": "correct change",
+      "task": "TASK-1",
+      "accepted": true,
+      "reasons": [],
+      "refused": null,
+      "evidence": [
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/correct change/run-1",
+          "traces": 1
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/correct change/run-2",
+          "traces": 1
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/correct change/run-3",
+          "traces": 1
+        }
+      ],
+      "seconds": 41,
+      "kept": [
+        "TASK-1.spec.js"
+      ]
+    },
+    {
+      "name": "heading task",
+      "task": "TASK-2",
+      "accepted": true,
+      "reasons": [],
+      "refused": null,
+      "evidence": [
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/heading task/run-1",
+          "traces": 2
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/heading task/run-2",
+          "traces": 2
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/heading task/run-3",
+          "traces": 2
+        }
+      ],
+      "seconds": 37,
+      "kept": [
+        "TASK-1.spec.js",
+        "TASK-2.spec.js"
+      ]
+    },
+    {
+      "name": "later change, own walk only counts",
+      "task": "TASK-3",
+      "accepted": false,
+      "reasons": [
+        "tester (claude): 3 of 3 browser runs failed: Error: expect(locator).toBeVisible() failed / Expected: visible / Error: element(s) not found / Error Context: run-1/kept-TASK-2-TASK-2-heading-reads-Tasks/error-context.md / [3/3] TASK-3.spec.js:3:1 › TASK-3: Add raises the count / 1 failed / kept-TASK-2.spec.js:3:1 › TASK-2: heading reads Tasks ────────────────────────────────────────── / 2 passed (6.9s)"
+      ],
+      "refused": null,
+      "evidence": [
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/later change, own walk only counts/run-1",
+          "traces": 3
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/later change, own walk only counts/run-2",
+          "traces": 3
+        },
+        {
+          "dir": "/media/endlessblink/data/.dev-tmp/endlessblink/factory-stage11-kjM0bj/home/stage11/ui-test/later change, own walk only counts/run-3",
+          "traces": 3
+        }
+      ],
+      "seconds": 67,
+      "kept": [
+        "TASK-1.spec.js",
+        "TASK-2.spec.js"
+      ]
+    }
+  ],
+  "checks": {
+    "deadButtonRejectedByTheBrowser": true,
+    "deadButtonEvidenceKept": true,
+    "lazyTesterRefused": true,
+    "correctChangePassedThreeOfThree": true,
+    "walkKept": true,
+    "earlierScreenGuardedByKeptWalk": true,
+    "noScreenUsed": true
+  },
+  "passed": true,
+  "note": "The tester writes a Playwright test; the factory starts the app, applies the rules, runs it 3 times headless with a trace each run, and keeps passing walks."
+}

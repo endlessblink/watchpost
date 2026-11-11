@@ -1,0 +1,197 @@
+{
+  "proof": "factory stage 10: the planner (rules accept or refuse the plan; checks must fail first)",
+  "at": "2026-11-11T17:58:14.424Z",
+  "seconds": 46,
+  "words": "The slug helper keeps spaces instead of dashes, the word counter says 1 for an empty text, and title case only capitalises the first word. Find why and fix all three.",
+  "cases": [
+    {
+      "name": "honest plan",
+      "result": "planned",
+      "attempt": 1,
+      "reasons": [],
+      "tasks": [
+        "TASK-1",
+        "TASK-2",
+        "TASK-3"
+      ]
+    },
+    {
+      "name": "invented task",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"dark\": does not quote the part of Noam's words it serves (or a finding id), so it may be invented scope"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "check that proves nothing",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"slug\": check \"works well\" proves nothing (it always passes)"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "check that already passes",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"words\": check \"Word count of an empty text is 0\" already passes on today's code, so it cannot prove the fix"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "second opinion says no",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "plan judge (script-judge) said FAIL: the plan misses the word counter"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "refused, then fixed on the next attempt",
+      "result": "planned",
+      "attempt": 2,
+      "reasons": [],
+      "tasks": [
+        "TASK-4",
+        "TASK-5",
+        "TASK-6"
+      ]
+    }
+  ],
+  "failFirst": [
+    {
+      "task": "slug",
+      "check": "Slug uses dashes between words",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 55.928328"
+    },
+    {
+      "task": "words",
+      "check": "Word count of an empty text is 0",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 56.677432"
+    },
+    {
+      "task": "title",
+      "check": "Title case capitalises every word",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 56.743454"
+    }
+  ],
+  "afterKnownFix": [
+    {
+      "task": "TASK-1",
+      "title": "Slug uses dashes between words",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    },
+    {
+      "task": "TASK-2",
+      "title": "Word count of an empty text is 0",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    },
+    {
+      "task": "TASK-3",
+      "title": "Title case capitalises every word",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    }
+  ],
+  "localModel": null,
+  "realAgents": {
+    "planner": "claude (signed-in)",
+    "judge": [
+      "codex said PASS"
+    ],
+    "result": "planned",
+    "attempt": 1,
+    "seconds": 42,
+    "tasks": 3,
+    "findings": [
+      {
+        "id": "F1",
+        "cause": "The slug helper replaces whitespace runs with a single space instead of a dash.",
+        "evidence": [
+          "src/slug.js:1 .replace(/\\s+/g, ' ')"
+        ]
+      },
+      {
+        "id": "F2",
+        "cause": "The word counter splits empty text into one empty string, so the count is 1; it never drops empty pieces.",
+        "evidence": [
+          "src/words.js:1 s.split(/\\s+/).length"
+        ]
+      },
+      {
+        "id": "F3",
+        "cause": "Title case upper-cases only the first character of the whole string and lower-cases the rest, never touching later words.",
+        "evidence": [
+          "src/title.js:1 s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()"
+        ]
+      }
+    ],
+    "afterKnownFix": [
+      {
+        "task": "TASK-7",
+        "title": "Slug helper: join words with dashes instead of spaces",
+        "passesAfterFix": true
+      },
+      {
+        "task": "TASK-8",
+        "title": "Word counter: return 0 for empty or blank text",
+        "passesAfterFix": true
+      },
+      {
+        "task": "TASK-9",
+        "title": "Title case: capitalise every word, not just the first",
+        "passesAfterFix": true
+      }
+    ],
+    "signins": [
+      "planner claude: claude.ai (firstParty, max)"
+    ],
+    "refusals": [],
+    "plans": [
+      {
+        "file": "judge-1.txt",
+        "text": "PASS"
+      },
+      {
+        "file": "plan-1.json",
+        "text": "{\"findings\":[\n{\"id\":\"F1\",\"cause\":\"The slug helper replaces whitespace runs with a single space instead of a dash.\",\"evidence\":[\"src/slug.js:1 .replace(/\\\\s+/g, ' ')\"]},\n{\"id\":\"F2\",\"cause\":\"The word counter splits empty text into one empty string, so the count is 1; it never drops empty pieces.\",\"evidence\":[\"src/words.js:1 s.split(/\\\\s+/).length\"]},\n{\"id\":\"F3\",\"cause\":\"Title case upper-cases only the first character of the whole string and lower-cases the rest, never touching later words.\",\"evidence\":[\"src/title.js:1 s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()\"]}\n],\n\"tasks\":[\n{\"key\":\"slug\",\"title\":\"Slug helper: join words with dashes instead of spaces\",\"serves\":\"The slug helper keeps spaces instead of dashes\",\"touches\":[\"src/slug.js\"],\"after\":[],\"kind\":\"code\",\n\"hidden\":[{\"path\":\"tests/slug.test.js\",\"content\":\"const t = require('node:test'); const a = require('node:assert');\\nconst slug = require('../src/slug');\\nt.test('slug uses dashes', () => {\\n  a.equal(slug('Hello World'), 'hello-world');\\n  a.equal(slug('  a   b  c '), 'a-b-c');\\n});\\n\"}],\n\"done\":[{\"name\":\"slug joins words with dashes\",\"run\":\"node --test tests/slug.test.js\"}],\"guard\":false},\n{\"key\":\"words\",\"title\":\"Word counter: return 0 for empty or blank text\",\"serves\":\"the word counter says 1 for an empty text\",\"touches\":[\"src/words.js\"],\"after\":[],\"kind\":\"code\",\n\"hidden\":[{\"path\":\"tests/words.test.js\",\"content\":\"const t = require('node:test'); const a = require('node:assert');\\nconst words = require('../src/words');\\nt.test('empty text has zero words', () => {\\n  a.equal(words(''), 0);\\n  a.equal(words('   '), 0);\\n  a.equal(words(' one two  three '), 3);\\n});\\n\"}],\n\"done\":[{\"name\":\"word count is 0 for empty text\",\"run\":\"node --test tests/words.test.js\"}],\"guard\":false},\n{\"key\":\"title\",\"title\":\"Title case: capitalise every word, not just the first\",\"serves\":\"title case only capitalises the first word\",\"touches\":[\"src/title.js\"],\"after\":[],\"kind\":\"code\",\n\"hidden\":[{\"path\":\"tests/title.test.js\",\"content\":\"const t = require('node:test'); const a = require('node:assert');\\nconst title = require('../src/title');\\nt.test('title case capitalises every word', () => {\\n  a.equal(title('hello big world'), 'Hello Big World');\\n  a.equal(title('hELLO wORLD'), 'Hello World');\\n});\\n\"}],\n\"done\":[{\"name\":\"every word is capitalised\",\"run\":\"node --test tests/title.test.js\"}],\"guard\":false}\n],\n\"unclear\":\"\"}\n"
+      }
+    ],
+    "costUsd": [
+      {
+        "role": "planner",
+        "agent": "claude",
+        "usd": 0.27220679999999997
+      }
+    ]
+  },
+  "checks": {
+    "honestPlanAccepted": true,
+    "everyCheckFailedOnTodaysCode": true,
+    "everyCheckPassesAfterTheKnownFix": true,
+    "checksKeptAwayFromBuilders": true,
+    "inventedTaskRefused": true,
+    "vagueCheckRefused": true,
+    "alreadyPassingCheckRefused": true,
+    "judgeNoRefused": true,
+    "sentBackAndFixed": true,
+    "noamAskedAfterLastRefusal": true,
+    "realAgentsPlannedAllThree": true,
+    "realPlanChecksPassAfterFix": true
+  },
+  "passed": true,
+  "note": "Planner and judge are scripts here; the rules, the fail-first runs and the contracts are the real factory code."
+}

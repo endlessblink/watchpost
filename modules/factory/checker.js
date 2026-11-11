@@ -121,6 +121,10 @@ class Checker {
             const r = runCommand(command, copy, this.env(run));
             if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${gist(r.tail)}`);
         }
+        // Stage 12, layer 1: every saved outside page must still give its expected records.
+        for (const f of require('./outside').fixtureChecks(this.settings, copy)) {
+            if (!f.ok) reasons.push(`saved page check "${f.source}/${f.page}" failed: ${f.why}`);
+        }
         if (contract.judge && !reasons.length) {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
             const prompt = `You are the independent checker. Only read: do not run commands that change, record or report anything anywhere. Decide only this: ${contract.judge}\nEnd your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;

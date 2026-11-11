@@ -15,6 +15,9 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 | 7 | Noam sees both projects in one place | Passed: board A (Noam's pick) with both projects and all six numbers, desktop and phone width | `stage7-board.json` |
 | 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready with its quick check run green, no hand-written settings; its first idea built by a local model (gemma4 e4b), checked and joined; whole run 66 s. Earlier runs with qwen2.5 7B onboarded fine but that model failed the idea three times (refused by the checker each time) | `stage8-onboarding.json` |
 | 9 | Roles: rules route screen/code/risky; a screen task waits for the mockup pick; QA and reviewer send work back with the reason; real cost per role on the board | Passed (planner said "code" for all three tasks, the rules made them code, screen and risky; the screen task waited for the pick; QA rejected the first try for a missing title and it passed on the retry; the risky task was reviewed and then waited for Noam's yes; cost by role on the board). Agents were scripts; Noam's two answers were given by the script through the board route | `stage9-roles.json` |
+| 10 | The planner's checks fail on the buggy code and pass after the known fix; invented tasks and vague checks are refused | Passed with scripts (10 checks) and with real agents: Claude planned all three bugs on the first attempt (42 s, about $0.27 of plan usage), Codex said PASS, all 3 checks failed first and passed after the known fix. A local model (gemma4 e4b) never wrote an acceptable plan, and none of its plans got through | `stage10-planner.json`, `stage10-planner-real.json` |
+| 11 | A dead button that passes unit tests is rejected by a browser walk; the right change passes 3 of 3 headless | Passed with a script tester and with Claude as the tester (213 s): dead button rejected with a trace per run, test with no checks refused, correct change 3/3, a kept walk caught a later change that broke an earlier screen; no screen used | `stage11-tester.json`, `stage11-tester-real.json` |
+| 12 | Saved pages, budgeted live canaries and source signals catch outside-site breakage safely | Passed against a local fake job site: broken parser caught on a saved page, a site redesign caught by the canary (new page kept, task opened, Noam told), over-budget and account-risk fetches refused, a release that dropped a source to zero undone by itself | `stage12-outside.json` |
 
 Note on stage 6: the two trials once shared one factory record (so the board could show both), and the trial report listed every project's runs, so the Jellyfin proof showed a Watchpost task. The factory's own lookups always filter by project; the report now does too, and the Jellyfin proof was re-run in its own record.
 
@@ -110,6 +113,19 @@ Freelance Desk were not used; the build worker kept running throughout.
 - On main's history: each bad change and the factory's undo commit right after it (`155f529`/`f6e4627`,
   `3be3748`/`57ac5b7`), plus run 1's by-hand undo. The learn tasks the runs added (TASK-1823 to TASK-1825) are about
   the deliberate breaks and were closed.
+
+## Part 2 (stages 10-12), 11.11.2026
+
+Plan: [../ai-work-factory-plan-part2.md](../ai-work-factory-plan-part2.md). Noam's yes for each paid trial.
+
+- **Stage 10 real trial 1 failed because of the factory, not the agents** (`stage10-planner-real-run1-judge-misread.json`, Claude
+  about $0.53): Claude's plan passed every rule, but the judge brief only named the plan file, and Codex judged the
+  project's old test instead. Fixed: the plan itself is in the judge's brief. Trial 2 passed (above).
+- **A local model exposed a real gap:** without the second opinion, a one-task plan for a three-bug request passed every
+  rule. The plan judge is now required, and must be a different agent from the planner.
+- Stage 13 (Desk on the factory) not started: it needs Noam's yes to switch Desk's release path, and coordination with
+  the session that owns the live build manager. Read-only factory check on Desk: the only thing missing is its settings
+  file.
 
 ## Sign-in source of the real-agent trials
 

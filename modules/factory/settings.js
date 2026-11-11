@@ -100,10 +100,20 @@ function validate(s) {
     for (const k of ['screenPaths', 'riskyPaths']) {
         if (s[k] !== undefined && (!Array.isArray(s[k]) || !s[k].every(x => typeof x === 'string' && x))) p.push(`"${k}" must be a list of paths.`);
     }
-    for (const k of ['designer', 'qa', 'review', 'builder']) {
+    for (const k of ['designer', 'qa', 'review', 'builder', 'planner', 'planJudge']) {
         const a = s[k];
         if (a !== undefined && !(a && typeof a.name === 'string' && a.name && commandOk(a.argv))) p.push(`"${k}" must be { name, argv }.`);
     }
+    if (s.outside !== undefined) {
+        const o = s.outside;
+        if (!o || typeof o !== 'object' || (o.sources !== undefined && !Array.isArray(o.sources))) p.push('"outside" must be { sources: [...], signals: {...} }.');
+        else for (const src of o.sources || []) {
+            if (!src || typeof src.name !== 'string' || !src.name || typeof src.parse !== 'string' || !src.parse.includes('{file}')) p.push('each outside source needs a name and a "parse" command with {file}.');
+            if (src?.canary && (typeof src.canary.fetch !== 'string' || !Array.isArray(src.canary.known) || !src.canary.known.length)) p.push(`outside source "${src?.name}": a canary needs "fetch" and at least one "known" record.`);
+            if (src?.canary?.perDay !== undefined && !(Number.isInteger(src.canary.perDay) && src.canary.perDay >= 1 && src.canary.perDay <= 24)) p.push(`outside source "${src.name}": "canary.perDay" must be 1 to 24.`);
+        }
+    }
+    if (s.planner && s.planJudge && s.planner.name === s.planJudge.name) p.push('"planJudge" must be a different agent from "planner".');
     if (s.qa && s.builder && s.qa.name === s.builder.name) p.push('"qa" must be a different agent from "builder".');
     if (s.review && s.builder && s.review.name === s.builder.name) p.push('"review" must be a different agent from "builder".');
     return p;

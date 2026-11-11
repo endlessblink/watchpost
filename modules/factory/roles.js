@@ -93,12 +93,26 @@ function runDesigner(store, { project, repo, settings, task, contract, brief }) 
 // QA and reviewer, side by side, after the automatic checks passed. Returns { reasons, verdicts }.
 function runReviewers(store, { project, run, contract, copy, settings }) {
     const roles = [];
-    if (contract.route?.qa) roles.push(['qa', settings.qa]);
+    // Stage 11: a QA in "playwright" mode writes a browser test that the factory runs (tester.js), instead of a verdict.
+    const browserQa = contract.route?.qa && settings.qa?.mode === 'playwright';
+    if (contract.route?.qa && !browserQa) roles.push(['qa', settings.qa]);
     if (contract.route?.review) roles.push(['review', settings.review]);
-    if (!roles.length) return { reasons: [], verdicts: [] };
     const reasons = [];
+    const early = [];
+    if (browserQa) {
+        if (settings.qa.name === run.builder) return { reasons: [`qa: refused, ${settings.qa.name} built this change and may not judge it`], verdicts: [] };
+        const t = require('./tester').uiTest(store, { project, run, contract, copy, settings });
+        if (t.refused) {
+            store.ask(project, run.task, 'signin', `${run.task}: qa (${settings.qa.name}) was not started: ${t.refused}. Sign the CLI in, then check again.`, { safety: true });
+            return { reasons: [], verdicts: [], refused: t.refused };
+        }
+        reasons.push(...t.reasons);
+        early.push(t.verdict);
+        if (t.reasons.length || !roles.length) return { reasons, verdicts: early };
+    }
+    if (!roles.length) return { reasons: [], verdicts: [] };
     for (const [role, agent] of roles) if (agent.name === run.builder) reasons.push(`${role}: refused, ${agent.name} built this change and may not judge it`);
-    if (reasons.length) return { reasons, verdicts: [] };
+    if (reasons.length) return { reasons, verdicts: early };
     const signin = require('./signin');
     for (const [role, agent] of roles) {
         const si = signin.signedIn(agent.argv, require('./agent-env').agentEnv({}, { allow: settings.agentEnv || [] }));
@@ -145,7 +159,7 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
         if (!v) reasons.push(`${j.role} (${j.agent.name}) gave no verdict: ${out.trim().split('\n').slice(-2).join(' / ').slice(0, 200)}`);
         else if (!pass) reasons.push(`${j.role} (${j.agent.name}) found: ${blocking.join('; ').slice(0, 600)}`);
     }
-    return { reasons, verdicts };
+    return { reasons, verdicts: [...early, ...verdicts] };
 }
 
 module.exports = { RANK, stricter, kindOf, routeFor, designState, runDesigner, runReviewers, recordCost, costFromOutput, ensureCostTable };

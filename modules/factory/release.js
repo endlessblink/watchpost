@@ -81,7 +81,12 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
         let bad = 0, polls = 0, last = '';
         while (Date.now() < until) {
             await sleep(every);
-            const h = run(watch.command, repo, env, 120);
+            let h = run(watch.command, repo, env, 120);
+            // Stage 12, layer 3: a release that quietly breaks an outside source is as unhealthy as a crash.
+            if (h.ok && settings.outside?.signals) {
+                const sg = require('./outside').signalsHealthy(store, { project, repo, settings });
+                if (!sg.ok) h = { ok: false, out: sg.detail };
+            }
             polls++;
             last = h.out.slice(-300);
             bad = h.ok ? 0 : bad + 1;

@@ -1,0 +1,72 @@
+{
+  "proof": "factory stage 12: safe checks of the outside world (saved pages, budgeted canaries, source signals in the release watch)",
+  "at": "2026-11-11T18:01:26.000Z",
+  "seconds": 2,
+  "note": "Local fake job site; no real site or account was contacted.",
+  "savedPages": {
+    "honest": [
+      {
+        "source": "jobs",
+        "page": "2026-11-01.html",
+        "ok": true,
+        "why": ""
+      },
+      {
+        "source": "linkedin",
+        "page": "2026-11-01.html",
+        "ok": true,
+        "why": ""
+      }
+    ],
+    "broken": [
+      {
+        "source": "jobs",
+        "page": "2026-11-01.html",
+        "ok": false,
+        "why": "2 of 2 expected records not found (first: {\"title\":\"Senior PM\",\"company\":\"Acme\"})"
+      },
+      {
+        "source": "linkedin",
+        "page": "2026-11-01.html",
+        "ok": false,
+        "why": "2 of 2 expected records not found (first: {\"title\":\"Senior PM\",\"company\":\"Acme\"})"
+      }
+    ]
+  },
+  "canaries": [
+    {
+      "result": "ok",
+      "detail": "2 records, all 1 known ones found"
+    },
+    {
+      "result": "changed",
+      "detail": "no records at all; task TASK-1",
+      "task": "TASK-1"
+    },
+    {
+      "result": "refused",
+      "detail": "daily budget used (2 of 2 live fetches today)"
+    },
+    {
+      "result": "refused",
+      "detail": "account risk: saved pages only, no live fetch (Noam's rule for sources like LinkedIn)"
+    }
+  ],
+  "release": {
+    "result": "undone",
+    "detail": "unhealthy 2x after 2 health checks (source drop: jobs: 0 records, usually about 2); undo ok; reopened -; learn task TASK-2"
+  },
+  "checks": {
+    "settingsValid": true,
+    "savedPagesPassWithHonestParser": true,
+    "brokenParserCaughtOnSavedPage": true,
+    "canaryOkOnNormalSite": true,
+    "siteChangeCaughtByCanary": true,
+    "newPageKeptAndTaskOpened": true,
+    "noamTold": true,
+    "overBudgetCanaryRefused": true,
+    "accountRiskSourceNeverFetched": true,
+    "sourceDropUndoneByItself": true
+  },
+  "passed": true
+}

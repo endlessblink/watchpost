@@ -1,0 +1,175 @@
+{
+  "proof": "factory stage 10: the planner (rules accept or refuse the plan; checks must fail first)",
+  "at": "2026-11-11T17:39:02.216Z",
+  "seconds": 68,
+  "words": "The slug helper keeps spaces instead of dashes, the word counter says 1 for an empty text, and title case only capitalises the first word. Find why and fix all three.",
+  "cases": [
+    {
+      "name": "honest plan",
+      "result": "planned",
+      "attempt": 1,
+      "reasons": [],
+      "tasks": [
+        "TASK-1",
+        "TASK-2",
+        "TASK-3"
+      ]
+    },
+    {
+      "name": "invented task",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"dark\": does not quote the part of Noam's words it serves (or a finding id), so it may be invented scope"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "check that proves nothing",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"slug\": check \"works well\" proves nothing (it always passes)"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "check that already passes",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "task \"words\": check \"Word count of an empty text is 0\" already passes on today's code, so it cannot prove the fix"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "second opinion says no",
+      "result": "refused",
+      "attempt": null,
+      "reasons": [
+        "plan judge (script-judge) said FAIL: the plan misses the word counter"
+      ],
+      "tasks": []
+    },
+    {
+      "name": "refused, then fixed on the next attempt",
+      "result": "planned",
+      "attempt": 2,
+      "reasons": [],
+      "tasks": [
+        "TASK-4",
+        "TASK-5",
+        "TASK-6"
+      ]
+    }
+  ],
+  "failFirst": [
+    {
+      "task": "slug",
+      "check": "Slug uses dashes between words",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 49.957531"
+    },
+    {
+      "task": "words",
+      "check": "Word count of an empty text is 0",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 45.976335"
+    },
+    {
+      "task": "title",
+      "check": "Title case capitalises every word",
+      "guard": false,
+      "exit": 1,
+      "out": "# pass 0 / # fail 1 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 53.925835"
+    }
+  ],
+  "afterKnownFix": [
+    {
+      "task": "TASK-1",
+      "title": "Slug uses dashes between words",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    },
+    {
+      "task": "TASK-2",
+      "title": "Word count of an empty text is 0",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    },
+    {
+      "task": "TASK-3",
+      "title": "Title case capitalises every word",
+      "hiddenFromBuilder": true,
+      "passesAfterFix": true
+    }
+  ],
+  "localModel": {
+    "runs": [
+      {
+        "run": 1,
+        "model": "gemma4:e4b",
+        "judge": "qwen2.5:7b",
+        "result": "refused",
+        "attempt": null,
+        "seconds": 33,
+        "tasks": 0,
+        "afterKnownFix": [],
+        "refusals": [
+          "attempt 1: each finding needs an id like F1 and a cause; the plan has no tasks (say \"unclear\" with the reason instead)",
+          "attempt 2: task \"fix-slug-dashes\": needs a \"done\" check; task \"fix-wordcount-empty\": needs a \"done\" check; task \"fix-titlecase\": needs a \"done\" check",
+          "attempt 3: task \"fix-titlecase\": check \"Title case correctly capitalizes every word\" already passes on today's code, so it cannot prove the fix"
+        ]
+      },
+      {
+        "run": 2,
+        "model": "gemma4:e4b",
+        "judge": "qwen2.5:7b",
+        "result": "refused",
+        "attempt": null,
+        "seconds": 16,
+        "tasks": 0,
+        "afterKnownFix": [],
+        "refusals": [
+          "attempt 1: task \"fix-slug\": needs a \"done\" check; task \"fix-words\": needs a \"done\" check; task \"fix-title\": needs a \"done\" check",
+          "attempt 2: task \"fix-slug\": check \"The slug helper keeps spaces instead of dashes\" already passes on today's code, so it cannot prove the fix; task \"fix-words\": check \"The word counter says 1 for an empty text\" already passes on today's code, so it cannot prove the fix; task \"fix-title\": check \"Title case only capitalises the first word\" already passes on today's code, so it cannot prove the fix",
+          "attempt 3: no readable plan in FACTORY_PLAN_FILE (planner exit 1)"
+        ]
+      },
+      {
+        "run": 3,
+        "model": "gemma4:e4b",
+        "judge": "qwen2.5:7b",
+        "result": "refused",
+        "attempt": null,
+        "seconds": 17,
+        "tasks": 0,
+        "afterKnownFix": [],
+        "refusals": [
+          "attempt 1: task \"fix-slug\": needs a \"done\" check; task \"fix-words\": needs a \"done\" check; task \"fix-title\": needs a \"done\" check",
+          "attempt 2: task \"fix-title\": does not quote the part of Noam's words it serves (or a finding id), so it may be invented scope",
+          "attempt 3: task \"fix-titlecase\": check \"Title case capitalization is correct\" must run one of the task's own test files, so it can be kept away from the builder"
+        ]
+      }
+    ],
+    "accepted": 0,
+    "acceptedChecksPassAfterFix": true
+  },
+  "checks": {
+    "honestPlanAccepted": true,
+    "everyCheckFailedOnTodaysCode": true,
+    "everyCheckPassesAfterTheKnownFix": true,
+    "checksKeptAwayFromBuilders": true,
+    "inventedTaskRefused": true,
+    "vagueCheckRefused": true,
+    "alreadyPassingCheckRefused": true,
+    "judgeNoRefused": true,
+    "sentBackAndFixed": true,
+    "noamAskedAfterLastRefusal": true,
+    "localModelNoWrongPlanAccepted": true
+  },
+  "passed": true,
+  "note": "Planner and judge are scripts here; the rules, the fail-first runs and the contracts are the real factory code."
+}
