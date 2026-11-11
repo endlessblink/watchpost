@@ -67,6 +67,23 @@ describe('the worker loads new code by itself', () => {
     }, 20000);
 });
 
+describe('changed check settings', () => {
+    it('a watched project replaces a job made under old settings instead of failing it; an unwatched one still reports it', async () => {
+        config.projects[0].watch = true; reopen();
+        const sha = save('good');
+        const old = manager.submit({ project: 'demo', sha });
+        config.projects[0].full = [pass('new full check')]; reopen();     // new policy
+        await manager.quickStep();
+        expect(manager.job(old.id).status).toBe('superseded');
+        expect(manager.job(old.id).error).toMatch(/check settings changed/);
+        config.projects[0].watch = false; reopen();
+        const other = manager.submit({ project: 'demo', sha: save('good2') });
+        config.projects[0].full = [pass('another')]; reopen();
+        await manager.quickStep();
+        expect(manager.job(other.id).status).toBe('failed');
+    });
+});
+
 describe('culprit searches cannot starve', () => {
     const queued = (sha, kind = 'change', extra = {}) => manager.db.prepare("INSERT INTO jobs(project,sha,policy,status,created_at,attempt,kind,target,spec) VALUES('demo',?,?,'queued',?,?,?,?,?)")
         .run(sha, manager.projects.get('demo').policy, new Date().toISOString(), extra.attempt || 1, kind, extra.target || null, extra.spec || null).lastInsertRowid;

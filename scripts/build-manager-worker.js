@@ -29,7 +29,8 @@ async function main() {
     // New code is picked up by itself: once the manager's code changes on disk, no lane starts new work; when the
     // running steps are done the worker exits and the dashboard starts it again within seconds. Waiting for an idle
     // moment never came on 10.11 (saves arrived back to back for hours), so new rules never reached the worker.
-    const code = [require.resolve('../modules/build-manager'), __filename];
+    // The project list counts too: a changed check setting reaches the worker without anyone restarting it.
+    const code = [require.resolve('../modules/build-manager'), __filename, process.argv[3]].filter(Boolean);
     const stamp = () => code.map(file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } }).join(',');
     const loaded = stamp();
     let running = 0;

@@ -32,6 +32,7 @@ const now = () => new Date().toISOString();
 const prefixes = value => value === undefined || (Array.isArray(value) && value.every(x => typeof x === 'string' && x));
 class Interrupted extends Error {}
 class Busy extends Interrupted {}
+class PolicyChanged extends Error {}
 const MAX_ATTEMPTS = 3;
 
 // Plan items a saved change says it finished, on an explicit line: "Built: 13.5" or "Built: 13.5, 13.6".
@@ -560,7 +561,14 @@ class BuildManager {
         if (job.kind === 'change') this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
     }
     requirePolicy(project, job) {
-        if (!project || project.policy !== job.policy) throw new Error('Check policy changed; submit again under current policy');
+        if (!project || project.policy !== job.policy) throw new PolicyChanged('Check policy changed; submit again under current policy');
+    }
+    // A job made under older check settings. A watched project's newest change is submitted again under the new
+    // settings by itself, so the old job is replaced, not failed (a failed one looked stuck on the board).
+    stop(job, project, error) {
+        if (error instanceof Busy) return this.busy(this.job(job.id), project, error.message);
+        if (error instanceof PolicyChanged && project?.watch === true) return this.finish(job.id, 'superseded', 'The check settings changed; the newest change is checked again under the new ones');
+        return this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
     }
 
     // ---- the two lanes ----------------------------------------------------------------------------------------
@@ -581,8 +589,7 @@ class BuildManager {
             }).immediate();
             this.sweepFixed(job.project);
         } catch (error) {
-            if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
-            else this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
+            this.stop(job, project, error);
         }
         return true;
     }
@@ -621,8 +628,7 @@ class BuildManager {
                 else { this.sweepFixed(job.project); await this.promote(job, project); }
             }
         } catch (error) {
-            if (error instanceof Busy) this.busy(this.job(job.id), project, error.message);
-            else this.problem(job, error instanceof Interrupted ? 'interrupted' : 'failed', error.message);
+            this.stop(job, project, error);
         }
         this.prune(job.project);
         return true;
