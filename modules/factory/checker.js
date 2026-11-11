@@ -21,6 +21,15 @@ function gist(tail) {
     const telling = lines.filter(l => /error|Error|want|expected|assert|not found|Cannot|failed|FAIL/.test(l) && !/^at /.test(l));
     return (telling.length ? telling.slice(0, 4) : lines.slice(-3)).join(' / ').slice(0, 600);
 }
+// The judge's verdict, strictly: the last non-empty line of its answer must be "PASS" or "FAIL: <reason>"
+// (markdown marks around it are ignored). Anything else is no verdict.
+function judgeVerdict(answer) {
+    const last = String(answer || '').split('\n').map(l => l.replace(/[*_`>#]/g, '').trim()).filter(Boolean).pop() || '';
+    if (/^PASS\.?$/i.test(last)) return 'PASS';
+    const fail = last.match(/^FAIL\s*[:\-\u2014]\s*(.+)$/i) || last.match(/^FAIL\.?$/i);
+    if (fail) return `FAIL: ${fail[1] || 'no reason given'}`;
+    return 'no verdict';
+}
 const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout || '').trim()}`);
@@ -75,7 +84,7 @@ class Checker {
             this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run(reasons.join('; ').slice(0, 2000), run.id);
             this.verdict(run, 'rejected', reasons);
             this.store.event(this.project, run.task, 'rejected', reasons.join('; '));
-            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined')").get(this.project, run.task).n;
+            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck')").get(this.project, run.task).n;
             if (failures >= this.settings.limits.attempts) {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
@@ -113,7 +122,7 @@ class Checker {
         }
         if (contract.judge && !reasons.length) {
             // Only what no automatic check can decide. The judge is the checker agent, never the builder.
-            const prompt = `You are the independent checker. Decide only this, answer PASS or FAIL on the last line: ${contract.judge}`;
+            const prompt = `You are the independent checker. Decide only this: ${contract.judge}\nEnd your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             // The verdict is read from the judge's answer only: a file it writes its final message to ({answerFile}),
             // else its main output. Progress and token lines (Codex prints them on the second stream) never count.
             const answerFile = path.join(this.store.projectDir(this.project), 'check', `judge-${run.id}.txt`);
@@ -121,12 +130,23 @@ class Checker {
             const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt).replace('{answerFile}', answerFile));
             const r = argv.length ? runCommand(argv, copy, this.env(run), 900, { agent: true, allow: this.settings.agentEnv || [] }) : { ok: false, tail: 'no judge agent configured', stdout: '' };
             const answer = (fs.existsSync(answerFile) ? fs.readFileSync(answerFile, 'utf8') : r.stdout || '').trim();
-            const lastLine = answer.split('\n').map(l => l.trim()).filter(Boolean).pop() || '';
-            const said = /\bFAIL\b/i.test(lastLine) ? 'FAIL' : /\bPASS\b/i.test(lastLine) ? 'PASS' : 'no verdict';
+            const said = judgeVerdict(answer);
             // Keep what the judge said at the end (Codex prints its token use there) and any cost it reports.
             this.store.event(this.project, run.task, 'judge', `${this.checker.name} said ${said}${r.ok ? '' : ` (exit ${r.exit})`}. Answer: ${answer.slice(-800)} || Last output: ${r.tail.split('\n').slice(-4).join(' / ').slice(0, 300)}`);
             roles.recordCost(this.store, { project: this.project, task: run.task, run: run.id, role: 'judge', agent: this.checker.name, usd: roles.costFromOutput(r.tail) });
-            if (!r.ok || said !== 'PASS') reasons.push(`judge (${this.checker.name}) ${said === 'FAIL' ? 'said FAIL' : r.ok ? 'gave no PASS or FAIL' : `failed to run (exit ${r.exit})`}: ${(answer || r.tail).split('\n').filter(Boolean).slice(-3).join(' / ').slice(0, 400)}`);
+            if (said.startsWith('FAIL')) reasons.push(`judge (${this.checker.name}) said ${said}`);
+            else if (said !== 'PASS') {
+                // No readable verdict is not a "no": the builder's work stays as built and is judged again; after
+                // two unreadable verdicts it waits for Noam instead of using up the builder's attempts.
+                fs.rmSync(copy, { recursive: true, force: true });
+                const tries = this.db().prepare("SELECT COUNT(*) n FROM events WHERE project=? AND task=? AND kind='judge-no-verdict' AND detail LIKE ?").get(this.project, run.task, `run ${run.id}:%`).n + 1;
+                this.store.event(this.project, run.task, 'judge-no-verdict', `run ${run.id}: try ${tries}; ${r.ok ? 'no PASS or FAIL line' : `judge failed to run (exit ${r.exit})`}`);
+                if (tries >= 2) {
+                    this.db().prepare("UPDATE runs SET status='judge-stuck', error=? WHERE id=?").run('judge gave no readable verdict twice', run.id);
+                    this.store.ask(this.project, run.task, 'judge-stuck', `${run.task}: the build passed every automatic check, but the judge (${this.checker.name}) gave no readable verdict twice. Judge again, accept without the judge, or drop it?`);
+                }
+                return { result: 'no-verdict', reasons: ['judge gave no readable verdict'] };
+            }
         }
         // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
         let reviewed = [];
@@ -215,4 +235,4 @@ class Checker {
     close() { this.plan.close(); }
 }
 
-module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist };
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict };

@@ -48,7 +48,7 @@ class Dispatcher {
             // Design gate: a screen task waits for Noam's mockup pick.
             if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
             const runs = this.runs(t.id);
-            if (runs.some(r => ['built', 'checked', 'joined'].includes(r.status))) return false;
+            if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
             if (runs.length >= this.limits.attempts) return false;
             const last = runs[runs.length - 1];
             if (last && last.ended_at && !ignoreBackoff) {
@@ -163,7 +163,7 @@ class Dispatcher {
             this.plan.setStatus(run.task, 'review');
             return;
         }
-        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined'].includes(r.status)).length;
+        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck'].includes(r.status)).length;
         const safety = status === 'over-time' || status === 'over-spend';
         if (safety || failures >= this.limits.attempts) {
             const why = safety ? error : `${failures} failed attempts; last: ${error}`;

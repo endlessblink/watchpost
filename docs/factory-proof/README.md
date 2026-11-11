@@ -37,21 +37,25 @@ attempt) built; real Codex was to be the AI judge. Result in `real-agents-trial.
   only their own off-switches: the "sure" gate, plan gate, no-patch gate and design gate (block edits), and the claim,
   no-trial and plan-continue gates (block stopping). Whether factory builders should be exempt is Noam's decision.
 
-## Real-agent trial 2, 11.11.2026: did not pass, because of a factory bug (cost $0.78 Claude + Codex unmeasured)
+## Real-agent trial 2, 11.11.2026: did not pass (Claude $0.78; Codex about 105,500 tokens, no dollar figure)
 
 Noam's second yes (same limits), run after the clean-environment fix. Result in `real-agents-trial-2.json`:
 
-- **Real Claude built it three times** (22-27 s each, $0.24-0.27 each, $0.78 in all) and every build **passed the
-  automatic hidden tests and the project's tests**. The clean environment worked: no gate stopped the builders.
-- **Real Codex judged all three** (about 35,000 tokens each), but the factory rejected all three: it read the verdict
-  from the last line of Codex's combined output, and Codex prints its token count *after* its answer. So the factory
-  read "35,260", not PASS or FAIL. Codex's actual answers were not kept. This is a factory bug, not a Codex "no";
-  whether Claude's work would have passed the judge is unknown.
-- Codex cost: **not measurable in dollars** from here. The Codex CLI prints only a token count; dollars are only on
-  the OpenAI usage page.
-- Fix (72 factory tests pass): the judge now writes its final answer to a file (`codex exec -o`), the verdict is
-  read only from that answer (or the main output), never from progress or token lines, and the full answer is kept
-  in the record. Two new tests mimic Codex's output. Not re-tried: a third paid run needs Noam's yes.
+- **Real Claude built it three times** (22-27 s and $0.24-0.27 each, $0.78 in all). Each time the **hidden test and
+  the project's tests passed**: the only reason recorded against each attempt is the judge's, and any failed check
+  would have been listed with it. The clean environment worked: no gate stopped the builders.
+- **The judge step produced no readable verdict.** Real Codex ran three times (35,260 + 35,149 + 35,116 = 105,525
+  tokens), but the only output the factory kept was Codex's own stop-hook lines and its token count. No PASS or FAIL
+  text from Codex was captured, so whether Codex approved Claude's work is unknown. The factory then wrongly treated
+  "no verdict" as a rejection, used up the builder's three attempts on it, and nothing joined.
+- **Codex cost:** about 105,500 tokens; the Codex CLI prints no dollar figure, so the dollar cost is only on the
+  OpenAI usage page and is not measured here.
+- **Fixes, no paid run (75 factory tests pass):** the judge writes its final message to a file (`codex exec -o`, from
+  the CLI's own help: "Specifies file where the last message from the agent should be written"); the verdict is read
+  only from that answer and must be a last line of exactly `PASS` or `FAIL: <reason>`; "no readable verdict" is its
+  own outcome: the same build is judged again (not rebuilt, the builder's attempts are not used), and after two
+  unreadable verdicts it waits for Noam. Tests use captured Codex-style output (stop-hook lines and a token count on
+  the second stream, the answer only in the file). A third paid run needs Noam's yes.
 
 ## Shown only with stand-ins, or never run (exact list)
 
@@ -59,7 +63,7 @@ Noam's second yes (same limits), run after the clean-environment fix. Result in 
 |---|---|---|
 | Builder | Real Claude: trial 1 blocked by inherited session settings; trial 2 built three times and passed the automatic tests (see above). Stages 2, 3, 4, 9: shell scripts. Stage 6: a small local model (qwen2.5 7B); stage 8: gemma4 e4b; both through Ollama | Claude as builder (the default, `claude -p`) |
 | Planner | Every plan was written as data by this Claude session; the factory has no planner agent | A planner agent of any kind |
-| Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real. Real Codex ran as the AI judge in trial 2, but its verdicts were misread (see above) | A correctly read Codex verdict |
+| Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real. Real Codex ran as the AI judge in trial 2, but no readable verdict was captured (see above) | A readable Codex verdict |
 | Designer | Stage 9: a script writing two HTML files | A real designer agent |
 | QA | Stage 9: a script that greps the copy for a title | Codex (or any agent) driving the running app in a browser |
 | Reviewer | Stage 9: a script that always says yes | Codex reviewing a risky change |

@@ -37,7 +37,7 @@ class Factory {
             const v = this.checker.check(run.id);
             decided.push({ task: run.task, ...v });
             if (v.result === 'passed') this.checker.join(run.id);
-            if (v.result !== 'needs-owner') this.checker.retire(run.id);
+            if (v.result === 'passed' || v.result === 'rejected') this.checker.retire(run.id);
         }
         // Owner-approved changes waiting to join.
         for (const run of this.db().prepare("SELECT r.* FROM runs r WHERE r.project=? AND r.status='checked'").all(this.project)) {

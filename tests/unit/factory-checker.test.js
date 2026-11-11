@@ -8,7 +8,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const { createContract } = require('../../modules/factory/contract.js');
-const { Checker, gist } = require('../../modules/factory/checker.js');
+const { Checker, gist, judgeVerdict } = require('../../modules/factory/checker.js');
 const { normalize } = require('../../modules/factory/settings.js');
 
 let root, repo, store, checker, settings, joinedCalls;
@@ -70,8 +70,42 @@ describe('independent checker', () => {
         const id = built('TASK-2', { 'src/TASK-2.txt': 'TASK-2 works' });
         const file = path.join(require('../../modules/factory/contract.js').contractDir(store, 'demo', 'TASK-2'), 'contract.json');
         const c = JSON.parse(fs.readFileSync(file, 'utf8')); c.judge = 'Is it plain JavaScript?'; fs.writeFileSync(file, JSON.stringify(c));
-        checker.checker = { name: 'codex', judge: ['bash', '-c', 'printf "It reads a file.\\nFAIL\\n" > "$0"; echo PASS', '{answerFile}'] };
-        expect(checker.check(id).reasons[0]).toMatch(/judge \(codex\) said FAIL: It reads a file\. \/ FAIL/);
+        checker.checker = { name: 'codex', judge: ['bash', '-c', 'printf "Checked it.\\nFAIL: it reads a file\\n" > "$0"; echo PASS', '{answerFile}'] };
+        expect(checker.check(id).reasons).toEqual(['judge (codex) said FAIL: it reads a file']);
+    });
+
+    it('reads a strict verdict: PASS, or FAIL: reason, on the last line; anything else is no verdict', () => {
+        expect(judgeVerdict('Looks fine.\n**PASS**')).toBe('PASS');
+        expect(judgeVerdict('FAIL: uses fs')).toBe('FAIL: uses fs');
+        expect(judgeVerdict('I think it passes overall')).toBe('no verdict');
+        expect(judgeVerdict('PASS\nbut maybe not')).toBe('no verdict');
+        expect(judgeVerdict('')).toBe('no verdict');
+    });
+
+    it('captured Codex output (hook and token lines, answer only in its -o file): the answer decides', () => {
+        const id = built('TASK-3', { 'src/TASK-3.txt': 'TASK-3 works' });
+        const file = path.join(require('../../modules/factory/contract.js').contractDir(store, 'demo', 'TASK-3'), 'contract.json');
+        const c = JSON.parse(fs.readFileSync(file, 'utf8')); c.judge = 'Is it plain JavaScript?'; fs.writeFileSync(file, JSON.stringify(c));
+        // What trial 2 saw: Codex's own stop hooks and token count on the second stream, nothing useful on the first.
+        const codexLike = 'printf "The module uses only string methods.\\nPASS\\n" > "$0"; for i in 1 2 3; do echo "hook: Stop" >&2; echo "hook: Stop Completed" >&2; done; echo "tokens used" >&2; echo "35,260" >&2';
+        checker.checker = { name: 'codex', judge: ['bash', '-c', codexLike, '{answerFile}'] };
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+    });
+
+    it('no readable verdict is not a rejection: the same build is judged again, then waits for Noam', () => {
+        const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        const file = path.join(require('../../modules/factory/contract.js').contractDir(store, 'demo', 'TASK-1'), 'contract.json');
+        const c = JSON.parse(fs.readFileSync(file, 'utf8')); c.judge = 'Is it plain JavaScript?'; fs.writeFileSync(file, JSON.stringify(c));
+        checker.checker = { name: 'codex', judge: ['bash', '-c', 'echo "tokens used" >&2; echo "35,260" >&2'] };
+        expect(checker.check(id)).toEqual({ result: 'no-verdict', reasons: ['judge gave no readable verdict'] });
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('built');
+        expect(checker.check(id).result).toBe('no-verdict');
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('judge-stuck');
+        expect(store.openQuestions('demo').map(q => q.kind)).toEqual(['judge-stuck']);
+        const { Dispatcher } = require('../../modules/factory/dispatcher.js');
+        const d = new Dispatcher({ store, project: 'demo', repo, settings });
+        expect(d.candidates().map(t => t.id)).not.toContain('TASK-1'); // not rebuilt
+        d.close();
     });
 
     it('refuses to check its own work', () => {
