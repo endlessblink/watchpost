@@ -1,0 +1,179 @@
+'use strict';
+// AI Work Factory, stage 4: the independent checker (a required gate before release) and the join.
+// The checker is never the builder. It works on a fresh copy of the builder's exact saved change, puts the hidden
+// checks in, and decides with plain automatic checks: tampering, the contract's done checks, the project's full
+// check, the smoke check. An AI's opinion is used only for what a contract marks as not automatable ("judge").
+// The join puts checked changes on the main line one at a time and checks the joined result again.
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { toArgv } = require('./settings');
+const { loadContract, tampering, ownerStops, runDone } = require('./contract');
+const { Plan } = require('./plan');
+const { now } = require('./store');
+
+// The checker is a different agent from the builder (plan decision): by default Codex checks Claude's work.
+const DEFAULT_CHECKER = { name: 'codex', judge: ['codex', 'exec', '{prompt}'] };
+
+const git = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout || '').trim()}`);
+    return r.stdout.trim();
+};
+function runCommand(command, cwd, env, timeoutSeconds = 1800) {
+    const argv = toArgv(command);
+    const t0 = Date.now();
+    const r = spawnSync(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env }, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024 });
+    return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n') };
+}
+// A fresh copy of exactly one saved change, outside the builder's folder.
+function freshCopy(repo, sha, dir) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const archive = spawnSync('git', ['archive', '--format=tar', sha], { cwd: repo, maxBuffer: 1024 * 1024 * 1024 });
+    if (archive.status !== 0) throw new Error(`cannot copy ${sha}: ${archive.stderr}`);
+    const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
+    if (untar.status !== 0) throw new Error(`cannot unpack ${sha}`);
+    // Some project checks need git (e.g. listing files): a one-commit history of the same content.
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    spawnSync('git', ['add', '-A'], { cwd: dir });
+    spawnSync('git', ['-c', 'user.name=checker', '-c', 'user.email=checker@factory', 'commit', '-qm', `copy of ${sha}`], { cwd: dir });
+    return dir;
+}
+
+class Checker {
+    constructor({ store, project, repo, settings, checker = settings.checker || DEFAULT_CHECKER, branch = settings.branch, onJoined = null }) {
+        // The main line: named in the settings, else the line the project folder is on.
+        branch = branch || git(path.resolve(repo), 'rev-parse', '--abbrev-ref', 'HEAD');
+        Object.assign(this, { store, project, repo: path.resolve(repo), settings, checker, branch, onJoined });
+        this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+    }
+    db() { return this.store.db; }
+    verdict(run, result, reasons) {
+        this.db().prepare('INSERT INTO verdicts(run,checker,result,reasons,at) VALUES(?,?,?,?,?)').run(run.id, this.checker.name, result, JSON.stringify(reasons), now());
+    }
+    env(run) {
+        return { FACTORY_TASK: run.task, FACTORY_SOURCE_REPO: this.repo, FACTORY_PROJECT: this.project };
+    }
+    // Check one built run. Returns { result: 'passed' | 'rejected' | 'needs-owner', reasons }.
+    check(runId) {
+        const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(runId);
+        if (!run || run.status !== 'built') throw new Error(`run ${runId} is not waiting for a check`);
+        if (this.checker.name === run.builder) throw new Error(`refused: the checker (${this.checker.name}) may not check its own work`);
+        const contract = loadContract(this.store, this.project, run.task);
+        const reasons = [];
+        const reject = () => {
+            this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run(reasons.join('; ').slice(0, 2000), run.id);
+            this.verdict(run, 'rejected', reasons);
+            this.store.event(this.project, run.task, 'rejected', reasons.join('; '));
+            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined')").get(this.project, run.task).n;
+            if (failures >= this.settings.limits.attempts) {
+                this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
+                this.plan.setStatus(run.task, 'paused');
+            } else this.plan.setStatus(run.task, 'planned');
+            return { result: 'rejected', reasons };
+        };
+        if (!run.head || run.head === contract.base) { reasons.push('the builder said done but saved no change'); return reject(); }
+        const tamper = tampering(contract, this.repo, run.head);
+        if (tamper.length) { reasons.push(...tamper.map(t => `tampering: ${t}`)); return reject(); }
+
+        const copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id)));
+        if (this.settings.setup) {
+            const s = runCommand(this.settings.setup, copy, this.env(run), 600);
+            if (!s.ok) { reasons.push(`setup failed: ${s.tail.slice(-300)}`); return reject(); }
+        }
+        for (const r of runDone(this.store, contract, copy, { env: this.env(run) })) {
+            if (!r.ok) reasons.push(`done check "${r.name}" failed (exit ${r.exit}): ${r.tail.split('\n').slice(-3).join(' / ')}`);
+        }
+        // The hidden check files are removed again before the project's own checks, so they never ride along.
+        for (const rel of contract.hidden) fs.rmSync(path.join(copy, rel), { force: true });
+        for (const [name, command] of [['quick check', this.settings.check?.quick], ['full check', this.settings.check?.full], ['smoke check', this.settings.smoke]]) {
+            if (!command) continue;
+            const r = runCommand(command, copy, this.env(run));
+            if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${r.tail.split('\n').slice(-3).join(' / ')}`);
+        }
+        if (contract.judge && !reasons.length) {
+            // Only what no automatic check can decide. The judge is the checker agent, never the builder.
+            const prompt = `You are the independent checker. Decide only this, answer PASS or FAIL on the last line: ${contract.judge}`;
+            const argv = (this.checker.judge || []).map(a => a.replace('{prompt}', prompt));
+            const r = argv.length ? runCommand(argv, copy, this.env(run), 900) : { ok: false, tail: 'no judge agent configured' };
+            if (!r.ok || !/PASS\s*$/.test(r.tail)) reasons.push(`judge (${this.checker.name}) did not pass it: ${r.tail.split('\n').slice(-2).join(' / ')}`);
+        }
+        fs.rmSync(copy, { recursive: true, force: true });
+        if (reasons.length) return reject();
+
+        const stops = ownerStops(contract, this.repo, run.head);
+        this.db().prepare("UPDATE runs SET status='checked' WHERE id=?").run(run.id);
+        this.verdict(run, stops.length ? 'needs-owner' : 'passed', stops);
+        this.store.event(this.project, run.task, 'checked', stops.length ? `passed, but needs Noam: ${stops.join('; ')}` : 'passed every check');
+        if (stops.length) {
+            this.store.ask(this.project, run.task, 'owner-stop', `${run.task} passed its checks but ${stops.join('; ')}. May it go live?`, { safety: true });
+            return { result: 'needs-owner', reasons: stops };
+        }
+        return { result: 'passed', reasons: [] };
+    }
+    // Join checked changes to the main line one at a time; the joined result is checked again (it must pass on
+    // top of everything joined before it). Returns the new main-line commit or null.
+    join(runId) {
+        const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(runId);
+        if (!run || run.status !== 'checked') throw new Error(`run ${runId} is not checked`);
+        const v = this.db().prepare('SELECT * FROM verdicts WHERE run=? ORDER BY id DESC LIMIT 1').get(run.id);
+        if (!v || v.result === 'rejected') throw new Error('no passing verdict');
+        if (v.result === 'needs-owner' && !this.db().prepare("SELECT 1 FROM questions WHERE project=? AND task=? AND kind='owner-stop' AND status='answered' AND answer='yes'").get(this.project, run.task)) {
+            throw new Error('waiting for Noam');
+        }
+        const lock = path.join(this.store.projectDir(this.project), 'join.lock');
+        let fd;
+        try { fd = fs.openSync(lock, 'wx'); } catch { throw new Error('another join is running'); }
+        try {
+            const tip = git(this.repo, 'rev-parse', this.branch);
+            const joinDir = path.join(this.repo, '.worktrees', 'factory-join');
+            spawnSync('git', ['worktree', 'remove', '--force', joinDir], { cwd: this.repo });
+            git(this.repo, 'worktree', 'add', '-q', '--detach', joinDir, tip);
+            try {
+                const msg = `${run.task}: ${loadContract(this.store, this.project, run.task).title || 'factory change'}\n\nAgent: ${run.builder}\nChecked-by: ${this.checker.name}\nBuilt: ${run.task}`;
+                const m = spawnSync('git', ['-c', 'user.name=Watchpost factory', '-c', 'user.email=factory@localhost', 'merge', '--no-ff', '-m', msg, run.head], { cwd: joinDir, encoding: 'utf8' });
+                if (m.status !== 0) {
+                    this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run('does not join cleanly onto the main line; rebuild on the newest version', run.id);
+                    this.store.event(this.project, run.task, 'join-conflict', m.stdout.slice(-500));
+                    this.plan.setStatus(run.task, 'planned');
+                    return null;
+                }
+                const joined = git(joinDir, 'rev-parse', 'HEAD');
+                if (joined !== run.head) {
+                    // Checked again on top of what joined before.
+                    const copy = freshCopy(this.repo, joined, path.join(this.store.projectDir(this.project), 'check', `join-${run.id}`));
+                    const again = [this.settings.setup, this.settings.check?.full].filter(Boolean).map(c => runCommand(c, copy, this.env(run)));
+                    fs.rmSync(copy, { recursive: true, force: true });
+                    if (again.some(r => !r.ok)) {
+                        this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run('red once joined with newer changes', run.id);
+                        this.store.event(this.project, run.task, 'join-red', again.map(r => r.tail).join('\n').slice(-500));
+                        this.plan.setStatus(run.task, 'planned');
+                        return null;
+                    }
+                }
+                // Advance the main line. Only a fast-forward; the main folder's own unsaved work is left alone.
+                const current = git(this.repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+                if (current === this.branch) git(this.repo, 'merge', '--ff-only', '-q', joined);
+                else git(this.repo, 'update-ref', `refs/heads/${this.branch}`, joined, tip);
+                this.db().prepare("UPDATE runs SET status='joined', head=? WHERE id=?").run(joined, run.id);
+                this.store.event(this.project, run.task, 'joined', joined);
+                this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
+                if (this.onJoined) this.onJoined({ run, sha: joined });
+                return joined;
+            } finally {
+                spawnSync('git', ['worktree', 'remove', '--force', joinDir], { cwd: this.repo });
+            }
+        } finally {
+            fs.closeSync(fd); fs.rmSync(lock, { force: true });
+        }
+    }
+    // Clean up a builder's private copy once its run is decided.
+    retire(runId) {
+        const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(runId);
+        spawnSync('git', ['worktree', 'remove', '--force', run.copy], { cwd: this.repo });
+    }
+    close() { this.plan.close(); }
+}
+
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy };
