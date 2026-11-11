@@ -659,3 +659,480 @@ Owner request 2026-11-10: investigate Desk release races and proven queues; desi
 - 2026-11-10 12:3x: Noam chose "Start watch-only now". Applied without touching the Desk: project `freelance-desk-watch` (trial mode, `watch: true`) checks every newest saved Desk change on a private copy; first change picked up and quick-checked within seconds.
 - Open: (1) after a day of watch-only, Noam's go for the real switch (stages 2-3 of the cut-over plan). (2) Desk owner work listed in the cut-over plan (exact-commit modes of its release script, the hook line, the inbox line in its prompt hook). (3) The whole Desk suite has not been run through the manager; that is stage 2 of the cut-over. (4) Push delivery to terminals stays refused by TermFleet; the inbox is the reliable path.
 - Production Desk, its hooks and release triggers are untouched.
+
+---
+
+## AI Work Factory (R-26913)
+
+Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stage; each child names its dependencies and its pass check. Code lives on branch `factory/ai-work-factory` (worktree `.worktrees/factory`); proof files in `docs/factory-proof/`.
+
+
+### TASK-1775: Factory stage 0: one truth for tasks
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1776, TASK-1777, TASK-1778, TASK-1779
+**Passes when**: One task changed in the plan shows the same in every view (proof script output kept).
+
+
+
+### TASK-1776: Factory: list every task list and which one is the truth
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1775
+**Dependencies**: none
+**Passes when**: docs/factory-one-truth.md names each list, who writes it, and whether it reads the plan.
+
+
+
+### TASK-1777: Factory: make the other lists read-only views of the plan
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1775
+**Dependencies**: TASK-1776
+**Passes when**: No view keeps its own task copy that can drift; any writer goes through the plan file.
+
+
+
+### TASK-1778: Factory: proof that one plan change shows the same everywhere
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1775
+**Dependencies**: TASK-1777
+**Passes when**: scripts/factory-proof-one-truth.js changes one task and reads it back identically from every view; output in docs/factory-proof/.
+
+
+
+### TASK-1779: Factory: ask Noam before retiring dead task lists
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1775
+**Dependencies**: TASK-1776
+**Passes when**: Noam answered a button question; nothing removed without his yes.
+
+
+
+### TASK-1780: Factory stage 1: settings file and factory check
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1781, TASK-1782, TASK-1783, TASK-1784
+**Passes when**: Factory check passes on Watchpost and correctly fails on a project with no test command.
+
+
+
+### TASK-1781: Factory: settings file format and loader (.watchpost/factory.json)
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1780
+**Dependencies**: TASK-1778
+**Passes when**: Unit tests: valid file loads; each missing or wrong field is named.
+
+
+
+### TASK-1782: Factory: factory check command that says exactly what is missing
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1780
+**Dependencies**: TASK-1781
+**Passes when**: Unit tests: check lists every missing piece and warns plainly on weak checks.
+
+
+
+### TASK-1783: Factory: Watchpost's own settings file
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1780
+**Dependencies**: TASK-1782
+**Passes when**: Factory check on Watchpost reports ready.
+
+
+
+### TASK-1784: Factory: stage 1 proof on Watchpost and a project with no tests
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1780
+**Dependencies**: TASK-1783
+**Passes when**: Proof output: Watchpost passes; a project with no test command fails naming it.
+
+
+
+### TASK-1785: Factory stage 2: work contract and hidden checks
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1786, TASK-1787, TASK-1788
+**Passes when**: A builder that deletes or edits a check is caught and the task is rejected.
+
+
+
+### TASK-1786: Factory: work contract per task, stored outside the builder copy
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1785
+**Dependencies**: TASK-1784
+**Passes when**: Unit tests: contract written before work, with checks and protected paths, outside the copy.
+
+
+
+### TASK-1787: Factory: catch edits to protected paths and checks
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1785
+**Dependencies**: TASK-1786
+**Passes when**: Unit tests: deleted, edited or added protected file is named and rejected.
+
+
+
+### TASK-1788: Factory: stage 2 proof with a tampering builder
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1785
+**Dependencies**: TASK-1787
+**Passes when**: Proof output: tampering builder rejected; honest builder accepted.
+
+
+
+### TASK-1789: Factory stage 3: dispatcher with private copies and watchdogs
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1790, TASK-1791, TASK-1792, TASK-1793
+**Passes when**: Three independent tasks run together with no collision; a stuck one is stopped and reported.
+
+
+
+### TASK-1790: Factory: pick ready tasks that do not touch each other, cap three
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1789
+**Dependencies**: TASK-1788
+**Passes when**: Unit tests: blocked, overlapping and over-cap tasks are not started.
+
+
+
+### TASK-1791: Factory: run each builder in its own copy under .worktrees
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1789
+**Dependencies**: TASK-1790
+**Passes when**: Unit tests: each builder gets its own branch and folder; progress kept on disk.
+
+
+
+### TASK-1792: Factory: watchdogs for time, spend, stalls, retries and daily ceiling
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1789
+**Dependencies**: TASK-1791
+**Passes when**: Unit tests: over-time, over-spend and stalled builders are stopped; three failures stop for Noam.
+
+
+
+### TASK-1793: Factory: stage 3 proof with three builders and one stuck
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1789
+**Dependencies**: TASK-1792
+**Passes when**: Proof output: three ran in parallel without collision; the stuck one was stopped and reported.
+
+
+
+### TASK-1794: Factory stage 4: independent checker gate before release
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1795, TASK-1796, TASK-1797
+**Passes when**: A change with deliberately faked "done" does not get through.
+
+
+
+### TASK-1795: Factory: independent checker on a fresh copy, never the builder
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1794
+**Dependencies**: TASK-1793
+**Passes when**: Unit tests: checker refuses when it is the builder; runs hidden checks on a fresh copy.
+
+
+
+### TASK-1796: Factory: join checked changes one at a time, then hand to release
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1794
+**Dependencies**: TASK-1795
+**Passes when**: Unit tests: only checked changes join the main line, one at a time.
+
+
+
+### TASK-1797: Factory: stage 4 proof with a faked done
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1794
+**Dependencies**: TASK-1796
+**Passes when**: Proof output: faked done rejected, real done joined.
+
+
+
+### TASK-1798: Factory stage 5: release for any project, watch and auto undo
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1799, TASK-1800, TASK-1801, TASK-1802
+**Passes when**: A deliberately bad release of Watchpost (private copy unless Noam allows live) is undone by itself.
+
+
+
+### TASK-1799: Factory: build manager entry made from the settings file
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1798
+**Dependencies**: TASK-1797
+**Passes when**: Unit tests: entry built from factory.json is accepted by the build manager.
+
+
+
+### TASK-1800: Factory: release step that watches health and undoes by itself
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1798
+**Dependencies**: TASK-1799
+**Passes when**: Unit tests: unhealthy after release runs rollback and reopens the task.
+
+
+
+### TASK-1801: Factory: stage 5 proof, bad Watchpost release undone by itself
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1798
+**Dependencies**: TASK-1800
+**Passes when**: Proof output: good release live, bad release undone, task reopened.
+
+
+
+### TASK-1802: Factory: ask Noam before switching any live release path
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1798
+**Dependencies**: TASK-1801
+**Passes when**: Noam answered; nothing serving Freelance Desk changed without his yes.
+
+
+
+### TASK-1803: Factory stage 6: idea to live on two kinds of project
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1804, TASK-1805, TASK-1806, TASK-1807
+**Passes when**: A second, different project goes idea to live with no factory code changed.
+
+
+
+### TASK-1804: Factory: idea intake and plan-to-tasks command
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1803
+**Dependencies**: TASK-1801
+**Passes when**: Unit tests: an idea becomes a ledger entry and tasks with checks in the plan.
+
+
+
+### TASK-1805: Factory: run the whole line idea to live on Watchpost
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1803
+**Dependencies**: TASK-1804
+**Passes when**: Proof output: one idea went through every stage to live on Watchpost (copy).
+
+
+
+### TASK-1806: Factory: ask Noam which second project to try
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1803
+**Dependencies**: TASK-1801
+**Passes when**: Noam picked a project of a different kind.
+
+
+
+### TASK-1807: Factory: idea to live on the second project, settings file only
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1803
+**Dependencies**: TASK-1805, TASK-1806
+**Passes when**: Proof output: idea to live; git shows no factory code changed for it.
+
+
+
+### TASK-1808: Factory stage 7: one board and batched questions
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1809, TASK-1810, TASK-1811
+**Passes when**: Noam can see the state of both projects in one place, with the plan numbers.
+
+
+
+### TASK-1809: Factory: board numbers (no-touch share, false done, undos, cost)
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1808
+**Dependencies**: TASK-1797
+**Passes when**: Unit tests: numbers computed from factory state.
+
+
+
+### TASK-1810: Factory: board mockup and Noam picks one
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1808
+**Dependencies**: TASK-1809
+**Passes when**: Noam picked a mockup.
+
+
+
+### TASK-1811: Factory: build the picked board with batched questions
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1808
+**Dependencies**: TASK-1810, TASK-1807
+**Passes when**: Headless check: both projects and all numbers visible; questions batched.
+
+
+
+### TASK-1812: Factory stage 8: install kit, one command per project
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Dependencies**: TASK-1813, TASK-1814
+**Passes when**: A fresh project is onboarded in under fifteen minutes.
+
+
+
+### TASK-1813: Factory: init command that adds the factory to a project
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1812
+**Dependencies**: TASK-1784
+**Passes when**: Unit tests: init writes a settings draft and the check reports what is left.
+
+
+
+### TASK-1814: Factory: stage 8 proof, fresh project onboarded under 15 minutes
+
+**Priority**: P1
+**Status**: Backlog
+**Lane**: AI Work Factory
+
+**Parent**: TASK-1812
+**Dependencies**: TASK-1813, TASK-1807
+**Passes when**: Proof output with timing.
+
