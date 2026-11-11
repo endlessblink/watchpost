@@ -16,6 +16,21 @@ Build of [the plan](../ai-work-factory-plan.md), 2026-11-11, branch `factory/ai-
 | 8 | A fresh project is onboarded in under fifteen minutes | Passed: one command, ready (quick check run green), no hand-written settings, under a second; whole run 396 s. Extra step not passed: its first idea did not get through because the local 7B builder left stray dashes three times; the checker refused it each time and it stopped to ask | `stage8-onboarding.json` |
 | 9 | Roles: rules route screen/code/risky; a screen task waits for the mockup pick; QA and reviewer send work back with the reason; real cost per role on the board | Passed (planner said "code" for all three tasks, the rules made them code, screen and risky; the screen task waited for the pick; QA rejected the first try for a missing title and it passed on the retry; the risky task was reviewed and then waited for Noam's yes; cost by role on the board). Agents were scripts; Noam's two answers were given by the script through the board route | `stage9-roles.json` |
 
+## Shown only with stand-ins, or never run (exact list)
+
+| Piece | What the proofs used | Never run for real |
+|---|---|---|
+| Builder | Stages 2, 3, 4, 9: shell scripts. Stages 6 and 8: a small local model (qwen2.5 7B; gemma tried in stage 8) through Ollama | Claude as builder (the default, `claude -p`) |
+| Planner | Every plan was written as data by this Claude session; the factory has no planner agent | A planner agent of any kind |
+| Checker | Real: the automatic checks (hidden tests, project tests, smoke) are code and ran for real | The AI judge (Codex) for things tests cannot decide |
+| Designer | Stage 9: a script writing two HTML files | A real designer agent |
+| QA | Stage 9: a script that greps the copy for a title | Codex (or any agent) driving the running app in a browser |
+| Reviewer | Stage 9: a script that always says yes | Codex reviewing a risky change |
+| Real cost per role | Stage 9: scripts printing a made-up `total_cost_usd` | Cost read from a real `claude -p` / Codex run |
+| Noam's answers | Stage 9: the proof script answered the mockup pick and the risky yes through the board's answer route | Noam answering on the board |
+| Release and undo | Stages 5, 6: real code, but only on private copies (own port, own home); stage 5 also through a private build manager | The running Watchpost, the real Jellyfin service, the live build manager |
+| Stage 5 bad change | Written by the proof script, not by a builder | — |
+
 ## Honest limits
 
 - Every builder in these proofs is a script or a small local model (qwen2.5 7B through Ollama). No cloud model
