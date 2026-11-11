@@ -22,7 +22,8 @@ const progress = note => fs.writeFileSync(process.env.FACTORY_PROGRESS, JSON.str
         const prompt = `${brief}\n\nWrite the complete new content of the file ${file}.\nCurrent content:\n${current}\n\n` +
             'Answer with the file content only, inside one fenced code block. No explanation.';
         const r = await fetch(`${url}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model, prompt, stream: false, options: { temperature: 0 } }) });
+            // First attempt: the most likely answer. A retry must not repeat it word for word.
+            body: JSON.stringify({ model, prompt, stream: false, options: { temperature: Number(process.env.FACTORY_ATTEMPT || 1) > 1 ? 0.6 : 0 } }) });
         if (!r.ok) throw new Error(`Ollama answered ${r.status}`);
         const text = (await r.json()).response || '';
         const block = text.match(/```[\w-]*\n([\s\S]*?)```/);
