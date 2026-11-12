@@ -306,3 +306,26 @@ describe('event owners are the change that broke it (build watcher 12.11, run 25
         expect(manager.events().map(e => [e.kind, e.sha, e.told])).toEqual([['result', bad, [{ to: OWNER, status: 'watcher' }]]]);
     });
 });
+
+describe('blame compares failing tests, not only the check name (run 254 blamed 751a1f01 for tests it never failed)', () => {
+    it('an earlier failure of the same check on other tests is no culprit; the change that broke these tests is', async () => {
+        const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const v=require('fs').readFileSync('value','utf8');if(v==='bad'){console.log('FAILED again: test_a');process.exit(2)}if(v==='worse'){console.log('FAILED again: test_b');process.exit(2)}") };
+        config.projects[0].quick = [suite]; config.projects[0].full = [suite]; reopen();
+        commit('good'); manager.watch(); await drain();
+        commit('bad', 'Agent: Lane 16 builder'); manager.watch(); await drain();      // fails test_a
+        const worse = commit('worse', 'Agent: Lane 13 builder'); manager.watch(); await drain();   // fails test_b only
+        const job = manager.latestChange('demo', worse, manager.projects.get('demo').policy);
+        expect(job.attribution).toMatch(new RegExp(`^first failing change: ${worse}`));
+        expect(manager.events().find(e => e.sha === worse)).toMatchObject({ owner: 'Lane 13 builder', culprit: null });
+    });
+
+    it('an earlier failure on the same tests still is the culprit', async () => {
+        const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const v=require('fs').readFileSync('value','utf8');if(v!=='good'){console.log('FAILED again: test_a');process.exit(2)}") };
+        config.projects[0].quick = [suite]; config.projects[0].full = [suite]; reopen();
+        commit('good'); manager.watch(); await drain();
+        const bad = commit('bad', 'Agent: Lane 16 builder'); manager.watch(); await drain();
+        const later = commit('still', 'Agent: Lane 13 builder'); manager.watch(); await drain();
+        expect(manager.latestChange('demo', later, manager.projects.get('demo').policy).attribution).toBe(`broken earlier by ${bad}; not caused by this change`);
+        expect(manager.events().find(e => e.sha === later).owner).toBe('Lane 16 builder');
+    });
+});

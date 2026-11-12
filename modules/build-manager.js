@@ -470,9 +470,18 @@ class BuildManager {
 
     // ---- naming the change that broke it ----------------------------------------------------------------------
 
-    verdict(job, sha, phase, names) {
-        const results = names.map(name => this.db.prepare(`SELECT p.result FROM phases p JOIN jobs j ON j.id=p.job
-            WHERE j.project=? AND j.sha=? AND j.policy=? AND p.phase=? AND p.name=? ORDER BY p.id DESC LIMIT 1`).get(job.project, sha, job.policy, phase, name)?.result);
+    // tests: the failing tests of the run being blamed. An earlier run of the same check that failed only on other
+    // tests passed these (12.11: run 254 was blamed on 751a1f01, whose one failing test was a different one, already
+    // fixed). Without test names on either side, a failed check still counts as failed.
+    verdict(job, sha, phase, names, tests = []) {
+        const results = names.map(name => {
+            const row = this.db.prepare(`SELECT p.result, p.detail FROM phases p JOIN jobs j ON j.id=p.job
+                WHERE j.project=? AND j.sha=? AND j.policy=? AND p.phase=? AND p.name=? ORDER BY p.id DESC LIMIT 1`).get(job.project, sha, job.policy, phase, name);
+            if (!row || row.result === 'passed' || !tests.length) return row?.result;
+            let detail = [];
+            try { detail = JSON.parse(row.detail); } catch { /* no names */ }
+            return detail.length && !detail.some(test => tests.includes(test)) ? 'passed' : row.result;
+        });
         if (results.every(result => result === 'passed')) return 'pass';
         return results.some(result => result && result !== 'passed') ? 'fail' : 'unknown';
     }
@@ -482,8 +491,10 @@ class BuildManager {
     blame(job, project, phase, names) {
         const chain = [];
         let good = null;
+        const tests = [...new Set(this.db.prepare(`SELECT detail FROM phases WHERE job=? AND phase=? AND result<>'passed'`).all(job.id, phase)
+            .flatMap(row => { try { return JSON.parse(row.detail); } catch { return []; } }))];
         for (const sha of git(project.repo, 'rev-list', '--first-parent', '-n', '200', job.sha).split('\n')) {
-            const verdict = sha === job.sha ? 'fail' : this.verdict(job, sha, phase, names);
+            const verdict = sha === job.sha ? 'fail' : this.verdict(job, sha, phase, names, tests);
             if (verdict === 'pass') { good = sha; break; }
             chain.push({ sha, verdict });
         }
