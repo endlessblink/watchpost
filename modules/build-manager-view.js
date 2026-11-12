@@ -239,6 +239,7 @@ function describe(change, byShaTitle) {
         const culprit = byShaTitle(blame.split(' ')[3].replace(';', ''));
         return { say: `${what} Not because of this change: it broke earlier${culprit ? `, at “${clip(culprit, 70)}”` : ''}.`, advice: 'Nothing to do here. It passes once the earlier change is fixed.' };
     }
+    if (blame.startsWith('several changes broke it')) return { say: `${what} Several earlier changes broke it at once; the agent of each was told about its own tests.`, advice: 'Each agent fixes its own tests. Running it again will not help.' };
     if (blame.startsWith('one of')) return { say: `${what} One of the last few changes broke it; the manager is working out which.`, advice: 'Wait for the answer before anyone starts fixing.' };
     const again = attempts.length > 1 ? 'It was run more than once with the same result.' : 'It was only run once.';
     return { say: `${what} Nothing shows yet whether this change is the cause.`, advice: `Worth running again. ${again}` };

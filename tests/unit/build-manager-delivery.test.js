@@ -329,3 +329,50 @@ describe('blame compares failing tests, not only the check name (run 254 blamed 
         expect(manager.events().find(e => e.sha === later).owner).toBe('Lane 16 builder');
     });
 });
+
+describe('one run, several changes broke it: one owner per group of tests (build watcher 12.11, run 254)', () => {
+    // Each of the files a, b, c breaks its own test when it says "bad".
+    const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const fs=require('fs');let bad=false;for(const t of ['a','b','c']){if(fs.existsSync(t)&&fs.readFileSync(t,'utf8')==='bad'){console.log('FAILED again: test_'+t);bad=true}}process.exit(bad?2:0)") };
+    const change = (file, text, agent) => {
+        writeFileSync(join(repo, file), text); git('add', '-f', '--', file);
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', `${file} ${text}`, '-m', `Agent: ${agent}`);
+        return git('rev-parse', 'HEAD');
+    };
+    const bisects = () => manager.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind='bisect'").get().n;
+
+    it('names each change for its own tests from the results already recorded, tells each owner, and queues no search', async () => {
+        config.projects[0].quick = [suite]; config.projects[0].full = [suite]; reopen();
+        commit('good'); manager.watch(); await drain();
+        const a = change('a', 'bad', 'Lane 8 builder'); manager.watch(); await drain();
+        const b = change('b', 'bad', 'Lane 16 builder'); manager.watch(); await drain();
+        const c = change('c', 'bad', 'Lane 13 builder'); manager.watch(); await drain();
+        const d = change('d', 'fine', 'Lane 4 builder'); manager.watch(); await drain();
+        const job = manager.latestChange('demo', d, manager.projects.get('demo').policy);
+        expect(job.attribution).toMatch(/^several changes broke it/);
+        expect(bisects()).toBe(0);
+        const groups = manager.events().filter(e => e.sha === d && e.kind.startsWith('blame:'))
+            .map(e => [e.culprit, e.owner, e.tests]).sort((x, y) => x[1].localeCompare(y[1]));
+        expect(groups).toEqual([[c, 'Lane 13 builder', ['test_c']], [b, 'Lane 16 builder', ['test_b']], [a, 'Lane 8 builder', ['test_a']]]);
+        // each owner holds a message about its own test, not the others'
+        for (const [agent, mine, others] of [['Lane 8 builder', 'test_a', ['test_b', 'test_c']], ['Lane 13 builder', 'test_c', ['test_a', 'test_b']]]) {
+            const text = manager.agentInbox(agent).map(m => m.message).join('\n');
+            expect(text).toContain(mine);
+            for (const other of others) expect(text).not.toContain(other);
+        }
+        expect(manager.agentInbox('Lane 4 builder').map(m => m.message).join()).toMatch(/not by your change/);
+    });
+
+    it('a test with untested changes before it still gets a search run, only for that group', async () => {
+        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: 5 }]; config.projects[0].full = [suite]; reopen();
+        commit('good'); manager.watch(); await drain();
+        const a = change('a', 'bad', 'Lane 8 builder'); manager.watch(); await drain();      // judged alone: test_a known
+        manager.submit({ project: 'demo', sha: change('x', '1', 'Lane 2 builder') });
+        manager.submit({ project: 'demo', sha: change('b', 'bad', 'Lane 16 builder') });
+        const last = change('y', '1', 'Lane 3 builder'); manager.submit({ project: 'demo', sha: last });
+        for (let i = 0; i < 3; i++) await manager.quickStep();
+        await manager.fullStep();
+        const events = manager.events().filter(e => e.sha === last && e.kind.startsWith('blame:'));
+        expect(events.map(e => [e.culprit, e.tests])).toEqual([[a, ['test_a']]]);
+        expect(bisects()).toBe(1);                       // test_b: two untested changes, narrowed by a search
+    });
+});

@@ -169,6 +169,7 @@ class BuildManager {
                 ['subject', "TEXT NOT NULL DEFAULT ''"], ['deployed', 'INTEGER NOT NULL DEFAULT 0'],
                 ['agent', "TEXT NOT NULL DEFAULT ''"], ['title', "TEXT NOT NULL DEFAULT ''"]]);
             add('phases', [['detail', "TEXT NOT NULL DEFAULT '[]'"]]);
+            add('events', [['detail', "TEXT NOT NULL DEFAULT ''"]]);
             add('fixers', [['panes', "TEXT NOT NULL DEFAULT '[]'"]]);
             this.db.exec(`INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,attempts,error,created_at)
                 SELECT job,terminal,'result',message,status,attempts,error,'' FROM notices`);
@@ -491,8 +492,7 @@ class BuildManager {
     blame(job, project, phase, names) {
         const chain = [];
         let good = null;
-        const tests = [...new Set(this.db.prepare(`SELECT detail FROM phases WHERE job=? AND phase=? AND result<>'passed'`).all(job.id, phase)
-            .flatMap(row => { try { return JSON.parse(row.detail); } catch { return []; } }))];
+        const tests = this.failingTests(job.id, phase);
         for (const sha of git(project.repo, 'rev-list', '--first-parent', '-n', '200', job.sha).split('\n')) {
             const verdict = sha === job.sha ? 'fail' : this.verdict(job, sha, phase, names, tests);
             if (verdict === 'pass') { good = sha; break; }
@@ -531,14 +531,102 @@ class BuildManager {
         const where = address.startsWith('agent:') ? this.whereIs(address.slice(6)) : null;
         return where?.kind === 'termfleet' && terminalPattern.test(where.address) ? where.address : '';
     }
+    failingTests(jobId, phase) {
+        return [...new Set(this.db.prepare(`SELECT detail FROM phases WHERE job=? AND phase=? AND result<>'passed'`).all(jobId, phase)
+            .flatMap(row => { try { return JSON.parse(row.detail); } catch { return []; } }))];
+    }
+
+    // One run, several changes broke it (12.11, run 254: Hebrew register by Lane 8, live port by Lane 16, planner by
+    // Lane 13): each failing test is traced on its own, from results already recorded, to the first change where it
+    // went red. Returns null when there is nothing to split (one test, or every test leads to the same answer).
+    splitBlame(job, project, phase, names) {
+        const tests = this.failingTests(job.id, phase);
+        if (tests.length < 2) return null;
+        const history = git(project.repo, 'rev-list', '--first-parent', '-n', '200', job.sha).split('\n');
+        const recorded = new Map();
+        const rows = sha => {
+            if (!recorded.has(sha)) recorded.set(sha, names.map(name => this.db.prepare(`SELECT p.result, p.detail FROM phases p JOIN jobs j ON j.id=p.job
+                WHERE j.project=? AND j.sha=? AND j.policy=? AND p.phase=? AND p.name=? ORDER BY p.id DESC LIMIT 1`).get(job.project, sha, job.policy, phase, name)));
+            return recorded.get(sha);
+        };
+        // A test passed in a run that passed, or that failed naming other tests; a run without names tells nothing.
+        const state = (sha, test) => {
+            let unknown = false;
+            for (const row of rows(sha)) {
+                if (!row) { unknown = true; continue; }
+                if (row.result === 'passed') continue;
+                let detail = [];
+                try { detail = JSON.parse(row.detail); } catch { /* no names */ }
+                if (!detail.length) { unknown = true; continue; }
+                if (detail.includes(test)) return 'fail';
+            }
+            return unknown ? 'unknown' : 'pass';
+        };
+        const groups = new Map();
+        for (const test of tests) {
+            const chain = [];
+            let good = null;
+            for (const sha of history) {
+                const verdict = sha === job.sha ? 'fail' : state(sha, test);
+                if (verdict === 'pass') { good = sha; break; }
+                chain.push({ sha, verdict });
+            }
+            let key, group;
+            if (!good) { key = 'none'; group = { culprit: null, suspects: null }; }
+            else {
+                chain.reverse();
+                const suspects = chain.slice(0, chain.findIndex(entry => entry.verdict === 'fail') + 1).map(entry => entry.sha);
+                group = suspects.length === 1 ? { culprit: suspects[0], suspects: null } : { culprit: null, suspects, good };
+                key = group.culprit || `search ${suspects.join(' ')}`;
+            }
+            if (!groups.has(key)) groups.set(key, { ...group, tests: [] });
+            groups.get(key).tests.push(test);
+        }
+        return groups.size > 1 ? [...groups.values()] : null;
+    }
+    splitText(groups) {
+        return `several changes broke it: ${groups.map(g => g.culprit ? `${g.culprit} (${g.tests.length} tests)` : g.suspects ? `${g.tests.length} tests narrowing down` : `${g.tests.length} tests with no earlier pass`).join('; ')}`;
+    }
+    // Each owner hears about its own tests only; one event per group, carrying that owner and those tests.
+    announceSplit(job, project, groups, error, first) {
+        const changeOf = sha => this.latestChange(job.project, sha, job.policy) || { project: job.project, sha, agent: '', terminal: '', policy: job.policy };
+        const subject = sha => changeOf(sha).subject || git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120);
+        const mine = groups.find(g => g.culprit === job.sha);
+        const others = groups.filter(g => g.culprit && g.culprit !== job.sha);
+        const searching = groups.filter(g => !g.culprit).reduce((n, g) => n + g.tests.length, 0);
+        if (first) {
+            const head = mine ? `Build manager: your change ${short(job.sha)} "${subject(job.sha)}" broke ${job.project}: ${mine.tests.slice(0, 12).join(', ')} fail because of it. It did not go live. Fix them and save again.`
+                : `Build manager: ${job.project} is blocked, and not by your change ${short(job.sha)} "${subject(job.sha)}".`;
+            this.tell(job, 'result', `${head}${others.length ? ` Other failing tests were broken by earlier changes, whose agents are told: ${others.map(g => `${short(g.culprit)} (${this.ownerName(changeOf(g.culprit)) || 'no agent named'})`).join(', ')}.` : ''}${searching ? ` ${searching} more failing tests: working out which change broke them.` : ''} Details: /builds in Watchpost.`);
+        }
+        for (const g of groups.filter(g => g.culprit)) {
+            const owner = this.ownerName(changeOf(g.culprit));
+            this.event(job.id, `blame:${short(g.culprit)}`, `Build manager: in ${job.project} run ${job.id}, ${g.tests.length} failing tests went red at ${short(g.culprit)} "${subject(g.culprit)}"${owner ? ` (${owner})` : ''}: ${g.tests.slice(0, 12).join(', ')}.`,
+                { culprit: g.culprit, tests: g.tests });
+            if (g.culprit === job.sha) continue;
+            const culpritJob = this.latestChange(job.project, g.culprit, job.policy);
+            const address = culpritJob ? this.address(culpritJob) : owner ? `agent:${owner}` : '';
+            const kind = `culprit:${short(g.culprit)}`;
+            if (!address || (culpritJob && this.db.prepare('SELECT 1 FROM outbox WHERE job=?').get(culpritJob.id)) ||
+                this.db.prepare('SELECT 1 FROM outbox WHERE terminal=? AND kind=?').get(address, kind)) continue;
+            this.post(job.id, address, kind, `Build manager: your change ${short(g.culprit)} "${subject(g.culprit)}" broke ${job.project}: ${g.tests.slice(0, 12).join(', ')} fail since it, and it is blocking every later release. Fix them and save again. Details: /builds in Watchpost.`);
+        }
+    }
+    // Several groups: the first still being narrowed down gets a search run; records already settle the rest.
+    actOnSplit(job, groups) {
+        const searching = groups.find(g => g.suspects && g.suspects.length > 1);
+        if (searching) return this.scheduleBisect(job, { suspects: searching.suspects });
+        if (groups.every(g => g.culprit)) return this.handOff(this.job(job.id), { culprit: groups[0].culprit });
+    }
+
     post(jobId, address, kind, message) {
         if (!address) return;
         this.db.prepare('INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,created_at) VALUES(?,?,?,?,?,?)')
             .run(jobId, address, kind, message.slice(0, 1500), this.pushTo(address) ? 'pending' : 'inbox', now());
     }
     // Every problem is also an event the build watcher waits on (GET /api/builds/events), told or not.
-    event(jobId, kind, message) {
-        this.db.prepare('INSERT OR IGNORE INTO events(job,kind,message,created_at) VALUES(?,?,?,?)').run(jobId, kind, message.slice(0, 1500), now());
+    event(jobId, kind, message, detail = null) {
+        this.db.prepare('INSERT OR IGNORE INTO events(job,kind,message,created_at,detail) VALUES(?,?,?,?,?)').run(jobId, kind, message.slice(0, 1500), now(), detail ? JSON.stringify(detail) : '');
     }
     tell(job, kind, message) {
         this.post(job.id, this.address(job), kind, message);
@@ -566,8 +654,16 @@ class BuildManager {
     fail(job, project, phase, failed) {
         const error = `${phase} checks failed: ${failed.map(f => `${f.name} (${f.result}${f.detail.length ? `: ${f.detail.slice(0, 8).join(', ')}${f.detail.length > 8 ? ` +${f.detail.length - 8} more` : ''}` : ''})`).join('; ')}`;
         const names = failed.map(f => f.name);
-        const blame = this.blame(job, project, phase, names);
         this.db.prepare('UPDATE jobs SET spec=? WHERE id=?').run(JSON.stringify({ phase, names }), job.id);
+        const groups = this.splitBlame(job, project, phase, names);
+        if (groups) {
+            this.finish(job.id, 'failed', error, this.splitText(groups));
+            this.announceSplit(this.job(job.id), project, groups, error, true);
+            this.actOnSplit(job, groups);
+            this.sweepFixed(job.project);
+            return;
+        }
+        const blame = this.blame(job, project, phase, names);
         this.finish(job.id, 'failed', error, blame.text);
         this.announce(this.job(job.id), project, blame, error);
         if (blame.suspects) this.scheduleBisect(job, blame);
@@ -719,6 +815,12 @@ class BuildManager {
         const project = this.projects.get(target?.project);
         if (!target || target.status !== 'failed' || !target.spec || project?.policy !== target.policy) return;
         const { phase, names } = JSON.parse(target.spec);
+        const groups = this.splitBlame(target, project, phase, names);
+        if (groups) {
+            this.db.prepare('UPDATE jobs SET attribution=? WHERE id=?').run(this.splitText(groups), targetId);
+            this.announceSplit(this.job(targetId), project, groups, target.error, false);
+            return this.actOnSplit(target, groups);
+        }
         const blame = this.blame(target, project, phase, names);
         this.db.prepare('UPDATE jobs SET attribution=? WHERE id=?').run(blame.text, targetId);
         if (blame.suspects) this.scheduleBisect(target, blame);
@@ -1049,6 +1151,7 @@ class BuildManager {
     culpritOf(job) { return (/^broken earlier by ([0-9a-f]{40})/.exec(job.attribution || '') || [])[1] || null; }
     failureOwner(job) {
         if (/^one of \d+ changes/.test(job.attribution || '')) return 'unknown, searching';
+        if (/^several changes broke it/.test(job.attribution || '')) return 'several (one blame event each)';
         const culprit = this.culpritOf(job);
         if (!culprit) return this.ownerName(job);
         return this.ownerName(this.latestChange(job.project, culprit, job.policy) || { project: job.project, sha: culprit, agent: '' });
@@ -1056,19 +1159,22 @@ class BuildManager {
     events({ after = 0, limit = 50 } = {}) {
         return this.db.prepare('SELECT * FROM events WHERE id>? ORDER BY id LIMIT ?').all(after, limit).map(row => {
             const job = this.job(row.job) || {};
-            const owner = job.id ? this.failureOwner(job) : '';
+            let detail = null;
+            try { detail = row.detail ? JSON.parse(row.detail) : null; } catch { /* plain event */ }
+            const blamed = detail?.culprit ? this.latestChange(job.project, detail.culprit, job.policy) || { project: job.project, sha: detail.culprit, agent: '' } : null;
+            const owner = blamed ? this.ownerName(blamed) : job.id ? this.failureOwner(job) : '';
             const where = this.whereIs(owner);
             // A Claude app session has no push: the build watcher forwards the event to it.
             const via = to => this.whereIs(to)?.kind === 'claude-app' ? 'watcher' : null;
             const failed = this.db.prepare("SELECT name,log,detail FROM phases WHERE job=? AND result<>'passed' ORDER BY id").all(row.job);
             return { id: row.id, at: row.created_at, kind: row.kind, message: row.message, job: row.job, project: job.project, sha: job.sha,
                 subject: job.subject, status: job.status, error: job.error, attribution: job.attribution, terminal: job.terminal || '', owner,
-                changeOwner: job.id ? this.ownerName(job) : '', culprit: job.id ? this.culpritOf(job) : null,
+                changeOwner: job.id ? this.ownerName(job) : '', culprit: detail?.culprit || (job.id ? this.culpritOf(job) : null),
                 where: where ? { kind: where.kind, address: where.address } : null,
                 told: this.db.prepare('SELECT terminal,status FROM outbox WHERE job=? ORDER BY id').all(row.job)
                     .map(n => { const to = n.terminal.startsWith('agent:') ? n.terminal.slice(6) : n.terminal;
                         return { to, status: n.status === 'inbox' && via(to) ? 'watcher' : n.status }; }),
-                tests: [...new Set(failed.flatMap(p => { try { return JSON.parse(p.detail); } catch { return []; } }))].slice(0, 30),
+                tests: detail?.tests || [...new Set(failed.flatMap(p => { try { return JSON.parse(p.detail); } catch { return []; } }))].slice(0, 30),
                 logs: failed.map(p => p.log).filter(Boolean) };
         });
     }
