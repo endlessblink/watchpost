@@ -802,6 +802,8 @@ class BuildManager {
     fixers(id) { return this.db.prepare('SELECT * FROM fixers WHERE project=? ORDER BY id DESC LIMIT 20').all(id); }
 
     scheduleBisect(target, blame) {
+        // One search at a time per failed run: judging it again never queues a second one beside a waiting one.
+        if (this.db.prepare(`SELECT 1 FROM jobs WHERE kind='bisect' AND target=? AND status IN ${ACTIVE}`).get(target.id)) return;
         const unknown = blame.suspects.slice(0, -1);
         const sha = unknown[Math.floor((unknown.length - 1) / 2)];
         const spec = this.job(target.id).spec;
