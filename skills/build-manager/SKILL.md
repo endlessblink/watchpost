@@ -48,6 +48,7 @@ time, and puts it live. You never release by hand.
 | "failed at … one of N recent changes broke it; working out which" | Wait; the manager is narrowing it down and will write again. |
 | "is waiting: the project was busy" | Nothing is wrong with your change. The next saved change, or "Try again" on its card, moves it. |
 | You were started as the "Release fixer" | The release is stopped. Your task names the failing checks and the change that broke them. Fix the cause (an outdated check follows the approved behaviour; wrong code is fixed), never weaken a check, save once with `Agent: Release fixer`, then close your terminal. |
+| "is live …, but an after-live check failed" | Your change stays live. Fix what the named after-live check found and save again. |
 | "passed every check but did not go live" | The release step itself failed; the old version is still running. Report it, do not retry by hand. |
 
 ## The build watcher: wait on the event stream

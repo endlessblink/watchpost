@@ -158,6 +158,10 @@ verdicts are not reused.
 - `view.json` beside `projects.json` holds page settings per project: `title`, `releaseLog`, `practice` (hide),
   `plan` (the project's generated plan file, shown on the Plan tab) and `laneNames` (short lane names by number).
 - `mode: sandbox` may not have `deploy` or `host` checks; `mode: release` must have `deploy`.
+- `after: [checks]` (optional, Desk plan 16.6): checks run on the released copy right after it goes live (same
+  shape as other checks; `host: true` only in a release project). They never block or undo a release. A failure is
+  an `after` event and a message to the change's owner; the board's live card shows "After live: red". Changing
+  `after` does not change the policy fingerprint, so nothing is checked again.
 - `host: true` runs a check with the machine's normal environment instead of the private one (release projects
   only; needed when a project's own test runner needs its real tools).
 - `env` on a check adds that project's own settings; `$PRIVATE` stands for the job's private folder. The manager

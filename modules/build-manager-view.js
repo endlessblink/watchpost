@@ -321,6 +321,12 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
             const spent = (tools.now() - new Date(lead.job.created_at).getTime()) / 1000;
             item.progress = { share: Math.min(0.96, Math.max(0.03, spent / typical)), minutesLeft: Math.max(0, Math.round((typical - spent) / 60)) };
         }
+        // Checks run on the live version (Desk plan 16.6): red here never undoes the release.
+        const afterRed = (lead.job.phases || []).filter(phase => phase.phase === 'after' && !['passed', 'busy', 'lock_busy'].includes(phase.result));
+        if (afterRed.length) {
+            item.after = { state: 'red', failed: afterRed.map(phase => ({ check: phase.name, tests: (phase.detail || []).slice(0, 5) })) };
+            item.told = toldWhom(lead.attempts, tools.agentName);
+        }
         if (lead.state === 'broken') {
             item.told = toldWhom(lead.attempts, tools.agentName);
             item.copy = [

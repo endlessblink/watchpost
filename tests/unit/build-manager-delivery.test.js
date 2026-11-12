@@ -223,3 +223,51 @@ describe('who was told (TASK-1830)', () => {
         } finally { log.mockRestore(); }
     });
 });
+
+describe('checks after going live (Desk plan 16.6): never block or undo a release, always tell the owner', () => {
+    const release = after => {
+        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: 5 };
+        config.projects[0] = { ...config.projects[0], mode: 'release', deploy: [deploy], after };
+        reopen();
+    };
+    const liveCheck = { name: 'live smoke', argv: node("if(require('fs').readFileSync('value','utf8')==='odd'){console.log('FAILED again: tests/test_live.py::test_ping');process.exit(3)}"), timeoutSeconds: 5 };
+
+    it('a failing after-check leaves the release live, tells the owner, is an event, and the card says "after live: red"', async () => {
+        release([liveCheck]);
+        manager.working({ project: 'demo', agent: OWNER, title: 'Odd value', where: { kind: 'claude-app', address: SESSION } });
+        commit('good'); manager.watch(); await drain();
+        expect(manager.agentInbox(OWNER)).toEqual([]);
+        const odd = commit('odd', `Agent: ${OWNER}`); manager.watch(); await drain();
+        const job = manager.latestChange('demo', odd, manager.projects.get('demo').policy);
+        expect(job.status).toBe('passed');
+        expect(manager.live('demo').sha).toBe(odd);                       // still live, nothing undone
+        const told = manager.agentInbox(OWNER);
+        expect(told).toHaveLength(1);
+        expect(told[0].message).toMatch(/is live.*after-live check.*live smoke.*test_ping/);
+        const [event] = manager.events().filter(e => e.kind === 'after');
+        expect(event).toMatchObject({ sha: odd, owner: OWNER, where: { kind: 'claude-app', address: SESSION }, told: [{ to: OWNER, status: 'inbox' }] });
+        expect(event.tests).toContain('tests/test_live.py::test_ping');
+        const card = buildView({ status: manager.status(), projects: manager.projects }).projects[0].rest.find(w => w.id === odd.slice(0, 8));
+        expect(card.state).toBe('live');
+        expect(card.after).toMatchObject({ state: 'red', failed: [{ check: 'live smoke', tests: ['tests/test_live.py::test_ping'] }] });
+        expect(card.told).toMatch(new RegExp(`^${OWNER} at`));
+    });
+
+    it('passing after-checks tell nobody; adding the setting does not re-run the checks of a change already judged', async () => {
+        release(undefined);
+        const sha = commit('good'); manager.watch(); await drain();
+        const policy = manager.projects.get('demo').policy;
+        release([liveCheck]);
+        expect(manager.projects.get('demo').policy).toBe(policy);
+        expect(manager.watch()).toEqual([]);
+        commit('fine'); manager.watch(); await drain();
+        expect(manager.events()).toEqual([]);
+        expect(manager.status().jobs[0].phases.filter(p => p.phase === 'after').map(p => p.result)).toEqual(['passed']);
+        expect(sha).toBeTruthy();
+    });
+
+    it('refuses an after-check that would touch the real machine in a sandbox project', () => {
+        config.projects[0].after = [{ ...liveCheck, host: true }];
+        expect(() => reopen()).toThrow('Invalid project configuration');
+    });
+});

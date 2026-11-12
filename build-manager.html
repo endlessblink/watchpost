@@ -283,6 +283,12 @@
             const foot = el('div', 'foot'); const mark = el('b', 'ok'); mark.append(icon('check'), 'Live');
             foot.append(mark, el('span', '', work.liveAt ? clock(work.liveAt) : ''));
             box.append(foot);
+            // Checks on the live version failed: it stays live (Desk plan 16.6).
+            if (work.after?.state === 'red') {
+                const red = el('div', 'why'); red.append(icon('cross'), `After live: red · ${work.after.failed.map(f => f.check).join(', ')}`);
+                box.append(red);
+                if (work.told) box.append(el('div', `told${work.told === 'nobody' ? ' nobody' : ''}`, work.told === 'nobody' ? 'Nobody was told' : `Told: ${work.told}`));
+            }
         } else {
             const running = work.stops.includes('active');
             const tested = work.state === 'ready' || work.state === 'covered';

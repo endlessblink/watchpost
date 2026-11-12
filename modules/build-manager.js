@@ -109,14 +109,18 @@ class BuildManager {
                 (release ? !deploy.length : deploy.length > 0) ||
                 (!release && [...project.quick, ...project.full].some(check => check.host)) ||
                 !prefixes(project.restartWhen) || !prefixes(project.restartUnless) || ![undefined, true, false].includes(project.watch) ||
-                (project.branch !== undefined && !/^[\w./-]{1,100}$/.test(project.branch))) {
+                (project.branch !== undefined && !/^[\w./-]{1,100}$/.test(project.branch)) ||
+                // Checks on the released version, after it went live (Desk plan 16.6); a sandbox never touches the machine.
+                (project.after !== undefined && !(Array.isArray(project.after) && project.after.every(commandValid) && (release || !project.after.some(check => check.host))))) {
                 throw new Error('Invalid project configuration');
             }
-            for (const checks of [project.quick, project.full, deploy]) {
+            for (const checks of [project.quick, project.full, deploy, project.after || []]) {
                 if (new Set(checks.map(check => check.name)).size !== checks.length) throw new Error('Check names must be unique within each phase');
             }
             project.repo = fs.realpathSync(project.repo);
-            project.policy = digest(JSON.stringify(project));
+            // After-live checks never decide whether a change goes live, so changing them re-checks nothing.
+            const { after, ...decides } = project;
+            project.policy = digest(JSON.stringify(decides));
             this.projects.set(project.id, project);
         }
         this.db = new Database(path.join(this.stateDir, 'queue.sqlite'));
@@ -895,6 +899,23 @@ class BuildManager {
         }).immediate();
         this.resolveFixers(job.project);
         try { await this.markBuilt(job, project, live?.sha); } catch (error) { console.error('[Build manager] plan marks:', error.message); }
+        try { await this.afterLive(job, project); } catch (error) { console.error('[Build manager] after-live checks:', error.message); }
+    }
+
+    // Checks on the version that just went live (setting "after" in the project's entry; Desk plan 16.6). They never
+    // block or undo a release: the release stays live, and a failure goes to the owner and the watcher like any other.
+    async afterLive(job, project) {
+        if (!project.after?.length) return [];
+        const failed = [];
+        for (const check of project.after) {
+            const outcome = await this.command(job, 'after', check, 1, job.snapshot, 'full', check.host === true);
+            if (!['passed', 'busy', 'lock_busy'].includes(outcome.result)) failed.push({ name: check.name, result: outcome.result, detail: outcome.detail });
+        }
+        if (failed.length) {
+            const what = failed.map(f => `${f.name} (${f.result}${f.detail.length ? `: ${f.detail.slice(0, 8).join(', ')}` : ''})`).join('; ');
+            this.tell(job, 'after', `Build manager: your change ${short(job.sha)} "${job.subject}" is live in ${job.project}, but an after-live check failed: ${what}. The release stays live; nothing was undone. Fix it and save again. Details: /builds in Watchpost.`);
+        }
+        return failed;
     }
 
     // The plan follows the releases by itself (Desk promise P-0145, Noam 10.11: "prefer you tell the watchpost agent
