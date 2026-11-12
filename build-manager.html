@@ -124,6 +124,8 @@
         .agent.none .av { background: var(--card); color: var(--text-3); }
         .why { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13.5px; color: var(--p1); }
         .why .ic { width: 15px; height: 15px; }
+        .told { margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
+        .told.nobody { color: var(--p1); font-weight: 600; }
         .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
         .act { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--bg); background: var(--text); border: 0; border-radius: 9px; padding: 7px 12px; cursor: pointer; }
         .act:hover { background: #fff; }
@@ -274,7 +276,9 @@
                     node.disabled = false;
                 }));
             }
-            box.append(why, acts, answer);
+            // Who the manager told (12.11: red runs reached nobody but Noam).
+            const told = work.told ? el('div', `told${work.told === 'nobody' ? ' nobody' : ''}`, work.told === 'nobody' ? 'Nobody was told' : `Told: ${work.told}`) : null;
+            box.append(why, ...(told ? [told] : []), acts, answer);
         } else if (work.state === 'live') {
             const foot = el('div', 'foot'); const mark = el('b', 'ok'); mark.append(icon('check'), 'Live');
             foot.append(mark, el('span', '', work.liveAt ? clock(work.liveAt) : ''));
@@ -317,7 +321,7 @@
         const box = el('article', 'card');
         box.append(el('div', 'name', work.name), agent(work.by), ...planTags(work));
         const foot = el('div', 'foot'); const mark = el('b', 'wk'); mark.append(icon('pen'), 'Being built');
-        foot.append(mark, el('span', '', `started ${ago(work.startedAt)}`));
+        foot.append(mark, el('span', '', `${work.on ? `on ${work.on} · ` : ''}started ${ago(work.startedAt)}`));
         box.append(foot);
         return box;
     }

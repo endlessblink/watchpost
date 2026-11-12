@@ -37,6 +37,13 @@ const MAX_ATTEMPTS = 3;
 const FIXER_AGENT = 'Release fixer';
 const FIXER_HOURS = 3;
 const FIXER_START_MS = 240000;
+// Where an agent runs, so a message reaches it (Noam 12.11, R-27354: "send it to an agent to solve (the one that is
+// working on that task in the platform that they are working on it from)"). A TermFleet pane gets a push; a Claude
+// app session or a Codex run reads its inbox by name, and the build watcher forwards each failure to it.
+const WHERE = { termfleet: terminalPattern, 'claude-app': /^local_[\w-]{8,80}$/, codex: /^[\w.:-]{1,120}$/ };
+const OWNER_GRACE_MS = 20 * 60000;     // a told, reachable owner fixes its own change before a fixer is started
+const UNTOLD_ALERT_MS = 5 * 60000;     // a failure nobody was told about raises one alert after this long
+const ALIVE_MS = 2 * 3600e3;           // an agent heard from within this long counts as reachable
 
 // Plan items a saved change says it finished, on an explicit line: "Built: 13.5" or "Built: 13.5, 13.6".
 // A "Plan 13.2" citation alone never counts: a change can cite an item that is only half done.
@@ -143,6 +150,10 @@ class BuildManager {
             CREATE TABLE IF NOT EXISTS fixers (
                 id INTEGER PRIMARY KEY, project TEXT NOT NULL, job INTEGER NOT NULL, culprit TEXT NOT NULL,
                 status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, ended_at TEXT);
+            CREATE TABLE IF NOT EXISTS agents (
+                name TEXT PRIMARY KEY, kind TEXT NOT NULL, address TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY, job INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(job,kind));
         `);
         // Server, worker and CLI open the same file at once: add columns under one write lock.
         this.db.transaction(() => {
@@ -177,6 +188,7 @@ class BuildManager {
         // What an agent said it was working on ends when its change is saved: from here the change itself is shown.
         const author = agent || (git(project.repo, 'log', '-1', '--format=%B', sha).match(/^Agent:\s*(\S.*)$/mi) || [])[1] || '';
         if (author) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(id, author.trim());
+        if (agent && terminal) this.register(agent, { kind: 'termfleet', address: terminal }, id);
         return this.db.transaction(() => {
             const existing = this.latestChange(id, sha, project.policy);
             if (existing) {
@@ -256,10 +268,14 @@ class BuildManager {
     }
     // Work in progress, before anything is saved (Noam 10.11: "it was empty on the moving" ... "I want it to always be
     // visible"). One line per agent and project; a new title replaces the old one; quiet for two hours means it is gone.
-    working({ project: id, agent = '', title = '', plan = '', done = false }) {
+    working({ project: id, agent = '', title = '', plan = '', done = false, where }) {
         if (!this.projects.has(id)) throw new Error('A registered project is required');
         if (!label(agent, 80) || !agent.trim()) throw new Error('The agent name is required (plain text, up to 80 characters)');
         agent = agent.trim();
+        if (where !== undefined && !(where && typeof where === 'object' && WHERE[where.kind] && typeof where.address === 'string' && WHERE[where.kind].test(where.address))) {
+            throw new Error('where must be {kind: termfleet|claude-app|codex, address: the pane, session or run id}');
+        }
+        if (where) this.register(agent, where, id);
         if (done === true) { this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(id, agent); return { project: id, agent, working: false }; }
         if (!label(title, 60) || !title.trim()) throw new Error('A short title is required (plain text, up to 60 characters)');
         if (typeof plan !== 'string' || (plan && !/^\d{1,4}(\.\d{1,5}){0,3}$/.test(plan))) throw new Error('The plan item must look like 8.131');
@@ -269,16 +285,23 @@ class BuildManager {
                 title=excluded.title, plan=excluded.plan, seen_at=excluded.seen_at`).run(id, agent, title, plan, now(), now());
         return this.db.prepare('SELECT * FROM working WHERE project=? AND agent=?').get(id, agent);
     }
+    // The newest place per agent name; a later registration from another platform replaces it.
+    register(agent, where, project = '') {
+        this.db.prepare(`INSERT INTO agents(name,kind,address,project,seen_at) VALUES(?,?,?,?,?)
+            ON CONFLICT(name) DO UPDATE SET kind=excluded.kind,address=excluded.address,project=excluded.project,seen_at=excluded.seen_at`)
+            .run(agent.trim(), where.kind, where.address, project, now());
+    }
+    whereIs(agent) { return agent ? this.db.prepare('SELECT * FROM agents WHERE name=?').get(agent) || null : null; }
     nowWorking() {
         this.db.prepare('DELETE FROM working WHERE seen_at < ?').run(new Date(Date.now() - 2 * 3600 * 1000).toISOString());
         return this.db.prepare('SELECT * FROM working ORDER BY started_at').all();
     }
 
     status() {
-        return { working: this.nowWorking(), mode: [...this.projects.values()].some(p => p.mode === 'release') ? 'release' : 'sandbox',
+        return { working: this.nowWorking().map(row => { const where = this.whereIs(row.agent); return where ? { ...row, where: { kind: where.kind, address: where.address } } : row; }), mode: [...this.projects.values()].some(p => p.mode === 'release') ? 'release' : 'sandbox',
             projects: [...this.projects.values()].map(p => ({ id: p.id, mode: p.mode, latest: this.latestSha(p.id), live: this.live(p.id) })),
             jobs: this.db.prepare('SELECT * FROM jobs ORDER BY id DESC LIMIT 100').all().map(job => {
-                const notifications = this.db.prepare('SELECT terminal,kind,message,status,attempts,error,read_at FROM outbox WHERE job=? ORDER BY id').all(job.id);
+                const notifications = this.db.prepare('SELECT terminal,kind,message,status,attempts,error,read_at,created_at FROM outbox WHERE job=? ORDER BY id').all(job.id);
                 return { ...job, flaky: JSON.parse(job.flaky),
                     phases: this.db.prepare('SELECT * FROM phases WHERE job=? ORDER BY id').all(job.id).map(p => ({ ...p, detail: JSON.parse(p.detail) })),
                     notification: notifications[0] || null, notifications };
@@ -469,25 +492,59 @@ class BuildManager {
             : `broken earlier by ${culprit}; not caused by this change` };
     }
 
-    post(jobId, terminal, kind, message) {
-        if (!terminal) return;
-        this.db.prepare('INSERT OR IGNORE INTO outbox(job,terminal,kind,message,created_at) VALUES(?,?,?,?,?)').run(jobId, terminal, kind, message.slice(0, 1500), now());
+    // Who saved a change: the name it was submitted with, else the "Agent:" line of its own message.
+    ownerName(job) {
+        if (job.agent) return job.agent;
+        const repo = this.projects.get(job.project)?.repo;
+        if (!repo) return '';
+        try {
+            const name = ((git(repo, 'log', '-1', '--format=%B', job.sha).match(/^Agent:\s*(\S.*)$/mi) || [])[1] || '').trim();
+            return label(name, 80) ? name : '';
+        } catch { return ''; }
+    }
+    // A message goes to the change's terminal, or else to the agent the change names (its inbox, by name).
+    // Changes seen from git have no terminal, and every Desk builder runs where there is none (12.11: jobs 221-235
+    // were told nothing because of that).
+    address(job) {
+        if (job.terminal) return job.terminal;
+        const name = this.ownerName(job);
+        return name ? `agent:${name}` : '';
+    }
+    // The pane a message is pushed to, or '' when it waits in the inbox for its agent (or the watcher) to read.
+    pushTo(address) {
+        if (terminalPattern.test(address)) return address;
+        const where = address.startsWith('agent:') ? this.whereIs(address.slice(6)) : null;
+        return where?.kind === 'termfleet' && terminalPattern.test(where.address) ? where.address : '';
+    }
+    post(jobId, address, kind, message) {
+        if (!address) return;
+        this.db.prepare('INSERT OR IGNORE INTO outbox(job,terminal,kind,message,status,created_at) VALUES(?,?,?,?,?,?)')
+            .run(jobId, address, kind, message.slice(0, 1500), this.pushTo(address) ? 'pending' : 'inbox', now());
+    }
+    // Every problem is also an event the build watcher waits on (GET /api/builds/events), told or not.
+    event(jobId, kind, message) {
+        this.db.prepare('INSERT OR IGNORE INTO events(job,kind,message,created_at) VALUES(?,?,?,?)').run(jobId, kind, message.slice(0, 1500), now());
+    }
+    tell(job, kind, message) {
+        this.post(job.id, this.address(job), kind, message);
+        if (kind !== 'fixed') this.event(job.id, kind, message);
     }
 
     announce(job, project, blame, error, kind = 'result') {
         const name = sha => { const found = this.latestChange(job.project, sha, job.policy);
             return `${short(sha)} "${found?.subject || git(project.repo, 'log', '-1', '--format=%s', sha).slice(0, 120)}"`; };
         if (blame.culprit === job.sha) {
-            this.post(job.id, job.terminal, kind, `Build manager: your change ${name(job.sha)} broke ${job.project}. ${error}. It did not go live. Fix it and save again. Details: /builds in Watchpost.`);
+            this.tell(job, kind, `Build manager: your change ${name(job.sha)} broke ${job.project}. ${error}. It did not go live. Fix it and save again. Details: /builds in Watchpost.`);
         } else if (blame.culprit) {
             const owner = this.latestChange(job.project, blame.culprit, job.policy);
-            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} is blocked, and not by your change ${name(job.sha)}. It broke at ${name(blame.culprit)}${owner?.terminal ? ` from ${owner.terminal}` : ''}. ${error}. Details: /builds in Watchpost.`);
-            // One message to the terminal that broke it, however many later changes it blocks.
-            if (owner?.terminal && !this.db.prepare('SELECT 1 FROM outbox WHERE job=?').get(owner.id)) this.post(owner.id, owner.terminal, 'culprit', `Build manager: your change ${name(blame.culprit)} broke ${job.project} and is blocking every later release. ${error}. Fix it and save again. Details: /builds in Watchpost.`);
+            const from = owner ? owner.terminal || this.ownerName(owner) : '';
+            this.tell(job, kind, `Build manager: ${job.project} is blocked, and not by your change ${name(job.sha)}. It broke at ${name(blame.culprit)}${from ? ` from ${from}` : ''}. ${error}. Details: /builds in Watchpost.`);
+            // One message to whoever broke it, however many later changes it blocks.
+            if (owner && this.address(owner) && !this.db.prepare('SELECT 1 FROM outbox WHERE job=?').get(owner.id)) this.tell(owner, 'culprit', `Build manager: your change ${name(blame.culprit)} broke ${job.project} and is blocking every later release. ${error}. Fix it and save again. Details: /builds in Watchpost.`);
         } else if (blame.suspects) {
-            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. One of ${blame.suspects.length} recent changes broke it; working out which. Details: /builds in Watchpost.`);
+            this.tell(job, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. One of ${blame.suspects.length} recent changes broke it; working out which. Details: /builds in Watchpost.`);
         } else {
-            this.post(job.id, job.terminal, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. No earlier passing run to compare with. Details: /builds in Watchpost.`);
+            this.tell(job, kind, `Build manager: ${job.project} failed at ${name(job.sha)}. ${error}. No earlier passing run to compare with. Details: /builds in Watchpost.`);
         }
     }
 
@@ -524,20 +581,33 @@ class BuildManager {
     handOff(job, blame) {
         if (!job || job.kind !== 'change' || blame.suspects || !this.fixerSetting(job.project)) return null;
         const culprit = blame.culprit || job.sha;
+        // 12.11 (job 223): the owner fixed its own change in 4 minutes while a fixer terminal sat waiting for Noam.
+        // An owner that was told and is reachable gets OWNER_GRACE_MS first ('held'); the fixer starts only after it.
+        const owner = this.latestChange(job.project, culprit, job.policy) || job;
+        const hold = this.ownerReachable(owner);
         return this.db.transaction(() => {
             // One fixer at a time per project; one that has said nothing for three hours no longer holds the place.
             const since = new Date(Date.now() - FIXER_HOURS * 3600e3).toISOString();
             // 'waiting': its terminal is open and starts once Noam allows it, so no second one is opened meanwhile.
-            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('queued','started','waiting') AND created_at>?").get(job.project, since)) return null;
+            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('held','queued','started','waiting') AND created_at>?").get(job.project, since)) return null;
             // Two fixers for the same change and it still fails: that needs a person, not a third agent.
             if (this.db.prepare('SELECT COUNT(*) AS n FROM fixers WHERE project=? AND culprit=?').get(job.project, culprit).n >= 2) return null;
             this.endFixers(job.project, 'stale');
-            const id = Number(this.db.prepare("INSERT INTO fixers(project,job,culprit,status,created_at) VALUES(?,?,?,'queued',?)").run(job.project, job.id, culprit, now()).lastInsertRowid);
-            // Shown in "Being built" on the Releases board until its change is saved or the release passes.
-            this.db.prepare('INSERT INTO working(project,agent,title,plan,started_at,seen_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project,agent) DO UPDATE SET title=excluded.title,seen_at=excluded.seen_at')
-                .run(job.project, FIXER_AGENT, 'Fixing the stopped release', '', now(), now());
+            const id = Number(this.db.prepare('INSERT INTO fixers(project,job,culprit,status,created_at) VALUES(?,?,?,?,?)').run(job.project, job.id, culprit, hold ? 'held' : 'queued', now()).lastInsertRowid);
+            if (!hold) this.showFixer(job.project);
             return id;
         }).immediate();
+    }
+    // Shown in "Being built" on the Releases board until its change is saved or the release passes.
+    showFixer(project) {
+        this.db.prepare('INSERT INTO working(project,agent,title,plan,started_at,seen_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project,agent) DO UPDATE SET title=excluded.title,seen_at=excluded.seen_at')
+            .run(project, FIXER_AGENT, 'Fixing the stopped release', '', now(), now());
+    }
+    // Told and reachable: the change came from a terminal, or its agent said where it runs and was heard from lately.
+    ownerReachable(job) {
+        if (job.terminal) return true;
+        const where = this.whereIs(this.ownerName(job));
+        return Boolean(where && Date.now() - Date.parse(where.seen_at) < ALIVE_MS);
     }
     fixerTask(fixer, project) {
         const job = this.job(fixer.job);
@@ -562,6 +632,11 @@ class BuildManager {
     }
     // Run from the notify lane, so starting an agent never holds up the checks.
     async launchFixer() {
+        // An owner given its time and still no fix: the fixer starts now.
+        for (const held of this.db.prepare("SELECT * FROM fixers WHERE status='held' AND created_at<?").all(new Date(Date.now() - OWNER_GRACE_MS).toISOString())) {
+            this.db.prepare("UPDATE fixers SET status='queued' WHERE id=? AND status='held'").run(held.id);
+            this.showFixer(held.project);
+        }
         const fixer = this.db.prepare("SELECT * FROM fixers WHERE status='queued' ORDER BY id LIMIT 1").get();
         if (!fixer) return false;
         const project = this.projects.get(fixer.project);
@@ -588,7 +663,11 @@ class BuildManager {
         this.db.prepare('UPDATE fixers SET status=?,output=?,panes=? WHERE id=?')
             .run(result.ok ? 'started' : waiting ? 'waiting' : 'failed', output.slice(-1000), JSON.stringify(open), fixer.id);
         if (!result.ok && !waiting) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
-        if (waiting) this.db.prepare('UPDATE working SET title=? WHERE project=? AND agent=?').run('Waiting for your approval to start', fixer.project, FIXER_AGENT);
+        if (waiting) {
+            this.db.prepare('UPDATE working SET title=? WHERE project=? AND agent=?').run('Waiting for your approval to start', fixer.project, FIXER_AGENT);
+            // Never a terminal silently waiting for approval: the watcher hears of it at once.
+            this.event(fixer.job, 'fixer-waiting', `Build manager: the release fixer for ${fixer.project} (change ${short(fixer.culprit)}) opened a terminal that waits for Noam's approval before it starts. Details: /builds in Watchpost.`);
+        }
         return true;
     }
     async closePanes(setting, panes) {
@@ -599,7 +678,7 @@ class BuildManager {
     endFixers(projectId, status) {
         const waiting = this.db.prepare("SELECT panes FROM fixers WHERE project=? AND status='waiting'").all(projectId)
             .flatMap(row => { try { return JSON.parse(row.panes); } catch { return []; } });
-        const ended = this.db.prepare("UPDATE fixers SET status=?,ended_at=? WHERE project=? AND status IN ('queued','started','waiting')").run(status, now(), projectId).changes;
+        const ended = this.db.prepare("UPDATE fixers SET status=?,ended_at=? WHERE project=? AND status IN ('held','queued','started','waiting')").run(status, now(), projectId).changes;
         if (waiting.length) this.closePanes(this.fixerSetting(projectId), waiting).catch(() => {});
         return ended;
     }
@@ -669,7 +748,7 @@ class BuildManager {
                     .run(`fixed later: ${fixer.sha} passed the same ${spec.phase} checks`, now(), job.id);
                 this.db.prepare("UPDATE jobs SET status='superseded',finished_at=? WHERE kind='bisect' AND target=? AND status IN ('queued','pending')").run(now(), job.id);
             }).immediate();
-            this.post(job.id, job.terminal, 'fixed', `Build manager: the checks that failed for your change ${short(job.sha)} in ${job.project} pass now, in the newer change ${short(fixer.sha)}. Nothing to do; it is no longer stuck. Details: /builds in Watchpost.`);
+            this.tell(job, 'fixed', `Build manager: the checks that failed for your change ${short(job.sha)} in ${job.project} pass now, in the newer change ${short(fixer.sha)}. Nothing to do; it is no longer stuck. Details: /builds in Watchpost.`);
             cleared.push(job.id);
         }
         return cleared;
@@ -691,10 +770,10 @@ class BuildManager {
         const newer = this.db.prepare(`SELECT id FROM jobs WHERE project=? AND kind='change' AND id>? AND status IN ${ACTIVE} LIMIT 1`).get(job.project, job.id);
         if (newer) return;
         if (project?.policy === job.policy && job.attempt < MAX_ATTEMPTS) this.requeue(job);
-        else this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} is waiting: the project was busy ${MAX_ATTEMPTS} times in a row, so it is not being tried again by itself. Nothing is wrong with the change. Details: /builds in Watchpost.`);
+        else this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} is waiting: the project was busy ${MAX_ATTEMPTS} times in a row, so it is not being tried again by itself. Nothing is wrong with the change. Details: /builds in Watchpost.`);
     }
     notifyProblem(job, status, error) {
-        if (job.kind === 'change') this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
+        if (job.kind === 'change') this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
     }
     requirePolicy(project, job) {
         if (!project || project.policy !== job.policy) throw new PolicyChanged('Check policy changed; submit again under current policy');
@@ -795,7 +874,7 @@ class BuildManager {
                 if (outcome.result !== 'passed') {
                     const error = `going live failed: ${step.name} (${outcome.result}${outcome.detail.length ? `: ${outcome.detail.slice(0, 8).join(', ')}` : ''})`;
                     this.finish(job.id, 'failed', error, 'all checks passed; the release step itself failed');
-                    this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} passed every check but did not go live. ${error}. Details: /builds in Watchpost.`);
+                    this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} passed every check but did not go live. ${error}. Details: /builds in Watchpost.`);
                     return;
                 }
             }
@@ -880,7 +959,7 @@ class BuildManager {
             if (job.kind === 'bisect') { this.reblame(job.target); continue; }
             const newer = this.db.prepare(`SELECT id FROM jobs WHERE project=? AND kind='change' AND id>? AND status IN ${ACTIVE} LIMIT 1`).get(job.project, job.id);
             if (!newer && project?.policy === job.policy && job.attempt < 3) this.requeue(job);
-            else if (!newer) this.post(job.id, job.terminal, 'result', `Build manager: ${job.project} ${short(job.sha)} was interrupted three times and is not being tried again. Details: /builds in Watchpost.`);
+            else if (!newer) this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} was interrupted three times and is not being tried again. Details: /builds in Watchpost.`);
         }
         // Failures fixed while no worker ran (or before this rule existed) are cleared too.
         for (const id of this.projects.keys()) this.sweepFixed(id);
@@ -891,12 +970,15 @@ class BuildManager {
     // Push is best effort (TermFleet may refuse a background sender). The message stays in the inbox either way,
     // where the terminal's own hook, or a person, reads it.
     async notify() {
+        this.alertUntold();
         if (await this.launchFixer()) return;
         const notice = this.db.prepare("SELECT * FROM outbox WHERE status='pending' AND attempts<3 AND read_at IS NULL ORDER BY id LIMIT 1").get();
         if (!notice) return;
+        const target = this.pushTo(notice.terminal);
+        if (!target) { this.db.prepare("UPDATE outbox SET status='inbox' WHERE id=?").run(notice.id); return; }
         const result = await new Promise(resolve => {
             let diagnostic = '';
-            const child = spawn(this.notifier[0], [...this.notifier.slice(1), notice.terminal, '--observe', notice.message], { stdio: ['ignore', 'ignore', 'pipe'] });
+            const child = spawn(this.notifier[0], [...this.notifier.slice(1), target, '--observe', notice.message], { stdio: ['ignore', 'ignore', 'pipe'] });
             child.stderr.on('data', bytes => { diagnostic = (diagnostic + bytes.toString()).slice(0, 600); });
             const timeout = setTimeout(() => child.kill('SIGKILL'), 10000);
             child.once('error', error => { clearTimeout(timeout); resolve(error.message); });
@@ -913,6 +995,51 @@ class BuildManager {
             if (ack && messages.length) this.db.prepare('UPDATE outbox SET read_at=? WHERE terminal=? AND read_at IS NULL AND id<=?').run(now(), terminal, messages.at(-1).id);
             return messages;
         }).immediate();
+    }
+
+    // An agent without a terminal (a Claude app session, a Codex run) reads its messages by its own name.
+    agentInbox(agent, { ack = false } = {}) {
+        if (!label(agent, 80) || !String(agent).trim()) throw new Error('A plain agent name (up to 80 characters) is required');
+        const address = `agent:${agent.trim()}`;
+        return this.db.transaction(() => {
+            this.db.prepare('UPDATE agents SET seen_at=? WHERE name=?').run(now(), agent.trim());
+            const messages = this.db.prepare('SELECT id,job,kind,message,created_at FROM outbox WHERE terminal=? AND read_at IS NULL ORDER BY id').all(address);
+            if (ack && messages.length) this.db.prepare('UPDATE outbox SET read_at=? WHERE terminal=? AND read_at IS NULL AND id<=?').run(now(), address, messages.at(-1).id);
+            return messages;
+        }).immediate();
+    }
+
+    // What the build watcher waits on: every failed, blocked, stopped or untold run, with its owner, where that owner
+    // runs, who was told, the failing tests and the full logs.
+    events({ after = 0, limit = 50 } = {}) {
+        return this.db.prepare('SELECT * FROM events WHERE id>? ORDER BY id LIMIT ?').all(after, limit).map(row => {
+            const job = this.job(row.job) || {};
+            const owner = job.id ? this.ownerName(job) : '';
+            const where = this.whereIs(owner);
+            const failed = this.db.prepare("SELECT name,log,detail FROM phases WHERE job=? AND result<>'passed' ORDER BY id").all(row.job);
+            return { id: row.id, at: row.created_at, kind: row.kind, message: row.message, job: row.job, project: job.project, sha: job.sha,
+                subject: job.subject, status: job.status, error: job.error, attribution: job.attribution, terminal: job.terminal || '', owner,
+                where: where ? { kind: where.kind, address: where.address } : null,
+                told: this.db.prepare('SELECT terminal,status FROM outbox WHERE job=? ORDER BY id').all(row.job)
+                    .map(n => ({ to: n.terminal.startsWith('agent:') ? n.terminal.slice(6) : n.terminal, status: n.status })),
+                tests: [...new Set(failed.flatMap(p => { try { return JSON.parse(p.detail); } catch { return []; } }))].slice(0, 30),
+                logs: failed.map(p => p.log).filter(Boolean) };
+        });
+    }
+    lastEvent() { return this.db.prepare('SELECT MAX(id) AS id FROM events').get().id || 0; }
+
+    // A failure that told nobody (no terminal, no agent named) for UNTOLD_ALERT_MS: one alert event and one log line.
+    alertUntold() {
+        const old = new Date(Date.now() - UNTOLD_ALERT_MS).toISOString();
+        const day = new Date(Date.now() - 24 * 3600e3).toISOString();
+        const untold = this.db.prepare(`SELECT * FROM jobs j WHERE kind='change' AND status='failed' AND finished_at<? AND finished_at>?
+            AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.job=j.id) AND NOT EXISTS (SELECT 1 FROM events e WHERE e.job=j.id AND e.kind='nobody-told')`).all(old, day);
+        for (const job of untold) {
+            const message = `Build manager: ${job.project} ${short(job.sha)} "${job.subject}" failed ${Math.round((Date.now() - Date.parse(job.finished_at)) / 60000)} min ago and nobody was told: the change names no agent and came from no terminal. Details: /builds in Watchpost.`;
+            this.event(job.id, 'nobody-told', message);
+            console.error(`[Build manager] ${message}`);
+        }
+        return untold.length;
     }
 
     retryNotice(id) {

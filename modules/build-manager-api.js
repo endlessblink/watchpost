@@ -22,8 +22,11 @@ function submissionError(req, working = false) {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Submission must be an object';
     if (working) {
-        const fields = new Set(['project', 'agent', 'title', 'plan', 'done']);
-        if (Object.keys(body).some(key => !fields.has(key))) return 'Only project, agent, title, plan and done are accepted';
+        const fields = new Set(['project', 'agent', 'title', 'plan', 'done', 'where']);
+        if (Object.keys(body).some(key => !fields.has(key))) return 'Only project, agent, title, plan, done and where are accepted';
+        // Where the agent runs: { kind: termfleet|claude-app|codex, address } (checked in full by the manager).
+        if (body.where !== undefined && !(body.where && typeof body.where === 'object' && !Array.isArray(body.where) &&
+            Object.keys(body.where).every(key => key === 'kind' || key === 'address'))) return 'where must be {kind, address}';
         if (['project', 'agent'].some(key => typeof body[key] !== 'string') || ['title', 'plan'].some(key => body[key] !== undefined && typeof body[key] !== 'string') ||
             (body.done !== undefined && typeof body.done !== 'boolean')) return 'Project and agent are required; title and plan must be text';
         return null;
@@ -82,13 +85,40 @@ function mountBuildManagerRoutes(app, manager) {
         try { return res.status(202).json(manager.working(req.body)); }
         catch (err) { return res.status(400).json({ error: err.message }); }
     });
-    // A terminal reads its own messages here (its hook, or a person); ack=1 marks them read.
+    // A terminal reads its own messages here (its hook, or a person); ack=1 marks them read. An agent without a
+    // terminal (Claude app session, Codex) reads by its name: ?agent=<the name on its "Agent:" line>.
     app.get('/api/builds/inbox', (req, res) => {
         res.set('Cache-Control', 'no-store');
         try {
-            return res.json({ messages: manager.inbox(req.query.terminal, { ack: req.query.ack === '1' }) });
+            const ack = req.query.ack === '1';
+            if (req.query.agent !== undefined && req.query.terminal === undefined) return res.json({ messages: manager.agentInbox(req.query.agent, { ack }) });
+            return res.json({ messages: manager.inbox(req.query.terminal, { ack }) });
         } catch (err) {
             return res.status(400).json({ error: err.message });
+        }
+    });
+    // Every failed, blocked, stopped or untold run, the moment the manager judges it (the worker writes the shared
+    // queue; this reads it). Long-poll: ?after=<last id seen>&wait=<seconds, 0-55>; answers as soon as there is one.
+    app.get('/api/builds/events', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const after = req.query.after === undefined ? 0 : req.query.after;
+        const wait = req.query.wait === undefined ? 25 : req.query.wait;
+        if (!/^\d{1,12}$/.test(String(after)) || !/^\d{1,2}$/.test(String(wait)) || Number(wait) > 55) {
+            return res.status(400).json({ error: 'after must be an event number and wait 0-55 seconds' });
+        }
+        let gone = false;
+        res.on('close', () => { gone = true; });
+        const until = Date.now() + Number(wait) * 1000;
+        try {
+            while (true) {
+                const events = manager.events({ after: Number(after) });
+                if (events.length || Date.now() >= until || gone) {
+                    return res.json({ events, last: events.length ? events.at(-1).id : Math.max(Number(after), manager.lastEvent()) });
+                }
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
+        } catch (err) {
+            return res.status(500).json({ error: err.message });
         }
     });
     app.get('/builds', (_req, res) => {

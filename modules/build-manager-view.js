@@ -183,6 +183,18 @@ const gitReader = {
     }
 };
 
+// Who the manager told about a run (Noam 12.11: failures "reach nobody"): each name or terminal once, with the time.
+const PLATFORM = { termfleet: 'TermFleet', 'claude-app': 'Claude app', codex: 'Codex' };
+const clock = at => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function toldWhom(attempts, agentName) {
+    const seen = new Map();
+    for (const attempt of attempts) for (const note of attempt.notifications || []) {
+        const to = note.terminal.startsWith('agent:') ? note.terminal.slice(6) : agentName(note.terminal) || note.terminal;
+        if (!seen.has(to)) seen.set(to, note.created_at ? `${to} at ${clock(note.created_at)}` : to);
+    }
+    return seen.size ? [...seen.values()].join(', ') : 'nobody';
+}
+
 function failedChecks(job) {
     return (job.phases || []).filter(phase => phase.result !== 'passed').map(phase => ({ check: phase.name, tests: (phase.detail || []).slice(0, 5), log: phase.log }));
 }
@@ -310,6 +322,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
             item.progress = { share: Math.min(0.96, Math.max(0.03, spent / typical)), minutesLeft: Math.max(0, Math.round((typical - spent) / 60)) };
         }
         if (lead.state === 'broken') {
+            item.told = toldWhom(lead.attempts, tools.agentName);
             item.copy = [
                 `Release problem in ${setting.title || pretty(project.id)} (Watchpost build manager).`,
                 `Work: ${lead.what}`,
@@ -320,6 +333,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
                 ...failed.map(f => `Failing check: ${f.check}${f.tests.length ? ` — ${f.tests.join('; ')}` : ''}${f.log ? `\n  full output: ${f.log}` : ''}`),
                 lead.job.error ? `Manager's note: ${clip(lead.job.error, 300)}` : '',
                 `Suggested: ${told.advice}`,
+                `Told: ${item.told}`,
                 `To run its checks again: ${tools.retryCommand} ${lead.job.id}`
             ].filter(Boolean).join('\n');
         }
@@ -375,6 +389,7 @@ function buildProject(project, jobs, setting, entry, reader, tools) {
     return {
         id: project.id, title: setting.title || pretty(project.id),
         building: (tools.working || []).map(row => ({ key: `working ${row.agent}`, name: row.title, by: row.agent, startedAt: row.started_at,
+            ...(PLATFORM[row.where?.kind] ? { on: PLATFORM[row.where.kind] } : {}),
             items: /^\d+\.\d+$/.test(row.plan || '') ? [row.plan] : [],
             lane: plan ? laneNames[(row.plan || '').split('.')[0]] || '' : '' })),
         role: project.mode === 'release' ? 'Every change here goes live through this page.' : 'Watchpost checks every saved change here. The project still puts changes live by itself.',
