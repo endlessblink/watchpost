@@ -272,6 +272,62 @@ describe('checks after going live (Desk plan 16.6): never block or undo a releas
     });
 });
 
+describe('after-live failures are blamed per test, never on the newest change by default (build watcher 12.11, job 457)', () => {
+    const release = check => {
+        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: 5 };
+        config.projects[0] = { ...config.projects[0], mode: 'release', deploy: [deploy], after: [check] };
+        reopen();
+    };
+    // Red while a file named "broken" is in the released copy, or always when the check itself cannot run.
+    const brokenCheck = { name: 'slow browser', timeoutSeconds: 5, argv: node("if(require('fs').existsSync('broken')){console.log('FAILED again: test_browser');process.exit(1)}") };
+    const alwaysRed = { name: 'slow browser', timeoutSeconds: 5, argv: node("console.log('FAILED again: test_browser');process.exit(1)") };
+    const change = (file, agent) => {
+        writeFileSync(join(repo, file), file); git('add', '-f', '--', file);
+        git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', `add ${file}`, '-m', `Agent: ${agent}`);
+        return git('rev-parse', 'HEAD');
+    };
+    const afterEvents = sha => manager.events().filter(e => e.sha === sha && e.kind.startsWith('after'));
+
+    it('red on every earlier live version too: owner "environment", and the newest change\'s agent is told nothing', async () => {
+        release(alwaysRed);
+        commit("good");
+        const first = change('one', 'Lane 4 builder'); manager.watch(); await drain();
+        const second = change('two', 'Planning brain'); manager.watch(); await drain();
+        expect(manager.live('demo').sha).toBe(second);
+        expect(afterEvents(first).map(e => [e.kind, e.owner])).toEqual([['after:unknown', 'unknown']]);
+        expect(afterEvents(second).map(e => [e.kind, e.owner, e.tests])).toEqual([['after:environment', 'environment', ['test_browser']]]);
+        expect(afterEvents(second)[0].message).toMatch(/not because of this change.*every earlier live version/);
+        expect(manager.agentInbox('Lane 4 builder')).toEqual([]);
+        expect(manager.agentInbox('Planning brain')).toEqual([]);
+    });
+
+    it('red since an earlier single change: that change\'s agent is told once; the newest change\'s agent is not', async () => {
+        release(brokenCheck);
+        commit("good");
+        change('fine', 'Lane 4 builder'); manager.watch(); await drain();
+        const culprit = change('broken', 'Lane 16 builder'); manager.watch(); await drain();
+        const newest = change('later', 'Planning brain'); manager.watch(); await drain();
+        expect(manager.agentInbox('Lane 16 builder')).toHaveLength(1);
+        expect(manager.agentInbox('Lane 16 builder')[0].message).toMatch(/after-live check failed because of it.*test_browser/);
+        expect(manager.agentInbox('Planning brain')).toEqual([]);
+        const [event] = afterEvents(newest);
+        expect(event).toMatchObject({ kind: `after:${culprit.slice(0, 8)}`, culprit, owner: 'Lane 16 builder', tests: ['test_browser'] });
+    });
+
+    it('red in a release that carried several changes: owner "unknown", nobody told', async () => {
+        release(brokenCheck);
+        commit("good");
+        change('fine', 'Lane 4 builder'); manager.watch(); await drain();
+        change('broken', 'Lane 16 builder');
+        const newest = change('later', 'Planning brain'); manager.watch(); await drain();
+        expect(manager.live('demo').sha).toBe(newest);
+        expect(afterEvents(newest).map(e => [e.kind, e.owner])).toEqual([['after:unknown', 'unknown']]);
+        expect(afterEvents(newest)[0].message).toMatch(/one of 2 changes/);
+        expect(manager.agentInbox('Lane 16 builder')).toEqual([]);
+        expect(manager.agentInbox('Planning brain')).toEqual([]);
+    });
+});
+
 describe('event owners are the change that broke it (build watcher 12.11, run 254)', () => {
     it('a run blocked by an earlier change names that change\'s agent as owner, and where that agent runs', async () => {
         manager.working({ project: 'demo', agent: 'Lane 13 builder', title: 'Planner', where: { kind: 'claude-app', address: 'local_b2526564-c4cf-4309-8b3c-09e635a52a73' } });

@@ -160,8 +160,12 @@ verdicts are not reused.
 - `mode: sandbox` may not have `deploy` or `host` checks; `mode: release` must have `deploy`.
 - `after: [checks]` (optional, Desk plan 16.6): checks run on the released copy right after it goes live (same
   shape as other checks; `host: true` only in a release project). They never block or undo a release. A failure is
-  an `after` event and a message to the change's owner; the board's live card shows "After live: red". Changing
-  `after` does not change the policy fingerprint, so nothing is checked again.
+  blamed per test from the after results of earlier live versions: the released change itself (`after` event, its
+  owner told), an earlier single change (`after:<sha>` event, that change's owner told once), or nobody's change
+  (`after:environment` when earlier live versions fail the same tests, `after:unknown` when there is no earlier run
+  or the test went red in a release of several changes; only the watcher sees these). The newest change is never
+  the default. The board's live card shows "After live: red". Changing `after` does not change the policy
+  fingerprint, so nothing is checked again.
 - `host: true` runs a check with the machine's normal environment instead of the private one (release projects
   only; needed when a project's own test runner needs its real tools).
 - `env` on a check adds that project's own settings; `$PRIVATE` stands for the job's private folder. The manager

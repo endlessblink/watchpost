@@ -1026,11 +1026,82 @@ class BuildManager {
             const outcome = await this.command(job, 'after', check, 1, job.snapshot, 'full', check.host === true);
             if (!['passed', 'busy', 'lock_busy'].includes(outcome.result)) failed.push({ name: check.name, result: outcome.result, detail: outcome.detail });
         }
-        if (failed.length) {
-            const what = failed.map(f => `${f.name} (${f.result}${f.detail.length ? `: ${f.detail.slice(0, 8).join(', ')}` : ''})`).join('; ');
-            this.tell(job, 'after', `Build manager: your change ${short(job.sha)} "${job.subject}" is live in ${job.project}, but an after-live check failed: ${what}. The release stays live; nothing was undone. Fix it and save again. Details: /builds in Watchpost.`);
-        }
+        if (failed.length) this.announceAfter(job, project, failed);
         return failed;
+    }
+
+    // Who broke an after-live check, per failing test, from the after-live results of earlier live versions (build
+    // watcher 12.11, job 457: the same tests had failed on every live version since job 310 because the check ran
+    // without a link the Desk needs, yet the newest change's agent was told). Never defaults to the newest change.
+    afterBlame(job, project, check) {
+        const rows = this.db.prepare(`SELECT p.result, p.detail, j.sha FROM phases p JOIN jobs j ON j.id=p.job
+            WHERE j.project=? AND j.id<? AND p.phase='after' AND p.name=? ORDER BY p.id DESC`).all(job.project, job.id, check.name);
+        const seen = new Set();
+        const earlier = rows.filter(row => !seen.has(row.sha) && seen.add(row.sha));
+        const state = (row, test) => {
+            if (['busy', 'lock_busy'].includes(row.result)) return 'unknown';
+            if (row.result === 'passed') return 'pass';
+            let detail = [];
+            try { detail = JSON.parse(row.detail); } catch { /* no names */ }
+            return !test || !detail.length || detail.includes(test) ? 'fail' : 'pass';
+        };
+        const groups = new Map();
+        for (const test of check.detail.length ? check.detail : [null]) {
+            let firstRed = job.sha, good = null, compared = false;
+            for (const row of earlier) {
+                const verdict = state(row, test);
+                if (verdict === 'unknown') continue;
+                compared = true;
+                if (verdict === 'pass') { good = row.sha; break; }
+                firstRed = row.sha;
+            }
+            let group;
+            if (!compared) group = { key: 'unknown', owner: 'unknown', why: 'no earlier live version ran this check' };
+            else if (!good) group = { key: 'environment', owner: 'environment', why: 'it fails on every earlier live version too' };
+            else {
+                const suspects = git(project.repo, 'rev-list', '--first-parent', `${good}..${firstRed}`).split('\n').filter(Boolean);
+                group = suspects.length === 1 ? { key: firstRed, culprit: firstRed }
+                    : { key: 'unknown', owner: 'unknown', why: `it went red in one of ${suspects.length} changes released together` };
+            }
+            if (!groups.has(group.key)) groups.set(group.key, { ...group, tests: [] });
+            if (test) groups.get(group.key).tests.push(test);
+        }
+        return [...groups.values()];
+    }
+
+    announceAfter(job, project, failed) {
+        const groups = new Map();
+        for (const check of failed) {
+            for (const g of this.afterBlame(job, project, check)) {
+                if (!groups.has(g.key)) groups.set(g.key, { ...g, tests: [], checks: [] });
+                groups.get(g.key).tests.push(...g.tests);
+                groups.get(g.key).checks.push(`${check.name} (${check.result})`);
+            }
+        }
+        const live = `The release stays live; nothing was undone.`;
+        const list = g => `${g.checks.join('; ')}${g.tests.length ? `: ${g.tests.slice(0, 8).join(', ')}${g.tests.length > 8 ? ` +${g.tests.length - 8} more` : ''}` : ''}`;
+        for (const g of groups.values()) {
+            if (g.culprit === job.sha) {
+                this.tell(job, 'after', `Build manager: your change ${short(job.sha)} "${job.subject}" is live in ${job.project}, but an after-live check failed because of it: ${list(g)}. ${live} Fix it and save again. Details: /builds in Watchpost.`);
+            } else if (g.culprit) {
+                const culpritJob = this.latestChange(job.project, g.culprit, job.policy);
+                const owner = culpritJob ? this.ownerName(culpritJob) : '';
+                const subject = culpritJob?.subject || git(project.repo, 'log', '-1', '--format=%s', g.culprit).slice(0, 120);
+                this.event(job.id, `after:${short(g.culprit)}`, `Build manager: ${job.project} ${short(job.sha)} is live; an after-live check is red since ${short(g.culprit)} "${subject}"${owner ? ` (${owner})` : ''}, not because of this change: ${list(g)}. ${live}`,
+                    { culprit: g.culprit, tests: g.tests });
+                const address = culpritJob ? this.address(culpritJob) : owner ? `agent:${owner}` : '';
+                const kind = `after-culprit:${short(g.culprit)}`;
+                const told = (culpritJob && this.db.prepare("SELECT 1 FROM outbox WHERE job=? AND kind='after'").get(culpritJob.id)) ||
+                    this.db.prepare('SELECT 1 FROM outbox WHERE terminal=? AND kind=?').get(address, kind);
+                if (address && !told) {
+                    this.post(job.id, address, kind, `Build manager: your change ${short(g.culprit)} "${subject}" broke an after-live check in ${job.project}: ${list(g)}. It is red on every live version since. ${live} Fix it and save again. Details: /builds in Watchpost.`);
+                }
+            } else {
+                // Nobody's change: the build watcher sees the event; no agent is told.
+                this.event(job.id, `after:${g.key}`, `Build manager: ${job.project} ${short(job.sha)} is live; an after-live check is red, and not because of this change (${g.why}): ${list(g)}. ${live} Owner: ${g.owner}.`,
+                    { owner: g.owner, tests: g.tests });
+            }
+        }
     }
 
     // The plan follows the releases by itself (Desk promise P-0145, Noam 10.11: "prefer you tell the watchpost agent
@@ -1164,7 +1235,7 @@ class BuildManager {
             let detail = null;
             try { detail = row.detail ? JSON.parse(row.detail) : null; } catch { /* plain event */ }
             const blamed = detail?.culprit ? this.latestChange(job.project, detail.culprit, job.policy) || { project: job.project, sha: detail.culprit, agent: '' } : null;
-            const owner = blamed ? this.ownerName(blamed) : job.id ? this.failureOwner(job) : '';
+            const owner = detail?.owner || (blamed ? this.ownerName(blamed) : job.id ? this.failureOwner(job) : '');
             const where = this.whereIs(owner);
             // A Claude app session has no push: the build watcher forwards the event to it.
             const via = to => this.whereIs(to)?.kind === 'claude-app' ? 'watcher' : null;
