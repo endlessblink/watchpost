@@ -1032,17 +1032,31 @@ class BuildManager {
 
     // What the build watcher waits on: every failed, blocked, stopped or untold run, with its owner, where that owner
     // runs, who was told, the failing tests and the full logs.
+    // The owner of a failure is the agent of the change that broke it, not of the newest change it happened to stop
+    // (12.11, run 254: blocked by an earlier change, yet the newest change's agent was named). While the manager is
+    // still narrowing it down, nobody is named yet.
+    culpritOf(job) { return (/^broken earlier by ([0-9a-f]{40})/.exec(job.attribution || '') || [])[1] || null; }
+    failureOwner(job) {
+        if (/^one of \d+ changes/.test(job.attribution || '')) return 'unknown, searching';
+        const culprit = this.culpritOf(job);
+        if (!culprit) return this.ownerName(job);
+        return this.ownerName(this.latestChange(job.project, culprit, job.policy) || { project: job.project, sha: culprit, agent: '' });
+    }
     events({ after = 0, limit = 50 } = {}) {
         return this.db.prepare('SELECT * FROM events WHERE id>? ORDER BY id LIMIT ?').all(after, limit).map(row => {
             const job = this.job(row.job) || {};
-            const owner = job.id ? this.ownerName(job) : '';
+            const owner = job.id ? this.failureOwner(job) : '';
             const where = this.whereIs(owner);
+            // A Claude app session has no push: the build watcher forwards the event to it.
+            const via = to => this.whereIs(to)?.kind === 'claude-app' ? 'watcher' : null;
             const failed = this.db.prepare("SELECT name,log,detail FROM phases WHERE job=? AND result<>'passed' ORDER BY id").all(row.job);
             return { id: row.id, at: row.created_at, kind: row.kind, message: row.message, job: row.job, project: job.project, sha: job.sha,
                 subject: job.subject, status: job.status, error: job.error, attribution: job.attribution, terminal: job.terminal || '', owner,
+                changeOwner: job.id ? this.ownerName(job) : '', culprit: job.id ? this.culpritOf(job) : null,
                 where: where ? { kind: where.kind, address: where.address } : null,
                 told: this.db.prepare('SELECT terminal,status FROM outbox WHERE job=? ORDER BY id').all(row.job)
-                    .map(n => ({ to: n.terminal.startsWith('agent:') ? n.terminal.slice(6) : n.terminal, status: n.status })),
+                    .map(n => { const to = n.terminal.startsWith('agent:') ? n.terminal.slice(6) : n.terminal;
+                        return { to, status: n.status === 'inbox' && via(to) ? 'watcher' : n.status }; }),
                 tests: [...new Set(failed.flatMap(p => { try { return JSON.parse(p.detail); } catch { return []; } }))].slice(0, 30),
                 logs: failed.map(p => p.log).filter(Boolean) };
         });
@@ -1056,7 +1070,13 @@ class BuildManager {
         const untold = this.db.prepare(`SELECT * FROM jobs j WHERE kind='change' AND status='failed' AND finished_at<? AND finished_at>?
             AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.job=j.id) AND NOT EXISTS (SELECT 1 FROM events e WHERE e.job=j.id AND e.kind='nobody-told')`).all(old, day);
         for (const job of untold) {
-            const message = `Build manager: ${job.project} ${short(job.sha)} "${job.subject}" failed ${Math.round((Date.now() - Date.parse(job.finished_at)) / 60000)} min ago and nobody was told: the change names no agent and came from no terminal. Details: /builds in Watchpost.`;
+            const minutes = Math.round((Date.now() - Date.parse(job.finished_at)) / 60000);
+            // Judged before anyone could be told (older manager code): its owner is told now, late.
+            if (this.address(job)) {
+                this.tell(job, 'result', `Build manager: your change ${short(job.sha)} "${job.subject}" in ${job.project} failed ${minutes} min ago (told late). ${job.error}. Who broke it: ${job.attribution}. Details: /builds in Watchpost.`);
+                continue;
+            }
+            const message = `Build manager: ${job.project} ${short(job.sha)} "${job.subject}" failed ${minutes} min ago and nobody was told: the change names no agent and came from no terminal. Details: /builds in Watchpost.`;
             this.event(job.id, 'nobody-told', message);
             console.error(`[Build manager] ${message}`);
         }

@@ -82,7 +82,7 @@ describe('end to end: a failed change seen from git, with no terminal, reaches t
         expect(got.events[0]).toMatchObject({ project: 'demo', sha: bad, kind: 'result', owner: OWNER, where: { kind: 'claude-app', address: SESSION } });
         expect(got.events[0].error).toMatch(/value check/);
         expect(got.events[0].tests).toContain('tests/test_value.py::test_good');
-        expect(got.events[0].told).toEqual([{ to: OWNER, status: 'inbox' }]);
+        expect(got.events[0].told).toEqual([{ to: OWNER, status: 'watcher' }]);     // a Claude app session: the watcher forwards it
         expect(got.events[0].logs.length).toBeGreaterThan(0);
         // The agent reads its own inbox by name.
         const inbox = await (await fetch(`${base}/api/builds/inbox?agent=${encodeURIComponent(OWNER)}`)).json();
@@ -245,7 +245,7 @@ describe('checks after going live (Desk plan 16.6): never block or undo a releas
         expect(told).toHaveLength(1);
         expect(told[0].message).toMatch(/is live.*after-live check.*live smoke.*test_ping/);
         const [event] = manager.events().filter(e => e.kind === 'after');
-        expect(event).toMatchObject({ sha: odd, owner: OWNER, where: { kind: 'claude-app', address: SESSION }, told: [{ to: OWNER, status: 'inbox' }] });
+        expect(event).toMatchObject({ sha: odd, owner: OWNER, where: { kind: 'claude-app', address: SESSION }, told: [{ to: OWNER, status: 'watcher' }] });
         expect(event.tests).toContain('tests/test_live.py::test_ping');
         const card = buildView({ status: manager.status(), projects: manager.projects }).projects[0].rest.find(w => w.id === odd.slice(0, 8));
         expect(card.state).toBe('live');
@@ -269,5 +269,40 @@ describe('checks after going live (Desk plan 16.6): never block or undo a releas
     it('refuses an after-check that would touch the real machine in a sandbox project', () => {
         config.projects[0].after = [{ ...liveCheck, host: true }];
         expect(() => reopen()).toThrow('Invalid project configuration');
+    });
+});
+
+describe('event owners are the change that broke it (build watcher 12.11, run 254)', () => {
+    it('a run blocked by an earlier change names that change\'s agent as owner, and where that agent runs', async () => {
+        manager.working({ project: 'demo', agent: 'Lane 13 builder', title: 'Planner', where: { kind: 'claude-app', address: 'local_b2526564-c4cf-4309-8b3c-09e635a52a73' } });
+        commit('good'); manager.watch(); await drain();
+        const culprit = commit('bad', 'Agent: Lane 13 builder'); manager.submit({ project: 'demo', sha: culprit });
+        const later = commit('bad', `Agent: ${OWNER}`); manager.submit({ project: 'demo', sha: later });
+        await drain();
+        const blocked = manager.events().find(e => e.sha === later);
+        expect(blocked).toMatchObject({ owner: 'Lane 13 builder', changeOwner: OWNER, culprit, where: { kind: 'claude-app', address: 'local_b2526564-c4cf-4309-8b3c-09e635a52a73' } });
+        expect(manager.events().find(e => e.sha === culprit).owner).toBe('Lane 13 builder');
+    });
+
+    it('while the breaking change is still being narrowed down the owner is "unknown, searching"', async () => {
+        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: 5 }]; reopen();
+        commit('good'); manager.watch(); await drain();
+        for (const [value, who] of [['x', 'A'], ['bad', 'B'], ['bad', 'C'], ['bad', 'D']]) manager.submit({ project: 'demo', sha: commit(value, `Agent: ${who}`) });
+        for (let i = 0; i < 4; i++) await manager.quickStep();
+        await manager.fullStep();
+        const [event] = manager.events();
+        expect(event.attribution).toMatch(/^one of 4 changes/);
+        expect(event).toMatchObject({ owner: 'unknown, searching', changeOwner: 'D', where: null });
+    });
+
+    it('a failure judged before anyone could be told (older code) is sent to its owner late, not only as "nobody told"', async () => {
+        manager.working({ project: 'demo', agent: OWNER, title: 'Value card', where: { kind: 'claude-app', address: SESSION } });
+        commit('good'); manager.watch(); await drain();
+        const bad = commit('bad', `Agent: ${OWNER}`); manager.watch(); await drain();
+        manager.db.prepare('DELETE FROM outbox').run(); manager.db.prepare('DELETE FROM events').run();
+        manager.db.prepare("UPDATE jobs SET finished_at=? WHERE status='failed'").run(new Date(Date.now() - 6 * 60000).toISOString());
+        await manager.notify();
+        expect(manager.agentInbox(OWNER)).toHaveLength(1);
+        expect(manager.events().map(e => [e.kind, e.sha, e.told])).toEqual([['result', bad, [{ to: OWNER, status: 'watcher' }]]]);
     });
 });
