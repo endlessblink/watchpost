@@ -20,6 +20,21 @@ function sync(markdown) {
   return engine.getTasks();
 }
 describe('reviewed task status parsing', () => {
+  it.each([['Working', 'in_progress'], ['Verifying', 'review'], ['Done', 'done'], ['Planned', 'planned'], ['Open', 'planned']])('maps project-plan state %s into its real database column', (status, expected) => {
+    const table = `| ID | Lane | Task | Status | Priority | Dependencies | Source |\n|---|---|---|---|---|---|---|\n| S2-129 | Slice 2 | Checked task | ${status} | P1 | - | S2.129 |`;
+    expect(sync(table)[0].status).toBe(expected);
+  });
+  it('updates the same database row immediately through verification, done and reopening', () => {
+    const table = status => `| ID | Lane | Task | Status | Priority | Dependencies | Source |\n|---|---|---|---|---|---|---|\n| S2-129 | Slice 2 | Checked task | ${status} | P1 | - | S2.129 |`;
+    sync(table('Planned'));
+    for (const [status, expected] of [['Working', 'in_progress'], ['Verifying', 'review'], ['Done', 'done'], ['Open', 'planned'], ['Working', 'in_progress']]) {
+      const file = path.join(dir, 'MASTER_PLAN.md');
+      fs.writeFileSync(file, table(status)); engine.syncFromMarkdown(file);
+      expect(engine.getTasks()).toHaveLength(1);
+      expect(engine.getTasks()[0].status).toBe(expected);
+      expect(engine.getTasks().filter(task => task.status === 'planned')).toHaveLength(expected === 'planned' ? 1 : 0);
+    }
+  });
   it.each(['✅ **DONE** (2026-05-09)', 'DONE (verified present in dashboard 2026-10-05)', 'DONE 2026-10-16 — live checks passed'])('recognizes explicit completed status %s', (status) => {
     expect(sync(`| TASK-001 | Delivered work | P1 | ${status} | - |`)[0].status).toBe('done');
   });
