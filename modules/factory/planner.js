@@ -67,6 +67,12 @@ function vetShape(plan, { words }) {
             else if (!hidden.some(h => h && runs(d.run, h.path))) p.push(`${where}: check "${d.name}" must run one of the task's own test files, so it can be kept away from the builder`);
         }
         for (const h of hidden) if (!h || typeof h.path !== 'string' || typeof h.content !== 'string' || !h.content.trim()) p.push(`${where}: each test file needs a path and content`);
+        // Something Noam sees on a screen is proven in a browser, not only by server tests: a screen task lists the
+        // scenarios the tester walks in a headless browser (7.12.2026 Desk pilot: the judge refused a server-only plan
+        // for a chat-window bug twice, and the planner then made a task that only added a test and named no files).
+        if (t.kind === 'screen' && !(Array.isArray(t.scenarios) && t.scenarios.some(s => String(typeof s === 'string' ? s : s?.text || '').trim()))) {
+            p.push(`${where}: a screen task lists the "scenarios" a person would do on the page (the factory's tester walks them in a browser)`);
+        }
     }
     return p;
 }
@@ -125,6 +131,7 @@ const FORMAT = `Write the plan as JSON to the file named by FACTORY_PLAN_FILE, n
 {"findings":[{"id":"F1","cause":"root cause in one sentence","evidence":["log line, commit, file:line or report"]}],
  "tasks":[{"key":"short-id","title":"at most 80 characters","serves":"exact words from the request, or F1",
    "touches":["files it changes"],"after":["keys of tasks it needs first"],"kind":"code|screen|risky",
+   "scenarios":["for a screen task: what a person does on the page and sees, one step list per scenario"],
    "hidden":[{"path":"tests/the-check.test.js","content":"a test that FAILS on today's code and passes once the task is done"}],
    "done":[{"name":"what it proves","run":"the command that runs that test file"}],"guard":false}],
  "assumptions":["anything you decided on your own, e.g. a missing tool and what you used instead"],
@@ -132,6 +139,10 @@ const FORMAT = `Write the plan as JSON to the file named by FACTORY_PLAN_FILE, n
 Rules the factory enforces (a plan that breaks one is sent back): every task quotes the request or names a finding;
 every check runs the task's own test file and must fail on today's code (set "guard": true only for a check that
 protects something already working, and then it must pass); at most ${LIMITS.tasks} tasks; a small fix is one task.
+If Noam describes something he sees or does on a screen (a page, a chat window, a button, a message that appears),
+the task that fixes it has "kind": "screen" and lists "scenarios": what a person does on the page and what they must
+see. The factory's tester writes and runs a headless-browser walk of each scenario, in addition to your hidden tests,
+so cover the page through scenarios. Never make a task that only adds tests: the checks belong to the task they prove.
 If the request cannot be turned into checkable tasks, write {"unclear":"why"} instead. Do not change any project file.`;
 
 // The whole step: plan, vet, maybe re-plan, then write tasks and contracts. Returns { result, ids?, reasons? }.
@@ -184,7 +195,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.rmSync(answer, { force: true });
             // The plan itself goes into the brief: told only where the file is, a judge may read the project's own
             // tests instead (11.11.2026 real trial: Codex judged the repo's old test, not the planned checks).
-            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}". The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for?\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
+            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}". The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for? A task with "kind":"screen" is also walked in a headless browser by the factory's tester, one walk per listed scenario, so judge its scenarios as the page-level checks.\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             const j = runAgent(judge, { prompt: jp, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_ANSWER: answer, FACTORY_ROLE: 'plan-judge' } });
             if (j.refused) {
                 store.ask(project, ideaId, 'signin', `${ideaId || project}: the plan judge (${judge.name}) was not started: ${j.refused}. Sign the CLI in, then plan again.`, { safety: true });
