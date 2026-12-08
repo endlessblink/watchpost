@@ -191,3 +191,29 @@ TASK-3 spend recorded so far: $2.13 of the $5 cap (attempt 5 recorded none).
 - To release this fix later, two things are needed:
   - the factory must run the gate against Noam's real model setting (or the gate is run on the release path only, as release.sh already does);
   - a fresh approval to try again.
+
+## Evening 8.12: gate quirk fixed, checks extended after Noam hit the bug live, attempt 7 passed everything, release blocked by the line it was built on
+
+- **Gate refusal (attempt 6) was a factory copy problem.** The Desk gate picks 12 rotated cases by the git date each recording was last committed. The factory's check copy was a one-commit archive, so every recording looked new and non-measurement cases were picked. Fixed: the check copy is now a local clone with real history (ccc73a4). On the fixed copy the gate says "no case is touched" (reproduced both ways).
+- **Recheck rule** (157aac1): with Noam's approval and a stated factory fix, a full-check refusal may be rechecked; every check runs again.
+- **Another session's Desk release (f25be60) ran 4 times, 21:14–21:39, and refused heavy checks beside it.** The factory now waits it out, both in the release-check runner (cc63028) and in the hidden checks (9b3e1c7). That release never went live: its keep check failed twice and two checks timed out.
+- **Noam, live (19:35Z):** a message stood twice, was answered twice, and earlier sent words were back in the box. The TASK-3 hidden check now also covers four cases:
+  - D: the answer to a send is lost;
+  - E: the same send arrives twice;
+  - F: send is pressed twice;
+  - G: two devices.
+- **Fail-first on attempt 6:** D refills the box; E keeps the message 2 times; G refills the other device's box.
+- **Attempt 7** (3bdb0e4 on f97a30e): every send has its own id, the Desk keeps and answers an id once, the page asks before putting words back, and another device drops sent words. The factory recorded:
+  - the hidden check passed (all cases A–G);
+  - the full Desk release list passed, with the ring check 3 times;
+  - the browser walk failed on the base and passed 3 of 3;
+  - the tester and the judge said yes;
+  - the change was joined as 06d7cfc.
+- **Release refused before anything changed (live stays acc0d5a).** The pilot line forks from 656613f, not from the live acc0d5a: live is on a separate branch with 20 newer commits. Putting the change on live conflicts in web/app.js. Releasing code that the factory never checked on live's line would be wrong, so I stopped.
+- **Prepared, not built:**
+  - the pilot copy is now on `factory/pilot-live` = acc0d5a + the factory settings commits only;
+  - TASK-3 is reopened with the lesson to port attempt 7 onto that line, resolving the web/app.js conflicts, and to run every check again.
+- **Blocker:** today's Desk factory spend is $6.45 by the CLIs' estimate, over the $5 daily cap; TASK-3 total is $3.81 of $5. Attempt 8 needs Noam's OK to go over today's cap, or it can wait for the next day.
+- `release-desk.sh` (84814e0, 143ec4f) releases any joined task as one commit on live, after its hidden checks pass again: `FACTORY_TASK=TASK-3 bash scripts/release-desk.sh <approval id>`.
+- `factory/desk-onboarding`: commit 9c4db12 (settings as on the pilot); `watchpost-factory check` says READY.
+- I did not create `wip/projects-20261208-2114`. It was made at 21:14:22 by the session that released f25be60, and holds 4a4b023 (the projects part).
