@@ -54,14 +54,18 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
 function freshCopy(repo, sha, dir) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    const archive = spawnSync('git', ['archive', '--format=tar', sha], { cwd: repo, maxBuffer: 1024 * 1024 * 1024 });
-    if (archive.status !== 0) throw new Error(`cannot copy ${sha}: ${archive.stderr}`);
-    const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
-    if (untar.status !== 0) throw new Error(`cannot unpack ${sha}`);
-    // Some project checks need git (e.g. listing files): a one-commit history of the same content.
-    spawnSync('git', ['init', '-q'], { cwd: dir });
-    spawnSync('git', ['add', '-A'], { cwd: dir });
-    spawnSync('git', ['-c', 'user.name=checker', '-c', 'user.email=checker@factory', 'commit', '-qm', `copy of ${sha}`], { cwd: dir });
+    // A local clone at exactly that commit, with its real history: some project checks read git history (8.12.2026: the Desk
+    // gate picks cases by the date each recording was last committed; a one-commit copy made every recording look new
+    // and the gate refused a change that touched nothing it reads). Only committed files; no remote, so nothing goes back.
+    const clone = spawnSync('git', ['clone', '-q', '--no-checkout', repo, dir], { encoding: 'utf8' });
+    if (clone.status !== 0) throw new Error(`cannot copy ${sha}: ${clone.stderr}`);
+    if (spawnSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: dir }).status !== 0) {
+        const fetch = spawnSync('git', ['fetch', '-q', repo, sha], { cwd: dir, encoding: 'utf8' });
+        if (fetch.status !== 0) throw new Error(`cannot copy ${sha}: ${fetch.stderr}`);
+    }
+    const co = spawnSync('git', ['checkout', '-q', '--detach', sha], { cwd: dir, encoding: 'utf8' });
+    if (co.status !== 0) throw new Error(`cannot check out ${sha}: ${co.stderr}`);
+    spawnSync('git', ['remote', 'remove', 'origin'], { cwd: dir });
     return dir;
 }
 
