@@ -103,7 +103,8 @@ function copyAt(repo, base, dir) {
 }
 
 // Rule 3. Runs each task's checks on today's code. Returns reasons (empty = every check behaves as it must).
-function failFirst(repo, base, tasks, { dir, setup = '', env = {} }) {
+const REFUSED = /^\s*REFUSED\b/m;
+function failFirst(repo, base, tasks, { dir, setup = '', env = {}, refusedTries = 20, refusedWaitSeconds = 30 }) {
     const p = [];
     const results = [];
     for (const t of tasks) {
@@ -115,12 +116,22 @@ function failFirst(repo, base, tasks, { dir, setup = '', env = {} }) {
         }
         for (const d of t.done || []) {
             const line = Array.isArray(d.run) ? d.run.map(a => `'${String(a).replace(/'/g, "'\\''")}'`).join(' ') : d.run;
-            const r = spawnSync('/bin/bash', ['-c', setup ? `( ${setup} ) && ( ${line} )` : line], { cwd: copy, encoding: 'utf8', timeout: LIMITS.checkSeconds * 1000,
-                maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
+            // A project's own runner may refuse to run now (8.12.2026 Desk pilot run 2: "REFUSED: the release of ...
+            // runs", exit 3, was counted as the check failing on today's code). A refusal proves nothing: wait and
+            // run again; still refused after the wait, the check cannot run.
+            let r, refused;
+            for (let i = 0; ; i++) {
+                r = spawnSync('/bin/bash', ['-c', setup ? `( ${setup} ) && ( ${line} )` : line], { cwd: copy, encoding: 'utf8', timeout: LIMITS.checkSeconds * 1000,
+                    maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
+                refused = r.status !== 0 && REFUSED.test(`${r.stdout || ''}${r.stderr || ''}`);
+                if (!refused || i >= refusedTries) break;
+                spawnSync('sleep', [String(refusedWaitSeconds)]);
+            }
             const out = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-6).join(' / ').slice(0, 300);
             const exit = r.error?.code === 'ETIMEDOUT' ? 'timeout' : r.status;
-            results.push({ task: t.key, check: d.name, guard: !!t.guard, exit, out });
-            if (exit === 'timeout') p.push(`task "${t.key}": check "${d.name}" did not finish in ${LIMITS.checkSeconds} s on today's code`);
+            results.push({ task: t.key, check: d.name, guard: !!t.guard, exit, out, ...(refused ? { refused: true } : {}) });
+            if (refused) p.push(`task "${t.key}": check "${d.name}" was refused by the project's runner, so it proved nothing (${out})`);
+            else if (exit === 'timeout') p.push(`task "${t.key}": check "${d.name}" did not finish in ${LIMITS.checkSeconds} s on today's code`);
             else if (exit === 126 || exit === 127) p.push(`task "${t.key}": check "${d.name}" cannot run (${out})`);
             else if (t.guard && exit !== 0) p.push(`task "${t.key}": guard check "${d.name}" fails on today's code, so it is not a guard (${out})`);
             else if (!t.guard && exit === 0) p.push(`task "${t.key}": check "${d.name}" already passes on today's code, so it cannot prove the fix`);

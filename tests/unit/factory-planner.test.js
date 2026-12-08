@@ -87,6 +87,17 @@ describe('plan rules', () => {
         expect(store.db.prepare("SELECT COUNT(*) n FROM events WHERE kind='plan-reused'").get().n).toBe(1);
         store.close();
     });
+    it('a check the project refuses to run proves nothing; it is run again, and still refused is a reason (8.12.2026)', () => {
+        const flag = path.join(root, 'busy');
+        fs.writeFileSync(flag, '');
+        const busy = task({ done: [{ name: 'sum', run: `if [ -e ${flag} ]; then rm ${flag}; echo "REFUSED: a release runs"; exit 3; fi; node --test tests/plan/add.test.js` }] });
+        const once = failFirst(repo, 'HEAD', [busy], { dir: path.join(root, 'ff'), refusedTries: 2, refusedWaitSeconds: 0 });
+        expect(once.reasons).toEqual([]);
+        expect(once.results[0].refused).toBeUndefined();
+        const always = task({ done: [{ name: 'sum', run: 'echo "REFUSED: a release runs" tests/plan/add.test.js; exit 3' }] });
+        const r = failFirst(repo, 'HEAD', [always], { dir: path.join(root, 'ff'), refusedTries: 1, refusedWaitSeconds: 0 });
+        expect(r.reasons[0]).toMatch(/refused by the project's runner/);
+    });
     it('never accepts a plan without a second opinion from a different agent', () => {
         const store = new Store(path.join(root, 'home'));
         const s = normalize({ version: 1, name: 'p', plan: 'MASTER_PLAN.md', check: { quick: 'true', full: 'true' }, planner: { name: 'a', argv: ['true'] } });
