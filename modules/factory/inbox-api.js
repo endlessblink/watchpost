@@ -10,7 +10,7 @@ const { Inbox, InboxError, whoIs, codeVersion } = require('./inbox');
 
 const HOW = path.resolve(__dirname, '../../docs/factory-inbox.md');
 
-function mountInboxRoutes(app, { hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
+function mountInboxRoutes(app, { tapSecret = () => process.env.WATCHPOST_TERMFLEET_TAP_SECRET || '', hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
     const dir = factoryHome(home);
     const withInbox = fn => (req, res) => {
         const who = whoIs(dir, String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim());
@@ -81,6 +81,19 @@ function mountInboxRoutes(app, { hubVersion = () => codeVersion(), home, inbox: 
     app.post('/api/factory/inbox/:id/cancel', express_json, withInbox((inbox, who, req) => {
         mine(inbox.get(req.params.id), who);
         return inbox.cancel(req.params.id, `cancelled by ${who.name}${req.body?.why ? ': ' + req.body.why : ''}`);
+    }));
+
+    // Noam's one-time approvals (approvals.js). mint: a TermFleet-signed tap, relayed by the runner; consume: the factory
+    // uses one, once. Secret for the tap signature: $WATCHPOST_TERMFLEET_TAP_SECRET (unset = approvals off, all refused).
+    const { Approvals } = require('./approvals');
+    const approvalsRoute = fn => withInbox((inbox, who, req) => { runnerOnly(who); return fn(new Approvals(inbox.store), who, req); });
+    app.post('/api/factory/approvals/mint', express_json, approvalsRoute((ap, _who, req) => {
+        try { return ap.mint(tapSecret(), req.body || {}); } catch (e) { throw new InboxError(e.code || 500, e.message); }
+    }));
+    app.post('/api/factory/approvals/consume', express_json, approvalsRoute((ap, who, req) => {
+        const out = ap.consume(req.body || {}, who.name);
+        if (!out.ok) throw new InboxError(409, out.reason);
+        return out;
     }));
 
     if (watch) {
