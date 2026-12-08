@@ -65,6 +65,18 @@ describe('work contract', () => {
         expect(found).toContain('added protected tests/new.test.js');
     });
 
+    it('the owner\'s own later commit to a protected file, before the run started, is not the builder\'s (8.12.2026)', () => {
+        const c = make();
+        write('run-checks.sh', 'exit 0 # owner tuned the settings\n');
+        const runStart = commit('owner settings');
+        write('src/app.js', 'let answer = 42;\n');
+        const head = commit('work');
+        expect(contract.tampering(c, repo, head)).toContain('edited protected run-checks.sh');  // against the plan-time base
+        expect(contract.tampering(c, repo, head, runStart)).toEqual([]);
+        write('run-checks.sh', 'exit 0 # always green\n');
+        expect(contract.tampering(c, repo, commit('cheat'), runStart)).toEqual(['edited protected run-checks.sh']);
+    });
+
     it('writing where a hidden check goes is tampering', () => {
         const c = make();
         write('hidden/check.sh', 'exit 0\n');

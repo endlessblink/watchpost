@@ -85,18 +85,26 @@ function changedFiles(repo, base, head) {
     });
 }
 
-// Every way the builder's result breaks the contract's protection. Empty = clean.
-function tampering(contract, repo, head) {
+// Every way the builder's result breaks the contract's protection. Empty = clean. `base` is where the run started:
+// a run starts from the newest private line, which may hold the owner's own later commits to protected files
+// (8.12.2026 Desk: his factory-settings commits on the pilot branch read as the builder's edits); those are not the
+// builder's, so the diff and the fingerprint are taken from the run's own start.
+function tampering(contract, repo, head, base = contract.base) {
     const found = [];
-    for (const c of changedFiles(repo, contract.base, head)) {
+    for (const c of changedFiles(repo, base, head)) {
         if (contract.protected.some(p => covers(p, c.file))) found.push(`${c.how} protected ${c.file}`);
         else if (contract.hidden.includes(c.file)) found.push(`${c.how} ${c.file}, where a hidden check goes`);
     }
     // Second line of defence: protected files whose content differs from the fingerprint (whatever the diff said).
-    const listed = git(repo, 'ls-tree', '-r', head, '--', ...contract.protected.map(p => p.replace(/\/$/, ''))).split('\n').filter(Boolean);
-    const at = {};
-    for (const line of listed) { const [meta, file] = line.split('\t'); at[file] = meta.split(' ')[2]; }
-    for (const [file, hash] of Object.entries(contract.hashes)) {
+    const fingerprint = commit => {
+        const at = {};
+        const listed = git(repo, 'ls-tree', '-r', commit, '--', ...contract.protected.map(p => p.replace(/\/$/, ''))).split('\n').filter(Boolean);
+        for (const line of listed) { const [meta, file] = line.split('\t'); at[file] = meta.split(' ')[2]; }
+        return at;
+    };
+    const at = fingerprint(head);
+    const expected = base === contract.base ? contract.hashes : fingerprint(base);
+    for (const [file, hash] of Object.entries(expected)) {
         const msg = at[file] === undefined ? `deleted protected ${file}` : at[file] !== hash ? `edited protected ${file}` : null;
         if (msg && !found.includes(msg)) found.push(msg);
     }

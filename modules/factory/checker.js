@@ -99,7 +99,7 @@ class Checker {
         };
         const runBase = run.base || contract.base;
         if (!run.head || run.head === runBase) { reasons.push('the builder said done but saved no change'); return reject(); }
-        const tamper = tampering(contract, this.repo, run.head);
+        const tamper = tampering(contract, this.repo, run.head, runBase);
         if (tamper.length) { reasons.push(...tamper.map(t => `tampering: ${t}`)); return reject(); }
         // The router runs again on the files actually changed: the kind can only get stricter.
         const roles = require('./roles');
@@ -197,6 +197,7 @@ class Checker {
     // Join checked changes to the main line one at a time; the joined result is checked again (it must pass on
     // top of everything joined before it). Returns the new main-line commit or null.
     join(runId) {
+        require('./review-gate').requireManualReview(this);
         const run = this.db().prepare('SELECT * FROM runs WHERE id=?').get(runId);
         if (!run || run.status !== 'checked') throw new Error(`run ${runId} is not checked`);
         const v = this.db().prepare('SELECT * FROM verdicts WHERE run=? ORDER BY id DESC LIMIT 1').get(run.id);
