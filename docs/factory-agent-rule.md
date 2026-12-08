@@ -24,3 +24,15 @@ registers), do not start building it yourself. Hand it to the factory and tell h
   the same call with `"doing":"self","stall_minutes":240`, send `/REQ-n/heartbeat {"note":...}` each time you act,
   and `/REQ-n/finish {"status":"done","result":...}` when it ends. If you go quiet past the limit, the factory takes it.
 - Not registered: a question, research, or writing that changes no project.
+
+## Where Watchpost is (one name, never a hard-coded address)
+
+Use `$WATCHPOST_URL` for every Watchpost call (tasks, board, status) and `$WATCHPOST_FACTORY_URL` for the factory
+inbox. Never write `localhost:6010` or a server address into your own notes or scripts.
+
+- Today `WATCHPOST_URL` is the Watchpost on Noam's PC (`http://localhost:6010` on the PC itself,
+  `https://endlessblink.tail07658e.ts.net:6010` from his other devices over Tailscale).
+- When Watchpost moves to the VPS, only that one value changes (in `~/.config/watchpost/agent.env` on each machine,
+  or the address behind the name). No agent needs to be told; nothing else changes for you.
+- If `WATCHPOST_URL` is not set, use `http://localhost:6010` on the PC and say so once.
+
