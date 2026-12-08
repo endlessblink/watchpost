@@ -14,6 +14,7 @@ const { releaseAndWatch } = require('./release');
 
 class Factory {
     constructor({ store, project, repo, settings, builder, checker, release = 'none', buildManagerUrl = 'http://127.0.0.1:6010', backoffSeconds }) {
+        require('./review-gate').requireManualReview({ project, repo, settings });
         Object.assign(this, { store, project, repo: path.resolve(repo), settings, release, buildManagerUrl });
         this.dispatcher = new Dispatcher({ store, project, repo, settings, ...(builder ? { builder } : {}), ...(backoffSeconds !== undefined ? { backoffSeconds } : {}) });
         this.checker = new Checker({ store, project, repo, settings, ...(checker ? { checker } : {}) });

@@ -8,9 +8,6 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* The board Noam picked on 11.11 (docs/mockups/factory-board-a.html): a Factory tab beside Releases, one row per
-   project, four columns left to right: waiting for you, being built, being checked, live today. Same tokens as
-   build-manager.html. */
 :root { --bg:#16181F; --surface:#1C1F28; --card:#252936; --line:#2C313F; --text:#D3D8E2; --text-2:#9BA2B4; --text-3:#868DA2;
   --accent:#7CC3B3; --act:#D9B26F; --done:#8DBF9A; --p1:#E3877A; --see:#8FB4E0; color-scheme: dark; }
 * { box-sizing: border-box; }
@@ -23,124 +20,295 @@ body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 'Geist'
 .tab[aria-current="page"] { background:var(--card); color:var(--text); }
 .fresh { color:var(--text-3); font-size:13px; } .fresh.stale { color:var(--p1); }
 h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-.summary { margin:28px 0 30px; color:var(--text-2); font-size:15px; max-width:80ch; }
-.summary b { color:var(--text); font-weight:600; }
-.project { padding:22px 0 26px; border-top:1px solid var(--line); }
-.head { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; margin-bottom:16px; }
-.head h2 { margin:0; font-size:19px; font-weight:600; }
-.head small { color:var(--text-3); font-size:13.5px; }
-.cols { display:grid; grid-template-columns:1.2fr 1fr 1fr 1fr; gap:14px; }
-.col h3 { margin:0 0 10px; font-size:13.5px; color:var(--text-2); font-weight:600; display:flex; gap:8px; align-items:center; }
-.dot { width:8px; height:8px; border-radius:50%; flex:none; }
-.item { background:var(--surface); border-radius:10px; padding:11px 13px; margin-bottom:8px; font-size:14.5px; overflow-wrap:anywhere; }
-.item small { display:block; color:var(--text-3); font-size:13px; margin-top:3px; }
-.item.ask { background:#2A2620; } .item.stop { background:#2A2024; }
-.item.undone { background:#2A2024; } .item.undone small { color:#C9A39C; }
-.btns { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
-button { font:inherit; font-weight:600; font-size:13.5px; border-radius:8px; padding:6px 13px; cursor:pointer; border:1px solid transparent; }
-button.yes { background:var(--accent); color:#10221E; }
-button.no { background:none; color:var(--text-2); border-color:var(--line); }
-button:hover { filter:brightness(1.08); } button:focus-visible, .tab:focus-visible { outline:2px solid var(--see); outline-offset:2px; }
-button:disabled { opacity:.5; cursor:default; }
-.empty { color:var(--text-3); font-size:13.5px; padding:4px 2px; margin:0; }
-.none { color:var(--text-3); padding:40px 0; }
-@media (max-width:860px) { .cols { grid-template-columns:1fr 1fr; } }
-@media (max-width:560px) { .page { padding:20px 16px 56px; } .cols { grid-template-columns:1fr; } }
+.page-layout {display:grid;gap:18px;margin-top:22px}
+.project {border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:16px}
+.head {display:flex;align-items:baseline;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:10px}
+.head h2,.release-notices h2 {margin:0;font-size:16px;font-weight:650;overflow-wrap:anywhere}
+.groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px}
+.group h3 {margin:0 0 8px;font-size:13px;color:var(--text-2);font-weight:600;display:flex;gap:7px;align-items:center}
+.dot {width:7px;height:7px;border-radius:50%;flex:none}
+.item {background:var(--card);border-radius:9px;padding:9px 11px;font-size:14px;overflow-wrap:anywhere}
+.item+.item {margin-top:6px}
+.item small {display:block;color:var(--text-2);font-size:12px;margin-top:3px}
+.item.ask {background:#2A2620} .item.stop,.item.undone {background:#2A2024}
+.btns {display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
+button {font:inherit;font-weight:600;font-size:13px;border-radius:8px;padding:6px 11px;cursor:pointer;border:1px solid transparent;min-height:34px}
+button.no {background:none;color:var(--text-2);border-color:var(--line)}
+button:hover {filter:brightness(1.08)}
+button:focus-visible,.tab:focus-visible,summary:focus-visible {outline:2px solid var(--see);outline-offset:2px}
+button:disabled {opacity:.5;cursor:default}
+.empty-now {color:var(--text-2);font-size:13px;margin:0}
+#root {display:grid;gap:12px}
+.factory-details {border-top:1px solid var(--line);padding:10px 2px 0}
+.factory-details summary {cursor:pointer;color:var(--text-2);font-size:13px;width:fit-content}
+.factory-details[open] summary {margin-bottom:8px}
+.pilot-meta {color:var(--text-2);font-size:12px}
+.pilot-state {color:var(--act)}
+.pilot-ok {color:var(--done)} .pilot-failure {color:var(--p1)}
+.pilot-projects {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px;margin:8px 0}
+.pilot-card {background:var(--surface);border-radius:9px;padding:9px 11px;overflow-wrap:anywhere}
+.pilot-card h3 {margin:0;font-size:14px}
+.pilot-card ul {padding-inline-start:20px}
+@media(max-width:560px){.page{padding:20px 16px 56px}.page-layout{margin-top:16px;gap:13px}.project{padding:12px}}
+.factory-floor-v1{display:block;width:100%;height:670px;border:1px solid var(--line);border-radius:13px;background:#17181c;margin-top:18px}.floor-focus-v1{display:block;font-size:13px;color:var(--text-2);text-align:right;margin:6px 2px 0}@media(max-width:550px){.factory-floor-v1{height:408px;margin-top:14px}}
+
+.release-notices{margin:0;border:1px solid var(--line);border-radius:13px;padding:14px 14px 7px;background:var(--surface)}
+.release-notices h2{margin:0 0 8px}.release-notice{padding:12px;margin:0 0 8px;background:#222229;border:1px solid #44404b;border-radius:9px}
+.release-notice[data-critical=true]{border-color:#6e5048;background:#2a2222}
+.release-notice strong{font-weight:650;color:var(--text);display:block}.release-notice p{margin:5px 0;color:#d3c7bf}
+.release-notice-meta{display:flex;gap:6px 14px;flex-wrap:wrap;color:var(--text-2);font-size:12px;margin-top:8px}
+.release-notice-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.notice-action{display:inline-flex;align-items:center;min-height:34px;padding:5px 11px;border:1px solid #796050;border-radius:7px;background:#332b27;color:#f0c6ab;text-decoration:none;font-size:13px}
+.notice-action:hover{background:#47372e;color:#ffe5d0}.notice-action:focus-visible{outline:2px solid #d7ab91;outline-offset:2px}
+button.yes{background:#3b2d26;color:#f0c6ab;border-color:#8c6350}
+button.yes:hover{background:#4b372c}
+@media(max-width:560px){.release-notices{padding:12px 9px 5px}.release-notice{padding:9px}}
+
+.bar{gap:8px}.fresh:empty{display:none}.fresh:not(:empty){margin-inline-start:auto}
+.expand-factory{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:8px;color:var(--text-2);margin-inline-start:auto}
+.expand-factory:hover,.expand-factory:focus-visible{color:var(--text);border-color:var(--see)}
 </style>
 </head>
 <body>
 <main class="page">
   <h1>AI Work Factory</h1>
-  <div class="bar">
-    <nav class="tabs" aria-label="Board"><a class="tab" href="/builds">Releases</a><a class="tab" href="/factory" aria-current="page">Factory</a></nav>
-    <span class="fresh" id="fresh">Loading</span>
+  <div class="bar" lang="he" dir="rtl">
+    <nav class="tabs" aria-label="מעבר בין המפעל לפרסומים"><a class="tab" href="/factory" aria-current="page">המפעל</a><a class="tab" href="/builds">פרסומים</a></nav>
+    <span class="fresh" id="fresh" aria-live="polite"></span><a class="expand-factory" aria-label="המפעל במסך מלא" title="המפעל במסך מלא" href="/local/views/factory/floor-v1.html"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3H3v5m9-5h5v5m0 4v5h-5m-4 0H3v-5"/></svg></a>
   </div>
-  <p class="summary" id="summary"></p>
-  <div id="root"></div>
+  <iframe class="factory-floor-v1" title="המפעל בפעולה" src="/local/views/factory/floor-v1.html"></iframe>
+  <div class="page-layout" lang="he" dir="rtl">
+    <div id="root"></div>
+    <details class="factory-details" id="pilot-details">
+      <summary>בדיקת תשתית</summary>
+      <p id="pilot-status" class="pilot-state"></p>
+      <p class="pilot-meta">דוח לקריאה בלבד. הוא לא מפעיל תיקונים ולא דורש אישור כאן.</p>
+      <div id="pilot-evidence"></div>
+    </details>
+  </div>
 </main>
 <script>
-const root = document.getElementById('root'), summary = document.getElementById('summary'), fresh = document.getElementById('fresh');
+const root = document.getElementById('root'), fresh = document.getElementById('fresh');
+const factoryFrame=document.querySelector('.factory-floor-v1');let sizeObserver;
+factoryFrame.addEventListener('load',()=>{
+ sizeObserver?.disconnect();
+ try {
+  const childMain=factoryFrame.contentDocument?.querySelector('main');
+  if(!childMain)return;
+  const size=()=>{const h=Math.ceil(childMain.getBoundingClientRect().height)+2;
+    if(h>=180&&h<=2500&&factoryFrame.style.height!==h+'px')factoryFrame.style.height=h+'px';};
+  sizeObserver=new ResizeObserver(size);sizeObserver.observe(childMain);size();
+ }catch{}
+});
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-const pct = x => (x === null || x === undefined ? 'no' : `${Math.round(x * 100)}%`);
-const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = iso => new Date(iso).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
 const mins = iso => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
 const ago = iso => { const m = mins(iso); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 let lastOk = 0;
 
-function sentence(n) {
-    if (!n.tasksFinished && !n.doneClaims) { summary.textContent = 'Nothing has gone through the factory yet. No project is switched on; agents run only on your signed-in accounts.'; return; }
-    summary.replaceChildren();
-    const parts = [['Last 7 days: '], [pct(n.noTouchShare), 'b'], [` of finished tasks went live with no touch from you (${n.tasksFinished} finished). The checker caught `], [pct(n.falseDoneRate), 'b'],
-        [` false "done" (${n.doneClaims} claims). `], [String(n.releasesUndone), 'b'], [` release${n.releasesUndone === 1 ? ' was undone by itself' : 's were undone by themselves'}. A task used about `],
-        [n.costPerTask === null ? '–' : `$${n.costPerTask.toFixed(2)}`, 'b'], [' of plan usage (the CLIs\' own estimate; agents run on your signed-in accounts, so nothing is charged per use) and took '], [n.minutesPerTask === null ? '–' : `${n.minutesPerTask} min`, 'b'],
-        [' on average. You were asked '], [String(n.questionsPerDay), 'b'], [' questions a day.']];
-    const roles = Object.entries(n.costByRole || {});
-    if (roles.length) parts.push([` Usage by role (estimate): ${roles.map(([r, usd]) => `${{ builder: 'builder', designer: 'designer', qa: 'QA', review: 'reviewer' }[r] || r} $${usd.toFixed(2)}`).join(', ')}.`]);
-    for (const [text, tag] of parts) summary.append(tag ? el(tag, '', text) : document.createTextNode(text));
+const pilotStatus = document.getElementById('pilot-status');
+const pilotEvidence = document.getElementById('pilot-evidence');
+const pilotLabels = { ok: 'תקין', failure: 'כשל', unknown: 'לא ידוע' };
+const pilotTime = iso => iso ? new Date(iso).toLocaleString('he-IL') : 'לא נבדק';
+function pilotText(text) { if (pilotStatus.textContent !== text) pilotStatus.textContent = text; }
+function pilotBadge(state) { return el('strong', 'pilot-' + state, pilotLabels[state]); }
+
+function renderPilot(data) {
+    pilotEvidence.replaceChildren();
+    if (data.status !== 'available' || !data.report) {
+        const why = { missing: 'אין דוח', stale: 'דוח לא עדכני', invalid: 'דוח לא תקין', unreadable: 'לא ניתן לקרוא את הדוח' };
+        pilotText('· ' + (why[data.reason] || 'הדוח אינו זמין'));
+        return;
+    }
+    const r = data.report;
+    pilotText('· עודכן ' + pilotTime(r.generated_at));
+    const inventory = el('p', 'pilot-meta', 'מיפוי פרויקטים: ');
+    inventory.append(pilotBadge(r.inventory.status), ' · ' +
+        (r.inventory.projects_seen === null ? 'הכמות לא ידועה' : r.inventory.projects_seen + ' פרויקטים נבדקו') +
+        ' · ' + pilotTime(r.inventory.observed_at));
+    const projects = el('div', 'pilot-projects');
+    for (const p of r.projects) {
+        const card = el('section', 'pilot-card');
+        const title = el('h3', '', p.label + ' · ');
+        title.append(pilotBadge(p.status));
+        card.append(title);
+        if (!p.checks.length) card.append(el('p', 'pilot-meta', 'אין בדיקות מתועדות.'));
+        const checks = el('ul');
+        for (const c of p.checks) {
+            const line = el('li', '', c.label + ': ');
+            line.append(pilotBadge(c.status), ' · ' + c.evidence, el('div', 'pilot-meta', pilotTime(c.observed_at)));
+            checks.append(line);
+        }
+        if (checks.childElementCount) card.append(checks);
+        projects.append(card);
+    }
+    const findings = el('section', 'pilot-card');
+    findings.append(el('h3', '', 'ממצאים'));
+    if (!r.findings.length) findings.append(el('p', 'pilot-meta', 'אין ממצאים בדוח.'));
+    const lines = el('ul');
+    for (const f of r.findings) {
+        const line = el('li', '', f.project + ' · ' + (f.change === 'new' ? 'חדש: ' : 'מתמשך: '));
+        line.append(f.evidence);
+        lines.append(line);
+    }
+    if (lines.childElementCount) findings.append(lines);
+    pilotEvidence.append(inventory, projects, findings);
 }
+
+let pilotLoading = false;
+async function refreshPilot() {
+    if (pilotLoading) return;
+    pilotLoading = true;
+    try {
+        const r = await fetch('/api/factory/pilot', { cache: 'no-store' });
+        if (!r.ok) throw new Error(String(r.status));
+        renderPilot(await r.json());
+    } catch {
+        pilotEvidence.replaceChildren();
+        pilotText('· הדוח אינו זמין');
+    } finally {
+        pilotLoading = false;
+    }
+}
+
 async function answer(id, value, buttons) {
     for (const b of buttons) b.disabled = true;
     try {
         const r = await fetch(`/api/factory/questions/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: value }) });
         if (!r.ok) throw new Error(String(r.status));
+        priorBoard='';
         refresh();
-    } catch { for (const b of buttons) b.disabled = false; fresh.className = 'fresh stale'; fresh.textContent = 'Your answer was not saved; try again'; }
+    } catch { for (const b of buttons) b.disabled = false; fresh.className = 'fresh stale'; fresh.textContent = 'התשובה לא נשמרה. אפשר לנסות שוב.'; }
+}
+function isReleaseNotice(q) {
+    return q.kind === 'undone' || String(q.kind).startsWith('undone:');
+}
+const failedNotice = q => q.stop === true || /UNDO FAILED/i.test(String(q.question || ''));
+function releaseNotice(q, historical) {
+    const raw = String(q.question || '');
+    const failed = failedNotice(q);
+    const release = raw.match(/release\s+([a-f0-9]{7,40})\b/i)?.[1];
+    const followup = raw.match(/new task\s+(TASK-\d+)\b/i)?.[1];
+    const box = el('article', 'release-notice');
+    box.dataset.critical = String(failed);
+    box.append(el('strong', '', failed ? 'החזרה לגרסה קודמת נכשלה' : 'הגרסה הוחזרה אוטומטית'),
+       el('p', '', failed
+          ? (historical ? 'ניסיון השחזור לא הצליח. זו התראת עבר, לא מצב התקינות כרגע.' : 'בדיקות התקינות נכשלו וניסיון השחזור לא הצליח.')
+          : 'לאחר תקלה בפרסום, Watchpost החזיר את הגרסה הקודמת.'));
+    const meta = el('div', 'release-notice-meta');
+    if (release) meta.append(el('span', '', 'גרסה ' + release));
+    if (followup) meta.append(el('span', '', 'משימת בדיקה: ' + followup));
+    const at = new Date(q.at);
+    if (Number.isFinite(at.getTime())) meta.append(el('span', '', new Intl.DateTimeFormat('he-IL', {
+        dateStyle:'short', timeStyle:'short', timeZone:'Asia/Jerusalem'}).format(at)));
+    if (meta.childElementCount) box.append(meta);
+    const actions = el('div','release-notice-actions');
+    const history = el('a','notice-action','לפתוח פרסומים');
+    history.href = '/builds';
+    actions.append(history);
+    // Never acknowledge or clear an unresolved safety alert just for navigation.
+    if (!failed) {
+        const seen = el('button','notice-action','לסמן כנקראה');
+        seen.type='button';seen.addEventListener('click',()=>answer(q.id,'seen',[seen]));
+        actions.append(seen);
+    }
+    box.append(actions);
+    return box;
 }
 function question(q) {
     const box = el('div', `item ${q.stop ? 'stop' : 'ask'}`, q.question);
     if (q.title) box.append(el('small', '', `${q.task} · ${q.title}`));
     const btns = el('div', 'btns');
-    const info = /undone by itself/.test(q.question) && !/UNDO FAILED/.test(q.question);
-    const choices = q.picks ? [...Array(q.picks)].map((_, i) => [`pick:${i + 1}`, `Mockup ${i + 1}`, 'yes']).concat([['later', 'Not now', 'no']])
-        : info ? [['seen', 'Got it', 'yes']] : [['yes', 'Yes', 'yes'], ['later', 'Not now', 'no']];
+    const choices = q.picks ? [...Array(q.picks)].map((_, i) => [`pick:${i + 1}`, `עיצוב ${i + 1}`, 'yes']).concat([['later', 'לא עכשיו', 'no']])
+        : [['yes', 'לאשר את הבקשה', 'yes'], ['later', 'לא עכשיו', 'no']];
     const buttons = choices.map(([value, word, cls]) => { const b = el('button', cls, word); b.type = 'button'; return [b, value]; });
     for (const [b, value] of buttons) { b.addEventListener('click', () => answer(q.id, value, buttons.map(x => x[0]))); btns.append(b); }
     box.append(btns);
     return box;
 }
-function column(title, color, items, render, empty) {
-    const col = el('section', 'col');
-    const h = el('h3'); const dot = el('span', 'dot'); dot.style.background = color;
-    h.append(dot, `${title} · ${items.length}`); col.append(h);
-    if (!items.length) col.append(el('p', 'empty', empty));
-    for (const item of items) col.append(render(item));
+function group(title, color, items, renderItem) {
+    const col = el('section', 'group');
+    const h = el('h3'); const dot = el('span', 'dot'); dot.style.background = color; dot.setAttribute('aria-hidden', 'true');
+    h.append(dot, title); col.append(h);
+    for (const entry of items) col.append(renderItem(entry));
     return col;
 }
 function item(text, note, cls = '') { const box = el('div', `item ${cls}`, text); if (note) box.append(el('small', '', note)); return box; }
-
+function releaseShownInNotice(entry, notices) {
+    return entry.state === 'undone' && !!entry.task && notices.some(n => n.task === entry.task || String(n.question).match(/new task\s+(TASK-\d+)\b/i)?.[1] === entry.task);
+}
+const historicalNotice = (entry, now) => {
+    const at=Date.parse(entry.at);
+    return !failedNotice(entry) || (Number.isFinite(at) && now-at > 36*60*60*1000);
+};
+let priorBoard='';
 function render(data) {
-    sentence(data.numbers);
+    const at=Date.parse(data.at);
+    const now=Number.isFinite(at) ? at : Date.now();
+    const snapshot=JSON.stringify(data.projects)+JSON.stringify(data.projects.map(p=>p.waiting.filter(n=>isReleaseNotice(n)&&historicalNotice(n,now)).map(n=>n.id)));
+    if(snapshot===priorBoard) return;
+    priorBoard=snapshot;
+    const keptOpen = !!root.querySelector('#release-history[open]');
     root.replaceChildren();
-    if (!data.projects.length) { root.append(el('p', 'none', 'The factory has not run on any project yet.')); return; }
+    const history=el('details','factory-details');
+    history.id='release-history';
+    history.open=keptOpen;
+    history.append(el('summary','','התראות קודמות'));
+    const past=el('div','release-notices');
+    history.append(past);
+    const notes=el('section','release-notices');
+    notes.setAttribute('aria-labelledby','release-notices-title');
+    const noticeHead=el('h2','','התראות פרסום');
+    noticeHead.id='release-notices-title';
+    notes.append(noticeHead);
+    let totalNotices=0, totalPast=0;
     for (const p of data.projects) {
-        const section = el('section', 'project');
-        const head = el('div', 'head');
-        head.append(el('h2', '', p.project),
-            el('small', '', `${p.live ? `Live: ${p.live.sha.slice(0, 7)}, ${ago(p.live.at)}` : 'Not released by the factory yet'} · about $${p.spentToday.toFixed(2)} of usage today${p.agentsOn && p.agentsOn.length ? ` · agents on: ${p.agentsOn.join('; ')}` : ''}`));
-        const cols = el('div', 'cols');
-        cols.append(
-            column('Waiting for you', 'var(--act)', p.waiting, question, 'Nothing needs you.'),
-            column('Being built', 'var(--accent)', p.building, b => item(b.title, `attempt ${b.attempt} · ${b.builder} · ${mins(b.startedAt)} min · $${b.spend.toFixed(2)}`), 'Nothing.'),
-            column('Being checked', 'var(--see)', p.checking, c => item(c.title, c.state), 'Nothing.'),
-            column('Live today', 'var(--done)', p.done, d => d.state === 'undone'
-                ? item(d.title, `Unhealthy, undone by itself ${clock(d.at)}. Task reopened, check added.`, 'undone')
-                : item(d.title, `${d.state === 'finished' ? 'finished' : 'live'} ${clock(d.at)} · ${d.touched ? 'you were asked' : 'no touch'}`), 'Nothing yet today.'));
-        section.append(head, cols);
-        root.append(section);
+        const notices = p.waiting.filter(isReleaseNotice);
+        const waiting = p.waiting.filter(q=>!isReleaseNotice(q));
+        const done = p.done.filter(entry=>!releaseShownInNotice(entry, notices));
+        const groups = el('div','groups');
+        if (waiting.length) groups.append(group('נדרשת החלטה', 'var(--act)', waiting, question));
+        if (p.building.length) groups.append(group('בבנייה', 'var(--accent)', p.building, b=>item(b.title)));
+        if (p.checking.length) groups.append(group('בדיקות', 'var(--see)', p.checking, c=>item(c.title,
+            ({'waiting for the checker':'ממתין לבדיקה','checked, waiting to join':'נבדק וממתין לשילוב'})[c.state] || '')));
+        if (done.length) groups.append(group('הושלם היום', 'var(--done)', done, d=>d.state==='undone'
+            ? item(d.title, 'הגרסה הוחזרה · ' + clock(d.at), 'undone')
+            : item(d.title, (d.state==='finished' ? 'הושלם · ' : 'פורסם · ') + clock(d.at))));
+        if (groups.childElementCount) {
+            const project = el('section','project');
+            const heading = el('h2','',p.project); heading.dir='auto';
+            const head=el('div','head');head.append(heading);
+            project.append(head,groups);
+            root.append(project);
+        }
+        for (const n of notices) {
+            const card=releaseNotice(n,historicalNotice(n,now));
+            const project=el('bdi','',p.project);
+            card.querySelector('.release-notice-meta')?.prepend(project);
+            if (historicalNotice(n,now)) {
+                const links=card.querySelector('.release-notice-actions');
+                if(failedNotice(n)) links?.remove();
+                past.append(card);totalPast++;
+            } else {notes.append(card);totalNotices++;}
+        }
     }
+    if (totalNotices) root.append(notes);
+    if (totalPast) root.append(history);
 }
 async function refresh() {
     try {
         const r = await fetch('/api/factory/board', { cache: 'no-store' });
         if (!r.ok) throw new Error(String(r.status));
         render(await r.json()); lastOk = Date.now();
-        fresh.className = 'fresh'; fresh.textContent = 'Up to date';
+        fresh.className = 'fresh'; fresh.textContent = '';
     } catch {
-        fresh.className = 'fresh stale'; fresh.textContent = lastOk ? `Lost contact ${ago(new Date(lastOk).toISOString())}` : 'Cannot reach Watchpost';
+        fresh.className = 'fresh stale'; fresh.textContent = lastOk ? 'החיבור נותק' : 'אין חיבור ל־Watchpost';
     }
 }
 refresh();
 setInterval(refresh, 5000);
+refreshPilot();
+setInterval(refreshPilot, 30000);
 </script>
 </body>
 </html>

@@ -11,6 +11,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFile, execFileSync, spawn } = require('child_process');
 const Database = require('better-sqlite3');
+const { isReviewOnly, MANUAL_REVIEW } = require('./factory/review-gate');
 const DEFAULT_STATE = path.join(os.homedir(), '.local/share/termfleet/watchpost-build-manager');
 const shaPattern = /^[a-f0-9]{40}$/;
 const terminalPattern = /^terminal-[a-z0-9-]{10,150}$/;
@@ -117,7 +118,9 @@ class BuildManager {
             for (const checks of [project.quick, project.full, deploy, project.after || []]) {
                 if (new Set(checks.map(check => check.name)).size !== checks.length) throw new Error('Check names must be unique within each phase');
             }
+            if (!fs.existsSync(project.repo)) continue;
             project.repo = fs.realpathSync(project.repo);
+            if (isReviewOnly({ project: project.id, repo: project.repo })) continue;
             // After-live checks never decide whether a change goes live, so changing them re-checks nothing.
             const { after, ...decides } = project;
             project.policy = digest(JSON.stringify(decides));
@@ -402,6 +405,10 @@ class BuildManager {
     }
 
     async command(job, phase, command, attempt, snapshot, lane, host = false) {
+        const project = this.projects.get(job.project);
+        if (project && (phase === 'deploy' || host) && isReviewOnly({ project: project.id, repo: project.repo })) {
+            throw new Error(MANUAL_REVIEW);
+        }
         const root = path.dirname(snapshot);
         const privateDir = path.join(root, 'private');
         fs.mkdirSync(privateDir, { recursive: true, mode: 0o700 });
@@ -978,6 +985,9 @@ class BuildManager {
     // A version that passed the complete checks goes live even when newer changes are already waiting:
     // otherwise steady saving would mean nothing ever goes live.
     async promote(job, project) {
+        if (isReviewOnly({ project: project.id, repo: project.repo })) {
+            return this.finish(job.id, 'failed', MANUAL_REVIEW);
+        }
         const latest = this.latestSha(job.project);
         if (job.sha !== latest && !ancestor(project.repo, job.sha, latest)) return this.finish(job.id, 'superseded', 'The saved history was rewritten');
         const live = this.live(job.project);

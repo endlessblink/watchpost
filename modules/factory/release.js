@@ -15,6 +15,7 @@ const FACTORY_BIN = path.join(__dirname, '../../bin/watchpost-factory');
 // One build-manager entry from a project's settings. A project without "release" gets a trial entry (checked,
 // never released). Each check runs the project's setup first, on the build manager's private copy.
 function buildManagerEntry(settings, repo, { node = process.execPath, factoryHome = null } = {}) {
+    require('./review-gate').requireManualReview({ repo, settings });
     repo = fs.realpathSync(repo);
     const withSetup = command => {
         const line = Array.isArray(command) ? command.map(a => `'${a.replace(/'/g, "'\\''")}'`).join(' ') : command;
@@ -54,6 +55,8 @@ function tasksIn(repo, from, to) {
 
 // Put `sha` live, watch, undo if unhealthy. Returns { result: 'live' | 'undone' | 'failed' | 'busy', detail }.
 async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyAfter = 2 }) {
+    const { isReviewOnly, MANUAL_REVIEW } = require('./review-gate');
+    if (isReviewOnly({ project, repo, settings })) return { result: 'blocked', detail: MANUAL_REVIEW };
     repo = path.resolve(repo);
     const lock = path.join(store.projectDir(project), 'release.lock');
     let fd;

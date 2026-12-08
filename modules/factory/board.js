@@ -6,6 +6,7 @@ const path = require('path');
 const { Store } = require('./store');
 const { metrics } = require('./metrics');
 const { loadContract } = require('./contract');
+const { readPilot } = require('./pilot');
 
 function boardData(store, { now = Date.now() } = {}) {
     const db = store.db;
@@ -35,9 +36,12 @@ function boardData(store, { now = Date.now() } = {}) {
     };
 }
 
-function mountFactoryRoutes(app, { home } = {}) {
+function mountFactoryRoutes(app, { home, pilotFile, pilotNow } = {}) {
     const open = () => new Store(home);
     app.get('/factory', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(path.resolve(__dirname, '../../factory.html')));
+    app.get('/api/factory/pilot', (_req, res) => {
+        res.set('Cache-Control', 'no-store').json(readPilot(pilotFile, { now: pilotNow?.() }));
+    });
     app.get('/api/factory/board', (_req, res) => {
         const store = open();
         try { res.set('Cache-Control', 'no-store').json(boardData(store)); } catch (e) { res.status(500).json({ error: e.message }); } finally { store.close(); }

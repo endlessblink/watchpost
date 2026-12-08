@@ -632,11 +632,22 @@ function hasCycle(taskId, newDep) {
   return false;
 }
 
+function isDbFirst() {
+  if (!db) return false;
+  try {
+    const row = db.prepare("SELECT value FROM plan_meta WHERE key = 'mode'").get();
+    return Boolean(row && row.value === 'db_first');
+  } catch {
+    return false;
+  }
+}
+
 // ── Exports ─────────────────────────────────────────────────────────
 
 return {
   initDb,
   closeDb,
+  isDbFirst,
   syncFromMarkdown,
   writeBackStatus,
   getTasks,

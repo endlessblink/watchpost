@@ -10,6 +10,13 @@ const flag = name => { const i = rest.indexOf(name); if (i < 0) return false; re
 function usage() {
     console.log(`watchpost-factory — the AI Work Factory
 
+  review DIR REF BASE CANDIDATE  Compare exact saved commits and the current destination; evidence only.
+                                 No writes, application tests, approval, merge or release.
+  candidate-brief DIR REF BASE SCOPE FILE...  Print a pinned, scoped text-agent brief; send only reviewed contents.
+  candidate-verify DIR REF BASE SCOPE PROBE RESPONSE FILE... [--context PATH,PATH] [--probe-contract FILE]
+                                 Check an agent's bounded proposal with the same offline probe before/after.
+                                 Print patch and test evidence only. Human review and merge stay external.
+
   init [DIR] [--name ID]         Add the factory to DIR: draft its settings file, ignore private copies,
                                  make sure it has a plan file, then say what is left
   check [DIR] [--run] [--json]   Say exactly what DIR is missing before the factory can run on it
@@ -44,15 +51,39 @@ function project(dir) {
 }
 
 async function main() {
+    const gate = require('../modules/factory/review-gate');
     switch (cmd) {
+    case 'candidate-brief': {
+        const [dir, destination, base, scope, ...files] = rest;
+        const r = require('../modules/factory/candidate').makeBrief(path.resolve(dir || '.'), destination, base, scope, files);
+        console.log(JSON.stringify(r, null, 2));
+        return 0;
+    }
+    case 'candidate-verify': {
+        const context = option('--context');
+        const contract = option('--probe-contract');
+        const [dir, destination, base, scope, probe, response, ...files] = rest;
+        const r = require('../modules/factory/candidate').verifyCandidate(path.resolve(dir || '.'), destination, base, scope, files, probe, response,
+            context ? context.split(',') : [], contract);
+        console.log(JSON.stringify(r, null, 2));
+        return 0;
+    }
+    case 'review': {
+        const [dir, destination, base, candidate] = rest;
+        const r = gate.prepareReview({ repo: path.resolve(dir || '.'), destination, base, candidate });
+        console.log(JSON.stringify(r, null, 2));
+        return r.status === 'ready-for-human-review' ? 0 : 1;
+    }
     case 'check': {
         const json = flag('--json'), run = flag('--run');
+        if (run) gate.requireManualReview({ repo: path.resolve(rest[0] || '.') });
         const result = settings.inspect(path.resolve(rest[0] || '.'), { run });
         console.log(json ? JSON.stringify(result, null, 2) : settings.format(result));
         return result.ready ? 0 : 1;
     }
     case 'init': {
         const name = option('--name');
+        gate.requireManualReview({ repo: path.resolve(rest[0] || '.'), project: name });
         const r = require('../modules/factory/init').init(path.resolve(rest[0] || '.'), { name });
         console.log(`Project kind: ${r.kind}. Wrote: ${r.wrote.join(', ') || 'nothing (settings file already there)'}.`);
         for (const n of r.notes) console.log(`Note: ${n}`);
@@ -87,6 +118,7 @@ async function main() {
         const attempts = Math.max(1, Math.min(2, Number(option('--attempts')) || 2));
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
+        gate.requireManualReview({ repo: dir, settings: s });
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
         try {
@@ -100,6 +132,7 @@ async function main() {
         const home = option('--home');
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
+        gate.requireManualReview({ repo: dir, settings: s });
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
         try {
@@ -158,6 +191,7 @@ async function main() {
             }
             const dir = path.resolve(rest[0] || '.');
             const s = project(dir);
+            gate.requireManualReview({ repo: dir, settings: s });
             if (cmd === 'idea') {
                 const ledger = option('--ledger') || '';
                 console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger }));
