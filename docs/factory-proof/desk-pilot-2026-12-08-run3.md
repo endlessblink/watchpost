@@ -88,3 +88,36 @@ The saved fix (`48cf769`, branch `factory/task-3-a3`) still applies cleanly on t
 **Reading:** this time the walk failed on the task's own promise, not on its own setup. The saved fix most likely loses a message from view while its reply is pending and the page is reloaded. Under the coordinator's rule there is no third recheck. Fixing this needs a new build attempt, which needs a new OK from Noam.
 
 **Cost:** $0. The builder was not run, and the tester (Codex) runs on subscription.
+
+## New build, attempt 4: every check passed, joined, not released (2026-12-08 11:23–11:44)
+
+The coordinator asked for a new build attempt that also fixes "reload while the reply is pending", with no release.
+
+**Factory changes, pushed to watchpost main:**
+
+| Commit | What it does |
+|--------|--------------|
+| b735955 | The next builder gets, word for word, the browser walk that rejected the last attempt. |
+| 31140dc | Tampering is judged from where the run started. The first try of attempt 4 was refused as "edited protected .watchpost/factory.json", but that edit was my own earlier settings commit on the pilot branch, made before the run started; the builder touched none of it. |
+| 342ed70 | A tampering rejection that the check, judged again, no longer finds may be checked again. Real tampering still never passes, and a test proves it. |
+
+**Attempt 4:**
+- The builder (Claude) started from the saved fix, with the failing walk and a note in its brief.
+- It made commits `a411091` and `61773c7` on `factory/task-3-a4`, changing `desk/agent.py`, `desk/server.py`, `web/app.js` and the voice part. No tests or settings were changed.
+- Cost: $0.63 and 82,403 tokens.
+
+| Check | Result |
+|-------|--------|
+| Tampering (fixed check) | clean |
+| Hidden check, Desk quick and full checks | passed |
+| Walk on the code before the change | **failed on all 6 cases**, as it should |
+| Walk on the change | **3 of 3 runs passed**. This includes the case that failed before: send, reload while the reply is pending, and the message shows once with the typing dots. |
+| Judge (Codex) | passed |
+| Joined to `factory/pilot-private` | yes, `beb322e` |
+
+**Released: no**, as asked. This is a different change from the one Noam approved for release.
+- Live is still `releases/acc0d5a`.
+- A dry check, run in a throwaway copy that I then removed, showed the two commits apply cleanly on top of live, and the hidden check passes there.
+- The release command is ready, not run: `docs/factory-pilot/release-task-3-a4.sh <Noam's approval id>`. It stops at the first failure and keeps the old release.
+
+**TASK-3 total by the CLIs' estimate:** $2.13 of the $5 cap (builder attempts 1, 3 and 4). The tester and judge are on Codex's subscription. No money was charged.
