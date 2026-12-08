@@ -59,18 +59,22 @@ class Dispatcher {
             if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
             const runs = this.runs(t.id);
             if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
-            if (runs.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
+            // A fault of the factory itself is not an attempt (faults.js); the task tries again without waiting.
+            const tried = runs.filter(r => r.status !== 'factory-fault');
+            if (tried.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
             const last = runs[runs.length - 1];
             // Noam's own retry after the last attempt ended starts it now: the doubling back-off had grown to 4 h by attempt 9.
             const retried = last && last.ended_at && this.db().prepare("SELECT 1 FROM events WHERE project=? AND task=? AND kind='retry' AND at>? LIMIT 1").get(this.project, t.id, last.ended_at);
-            if (last && last.ended_at && !ignoreBackoff && !retried) {
-                const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
+            if (last && last.ended_at && !ignoreBackoff && !retried && last.status !== 'factory-fault') {
+                const wait = this.backoffSeconds * 2 ** (tried.length - 1) * 1000;
                 if (Date.parse(last.ended_at) + wait > this.clock()) return false;
             }
             return true;
         });
     }
     pick() {
+        // The factory failed on its own side too often today: no new build here until Noam answers (faults.js).
+        if (require('./faults').paused(this.store, this.project)) return [];
         const today = this.spentToday();
         // Over the daily cap, only a task Noam allowed to go over it (once, by a set amount) may start (9.12.2026 Desk).
         const over = today >= this.limits.spendPerDayUsd
@@ -118,7 +122,7 @@ class Dispatcher {
     // A retry learns from the attempts before it: why each was stopped or rejected (failure messages only; the
     // hidden checks themselves stay hidden).
     lessons(task) {
-        const earlier = this.runs(task).filter(r => r.error);
+        const earlier = this.runs(task).filter(r => r.error && r.status !== 'factory-fault');
         if (!earlier.length) return [];
         // Noam's note with a retry (e.g. what the last check really said) is part of the lesson.
         const notes = this.db().prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='retry' AND detail<>'' ORDER BY id").all(this.project, task).map(e => `- note with the retry: ${e.detail.slice(0, 1200)}`);
@@ -170,7 +174,7 @@ class Dispatcher {
         if (this.settings.setup) {
             const s = toArgv(this.settings.setup);
             const r = spawnSync(s[0], s.slice(1), { cwd: copy, env, encoding: 'utf8', timeout: 10 * 60 * 1000 });
-            if (r.status !== 0) { this.finish(id, 'failed', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
+            if (r.status !== 0) { this.finish(id, 'factory-fault', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
         }
         const argv = toArgv(this.builder.argv).map(a => a.replace('{brief}', brief).replace('{task}', task).replace('{copy}', copy).replace('{runDir}', runDir));
         const log = fs.openSync(path.join(runDir, 'builder.log'), 'a');
@@ -201,7 +205,7 @@ class Dispatcher {
         try { head = git(run.copy, 'rev-parse', 'HEAD'); } catch { /* copy gone */ }
         this.db().prepare('UPDATE runs SET status=?, error=?, ended_at=?, seconds=?, head=? WHERE id=?')
             .run(status, error, new Date(this.clock()).toISOString(), seconds, head, id);
-        this.store.event(this.project, run.task, status, error);
+        if (status !== 'factory-fault') this.store.event(this.project, run.task, status, error); // faults.js logs its own
         // Real cost: what the builder itself reported (claude -p --output-format json prints total_cost_usd).
         const roles = require('./roles');
         let reported = 0, tokens = 0;
@@ -214,7 +218,12 @@ class Dispatcher {
             this.plan.setStatus(run.task, 'review');
             return;
         }
-        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck'].includes(r.status)).length;
+        if (status === 'factory-fault') {
+            const again = require('./faults').recordFault(this.store, { project: this.project, task: run.task, run: id, what: error, now: this.clock() });
+            this.plan.setStatus(run.task, again ? 'planned' : 'paused');
+            return;
+        }
+        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck', 'factory-fault'].includes(r.status)).length;
         const safety = status === 'over-time' || status === 'over-spend';
         if (safety || failures >= this.limits.attempts + this.store.retries(this.project, run.task)) {
             const why = safety ? error : `${failures} failed attempts; last: ${error}`;
@@ -241,7 +250,9 @@ class Dispatcher {
             let alive = entry ? entry.exit === undefined : false;
             if (!entry && run.pid) { try { process.kill(run.pid, 0); alive = true; } catch { alive = false; } }
             if (!alive) {
-                const exit = entry ? entry.exit : 'lost (factory restarted while it ran)';
+                // A builder the factory lost track of (it restarted while the builder ran) is the factory's fault.
+                if (!entry) { this.finish(run.id, 'factory-fault', 'builder lost: the factory restarted while it ran'); continue; }
+                const exit = entry.exit;
                 if (exit === 0 && progress.done) this.finish(run.id, 'built');
                 else this.finish(run.id, 'failed', exit === 0 ? 'builder ended without saying done' : `builder ended: exit ${exit}`);
                 continue;

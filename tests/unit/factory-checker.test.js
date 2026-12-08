@@ -210,4 +210,21 @@ describe('the check copy keeps the real history (8.12.2026)', () => {
         expect(c('remote')).toBe('');
         fs.rmSync(top, { recursive: true, force: true });
     });
+    it('a check that fails only on the factory side is no attempt: checked again as it is; past 2 a day Noam is asked (9.12.2026)', async () => {
+        const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        checker.settings.setup = 'false';
+        for (let n = 1; n <= 2; n++) {
+            expect(checker.check(id).result).toBe('factory-fault');
+            expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('built');
+        }
+        expect(checker.check(id).result).toBe('factory-fault');
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('factory-fault');
+        expect(store.openQuestions('demo').map(q => q.kind)).toEqual(['factory-fault']);
+        expect(store.db.prepare("SELECT COUNT(*) n FROM verdicts WHERE result='rejected'").get().n).toBe(0);
+        // Noam's retry after the factory side is fixed checks the same change again, not a new build
+        checker.settings.setup = '';
+        const r = await require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings, task: 'TASK-1', approval: 't', consume: async () => ({ ok: true }) });
+        expect(r.recheck).toBe(id);
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+    });
 });

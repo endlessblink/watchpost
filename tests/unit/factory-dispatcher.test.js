@@ -378,4 +378,41 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
         expect(store.openQuestions('demo').some(q => q.kind === 'daily-ceiling')).toBe(true);
     });
+    it('a builder lost when the factory restarted is the factory\'s fault, not an attempt; past 2 a day the project pauses and asks (9.12.2026)', async () => {
+        const s = setup({ attempts: 1, stallMinutes: 5 });
+        contractFor(s, 'TASK-1');
+        const restart = () => {
+            for (const r of d.running()) d.kill(r);
+            d.close();
+            d = new Dispatcher({ store, project: 'demo', repo, settings: s, builder: { name: 'script', argv: BUILDER }, backoffSeconds: 3600, killGraceMs: 500 });
+        };
+        behave('TASK-1', 'stuck');
+        for (let n = 1; n <= 2; n++) {
+            d.step(); restart(); await sleep(150); d.tick();
+            expect(status('TASK-1').at(-1)).toBe('factory-fault');
+            expect(d.pick()).toEqual(['TASK-1']); // not an attempt, and no back-off (attempts: 1, back-off 1 h)
+        }
+        d.step(); restart(); await sleep(150); d.tick(); // the third fault in a day
+        expect(status('TASK-1')).toEqual(['factory-fault', 'factory-fault', 'factory-fault']);
+        const q = store.openQuestions('demo');
+        expect(q.map(x => [x.kind, x.safety])).toEqual([['factory-fault', 1]]);
+        expect(q[0].question).toMatch(/not counted as attempts/);
+        expect(d.pick()).toEqual([]);
+        expect(d.lessons('TASK-1')).toEqual([]); // a fault is no lesson for the builder
+        const { retry } = require('../../modules/factory/intake.js');
+        const r = await retry(store, { project: 'demo', repo, settings: s, task: 'TASK-1', ...ok });
+        expect(r.attemptsAllowed).toBe(1); // no extra attempt: faults never counted
+        d.plan.sync();
+        expect(d.pick()).toEqual(['TASK-1']);
+    });
+
+    it('a project setup that fails before the builder starts is the factory\'s fault (9.12.2026)', () => {
+        const s = setup({ attempts: 1 });
+        s.setup = 'false';
+        contractFor(s, 'TASK-1');
+        d.step();
+        expect(status('TASK-1')).toEqual(['factory-fault']);
+        expect(store.openQuestions('demo')).toEqual([]);
+        expect(d.pick()).toEqual(['TASK-1']);
+    });
 });

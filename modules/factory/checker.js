@@ -91,10 +91,19 @@ class Checker {
         let contract = loadContract(this.store, this.project, run.task);
         const reasons = [];
         const reject = () => {
+            // Only the factory's own side failed (faults.js): not an attempt. Checked again as it is, or Noam is asked.
+            const faults = require('./faults');
+            if (faults.isFactorySide(reasons)) {
+                const what = reasons.join('; ').slice(0, 2000);
+                const again = faults.recordFault(this.store, { project: this.project, task: run.task, run: run.id, what });
+                this.db().prepare('UPDATE runs SET status=?, error=? WHERE id=?').run(again ? 'built' : 'factory-fault', again ? '' : what, run.id);
+                if (!again) this.plan.setStatus(run.task, 'paused');
+                return { result: 'factory-fault', reasons };
+            }
             this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run(reasons.join('; ').slice(0, 2000), run.id);
             this.verdict(run, 'rejected', reasons);
             this.store.event(this.project, run.task, 'rejected', reasons.join('; '));
-            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck')").get(this.project, run.task).n;
+            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck','factory-fault')").get(this.project, run.task).n;
             if (failures >= this.settings.limits.attempts + this.store.retries(this.project, run.task)) {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
@@ -116,7 +125,9 @@ class Checker {
             }
         }
 
-        const copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id)));
+        let copy;
+        try { copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id))); }
+        catch (e) { reasons.push(`the check copy could not be made: ${String(e.message).slice(0, 300)}`); return reject(); }
         if (this.settings.setup) {
             const s = runCommand(this.settings.setup, copy, this.env(run), 600);
             if (!s.ok) { reasons.push(`setup failed: ${s.tail.slice(-300)}`); return reject(); }

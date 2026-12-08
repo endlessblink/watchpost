@@ -95,12 +95,23 @@ async function approved({ project, task, action, attempt = null, approval, consu
 // Noam answers a stopped task with "retry": its stop questions are answered, it gets one more attempt, and it goes
 // back to the plan as ready. The spend and time limits are unchanged. (8.12.2026: "Retry" was offered but had no way in.)
 async function retry(store, { project, repo, settings, task, note = '', approval, consume }) {
-    const open = store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind IN ('attempts','over-spend','over-time','factory-fault')").all(project, task);
+    const open = store.db.prepare("SELECT id, kind FROM questions WHERE project=? AND task=? AND status='open' AND kind IN ('attempts','over-spend','over-time','factory-fault')").all(project, task);
     if (!open.length) throw new Error(`${task} is not stopped (no open question asking to retry it)`);
     const next = store.db.prepare('SELECT COUNT(*) n FROM runs WHERE project=? AND task=?').get(project, task).n + 1;
     await approved({ project, task, action: 'retry', attempt: next, approval, consume }, store);
     for (const q of open) store.answer(q.id, 'retry');
-    store.event(project, task, 'retry', note);
+    // Only a factory fault stopped it: no extra attempt is granted (faults never counted), and a change that had been
+    // built and only its check failed on the factory's side is checked again as it is, not built again.
+    const faultOnly = open.every(q => q.kind === 'factory-fault');
+    const last = store.db.prepare('SELECT * FROM runs WHERE project=? AND task=? ORDER BY id DESC LIMIT 1').get(project, task);
+    if (faultOnly && last && last.status === 'factory-fault' && last.claimed_done && last.head) {
+        store.db.prepare("UPDATE runs SET status='built', error='' WHERE id=?").run(last.id);
+        store.event(project, task, 'fault-cleared', note || `run ${last.id} is checked again as it is`);
+        const plan = openPlan(store, project, repo, settings);
+        try { plan.setStatus(task, 'review'); } finally { plan.close(); }
+        return { task, answered: open.length, recheck: last.id, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
+    }
+    store.event(project, task, faultOnly ? 'fault-cleared' : 'retry', note);
     const plan = openPlan(store, project, repo, settings);
     try { plan.setStatus(task, 'planned'); } finally { plan.close(); }
     return { task, answered: open.length, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
@@ -109,7 +120,7 @@ async function retry(store, { project, repo, settings, task, note = '', approval
 // A built change rejected only because the factory's own tester could not do its job (not by any check of the
 // change) is checked again as it is: same commit, every check and the browser walk run again, no new build.
 // (8.12.2026 Desk pilot: attempt 3 passed its hidden check, then the tester "wrote no test" because of a factory bug.)
-const FACTORY_SIDE = /^tester(?: \([^)]*\))?(?: test refused: the tester wrote no test$|: the app did not start)/;
+const { FACTORY_SIDE } = require('./faults');
 // With Noam's own approval (the id of his message), a change whose only rejection came from the browser walk may also
 // be walked again, e.g. after the tester itself was fixed. A rejection by the hidden checks never.
 const WALK = /^tester\b/;
