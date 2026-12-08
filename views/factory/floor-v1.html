@@ -45,6 +45,23 @@ header{padding-bottom:12px}.station{padding:2px 4px}.station strong{font-size:10
 #focus{display:none!important}
 #live-states[hidden]{display:none}#last-verified{color:#aaa59a;margin:7px 0 0;font-size:11px}
 @media(max-width:550px){.status{grid-template-columns:1fr}.status li{min-height:45px}.status span{font-size:11px}.station .active-task{display:none}}
+
+/* Grouped list (08.12): one compact row per station, details collapsed. */
+#live-states{display:flex;flex-direction:column;gap:6px;grid-template-columns:none}
+#live-states>li.grp{display:block;min-height:0;padding:0;border:1px solid #393833;border-radius:9px;background:#212220}
+#live-states details>summary{display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;list-style:none}
+#live-states details>summary::-webkit-details-marker{display:none}
+#live-states summary b{font-size:14px;font-weight:600;color:#ece8e0}
+#live-states summary span{margin-inline-start:auto;min-width:26px;text-align:center;padding:1px 8px;border-radius:99px;background:#2d2c28;color:var(--accent);font:700 13px Arial;max-width:none}
+#live-states summary::after{content:'▾';color:#8f897e;font-size:12px;transition:transform .15s}
+#live-states details[open]>summary::after{transform:rotate(180deg)}
+#live-states details ul{list-style:none;margin:0;padding:0 12px 8px}
+#live-states details ul li{display:block;padding:7px 0;border-top:1px solid #31302c;min-height:0;background:none;border-radius:0}
+#live-states details ul bdi{display:block;font-size:13px;color:#e4dfd6;white-space:normal}
+#live-states details ul small{display:block;font-size:11px;color:#9e988d;margin-top:2px}
+.count-badge{position:absolute;z-index:4;left:var(--x);top:var(--y);transform:translate(-50%,-50%);min-width:22px;padding:1px 7px;border-radius:99px;background:#2b2a26;border:1px solid var(--accent);color:#f4efe6;font:700 12px Arial;text-align:center;pointer-events:none}
+.count-badge[hidden]{display:none}
+@media(max-width:550px){.count-badge{font-size:10px;min-width:17px;padding:0 5px}#live-states summary b{font-size:13px}}
 </style>
 <main>
 <header><h1 id="factory-mode">מצב המפעל</h1><small>Watchpost · <span id="connection">מתחברת</span></small></header>
@@ -105,6 +122,10 @@ const $=k=>document.getElementById(k), c=x=>Math.max(0,Math.min(1,x)), mix=(a,b,
 function path(keys,t,ease=false){let i=1;while(i<keys.length-1&&t>keys[i][0])i++;const a=keys[i-1],b=keys[i];let v=c((t-a[0])/(b[0]-a[0]));if(ease)v=sm(v);return [mix(a[1],b[1],v),mix(a[2],b[2],v)];}
 function position(el,x,y){el.style.setProperty('--x',(x/9.16)+'%');el.style.setProperty('--y',((y-75)/4.63)+'%')}
 for(const [k,x,y] of [['build',156,148],['test',460,169],['ship',792,151],['fix',270,491],['approve',625,490]])position($(k),x,y);
+// How many items stand at each station (real counts, no motion implied). The queue sits at the build entrance.
+const badgeAt={inbox:[96,262],build:[214,150],verify:[518,171],publish:[740,153],published:[850,153],'waiting-approval':[690,492],'needs-repair':[330,493]};
+const badges={};for(const [k,[x,y]] of Object.entries(badgeAt)){const b=document.createElement('span');b.className='count-badge';b.hidden=true;position(b,x,y);document.querySelector('.scene').append(b);badges[k]=b}
+function paintBadges(){for(const [k,b] of Object.entries(badges)){const n=online?rows.filter(x=>x.station===k).length:0;b.style.setProperty('--accent',colorUsed[k]||'#a4b9cd');b.hidden=!n;b.textContent=k==='inbox'?'בתור '+n:String(n)}}
 function meter(k,on,accent,t,percent=null,state=''){const el=$(k);el.dataset.mode=on?'active':state;if(!on)return;el.style.setProperty('--accent',accent);el.style.setProperty('--fill',percent===null?'35%':percent+'%');el.style.setProperty('--d',percent===null?((t*160)%260-95)+'%':'0%');el.querySelector('b').textContent=percent===null?'···':percent+'%'}
 const robot=[[0,166,211],[.55,150,265],[.86,150,265],[1.42,177,224],[1.81,218,218],[2.52,225,265],[2.75,225,265],[3.35,182,220],[4,166,211],[10,166,211]];
 const parcelB=[[0,470,284],[1.45,470,284],[2.7,750,284],[3.1,805,301],[3.55,818,350],[4,811,387],[4.52,777,411],[5.25,673,415],[5.87,567,415],[7.35,270,415],[10,270,415]];
@@ -165,6 +186,7 @@ function paintStatus(){
  const headline=$('factory-mode');headline.textContent=!online?'מצב המפעל':active?'המפעל בפעולה':'המפעל בהמתנה';
  const previous=$('last-verified');previous.hidden=!lastText||rows.some(x=>x.motion===true&&x.name===last?.name&&x.task===last?.task);
  previous.textContent=lastText?(online?'בדיקה אחרונה: ':'בדיקה אחרונה שנשמרה: ')+lastText:'';
+ paintBadges();
  const list=$('live-states');list.replaceChildren();
  const f=$('focus');f.replaceChildren();
  const label=document.createElement('small'), title=document.createElement('b'), detail=document.createElement('p');
@@ -186,13 +208,27 @@ function paintStatus(){
  if(first){const track=document.createElement('span');track.className='track';track.append(document.createElement('i'));f.append(track);}
  list.hidden=!rows.length&&Boolean(lastText);
  if(!rows.length&&!lastText){const li=document.createElement('li');li.textContent=online?'אין עבודות להצגה כרגע':'מנסה להתחבר';list.append(li)}
- for(const x of rows){
-   const li=document.createElement('li'),dot=document.createElement('i'), name=document.createElement('bdi'),status=document.createElement('span');
-   li.style.setProperty('--accent',colorUsed[x.station]);name.textContent=x.task?x.name+" · "+x.task:x.name;
-   const headline=taskTitle(x), code=x.task?x.name+" · "+x.task:x.name;
-   const meta=document.createElement('small'), copy=document.createElement('div');
-   if(headline){name.dir='auto';name.textContent=headline;meta.textContent=code;copy.append(name,meta)}else copy.append(name);
-   status.textContent=online?(x.owner==='Dot'&&x.station==='needs-repair'?'נדרש תיקון · באחריות Dot · אין פעולה עבורך':statusNames[x.station]):'נתון אחרון: '+statusNames[x.station];list.appendChild(li).append(dot,copy,status);
+ // Grouped by station, short: what needs Noam first and open, the rest collapsed with a count (Noam 08.12: the
+ // flat list was far too long on the phone).
+ const order=['waiting-approval','needs-repair','build','verify','repair','publish','inbox','queued','published','recorded'];
+ const needsYou=new Set(['waiting-approval','needs-repair']);
+ const groups=new Map();for(const x of rows){if(!groups.has(x.station))groups.set(x.station,[]);groups.get(x.station).push(x)}
+ const keys=[...groups.keys()].sort((a,b)=>(order.indexOf(a)+99*(order.indexOf(a)<0))-(order.indexOf(b)+99*(order.indexOf(b)<0)));
+ for(const k of keys){
+   const items=groups.get(k), li=document.createElement('li'), det=document.createElement('details'), sum=document.createElement('summary');
+   li.className='grp';li.style.setProperty('--accent',colorUsed[k]||'#a0a1a4');
+   det.open=needsYou.has(k)&&items.length<=6;
+   const dot=document.createElement('i'), name=document.createElement('b'), count=document.createElement('span');
+   name.textContent=(needsYou.has(k)?'מחכה לך · ':'')+(statusNames[k]||k);count.textContent=String(items.length);
+   sum.append(dot,name,count);det.append(sum);
+   const ul=document.createElement('ul');
+   for(const x of items.slice(0,30)){
+     const row=document.createElement('li'), t=document.createElement('bdi'), m=document.createElement('small');
+     t.dir='auto';t.textContent=taskTitle(x)||(x.task?x.name+' · '+x.task:x.name);m.textContent=x.task?x.name+' · '+x.task:x.name;
+     row.append(t,m);ul.append(row);
+   }
+   if(items.length>30){const more=document.createElement('li');more.textContent='ועוד '+(items.length-30);ul.append(more)}
+   det.append(ul);li.append(det);list.append(li);
  }
 }
 for(const id of ['build','test','fix','ship']){
