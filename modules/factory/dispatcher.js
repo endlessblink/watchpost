@@ -61,7 +61,9 @@ class Dispatcher {
             if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
             if (runs.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
             const last = runs[runs.length - 1];
-            if (last && last.ended_at && !ignoreBackoff) {
+            // Noam's own retry after the last attempt ended starts it now: the doubling back-off had grown to 4 h by attempt 9.
+            const retried = last && last.ended_at && this.db().prepare("SELECT 1 FROM events WHERE project=? AND task=? AND kind='retry' AND at>? LIMIT 1").get(this.project, t.id, last.ended_at);
+            if (last && last.ended_at && !ignoreBackoff && !retried) {
                 const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
                 if (Date.parse(last.ended_at) + wait > this.clock()) return false;
             }

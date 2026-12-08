@@ -196,6 +196,17 @@ describe('dispatcher', () => {
         expect(seen).toMatch(/^BEHAVIOUR_DIR=/m); // a name the project allows on purpose
     });
 
+    it("Noam's retry starts the next attempt now, past the failure back-off", async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        d.step(); await settle();
+        d.backoffSeconds = 3600;
+        expect(d.pick()).toEqual([]);
+        await sleep(20);
+        store.event('demo', 'TASK-1', 'retry', '');
+        expect(d.pick()).toEqual(['TASK-1']);
+    });
+
     it('three failed attempts stop for Noam', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
