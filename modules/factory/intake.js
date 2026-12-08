@@ -79,11 +79,26 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
     } finally { plan.close(); }
 }
 
+// Every way to continue a stopped task needs Noam's one-time approval token (9.12.2026: one approval message was quoted
+// to continue a stopped task again and again). The token is minted by the hub only from Noam's own tap on a card, is
+// bound to task + action + attempt and is used up here; free text or a message id is never accepted. Fails closed.
+async function approved({ project, task, action, attempt = null, approval, consume }, store) {
+    if (!approval || typeof approval !== 'string') throw new Error(`${action} needs Noam's one-time approval token (--approval); free text or a message id is never accepted`);
+    const check = consume || require('./approval-client').consumeApproval;
+    const r = await check({ token: approval, task, action, attempt });
+    if (!r || r.ok !== true) throw new Error(`${action} refused: ${r?.reason || 'approval not confirmed'}`);
+    const seen = require('crypto').createHash('sha256').update(approval).digest('hex').slice(0, 12);
+    store.event(project, task, 'approval', JSON.stringify({ action, attempt, token: seen }));
+    return seen;
+}
+
 // Noam answers a stopped task with "retry": its stop questions are answered, it gets one more attempt, and it goes
 // back to the plan as ready. The spend and time limits are unchanged. (8.12.2026: "Retry" was offered but had no way in.)
-function retry(store, { project, repo, settings, task, note = '' }) {
-    const open = store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind IN ('attempts','over-spend','over-time')").all(project, task);
+async function retry(store, { project, repo, settings, task, note = '', approval, consume }) {
+    const open = store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind IN ('attempts','over-spend','over-time','factory-fault')").all(project, task);
     if (!open.length) throw new Error(`${task} is not stopped (no open question asking to retry it)`);
+    const next = store.db.prepare('SELECT COUNT(*) n FROM runs WHERE project=? AND task=?').get(project, task).n + 1;
+    await approved({ project, task, action: 'retry', attempt: next, approval, consume }, store);
     for (const q of open) store.answer(q.id, 'retry');
     store.event(project, task, 'retry', note);
     const plan = openPlan(store, project, repo, settings);
@@ -102,7 +117,7 @@ const WALK = /^tester\b/;
 // every check runs again on the same commit, nothing is skipped. (8.12.2026 Desk attempt 6: the gate refused only
 // because the factory's check copy had lost the git history the gate reads; fixed in the factory, not in the Desk.)
 const FULL = /^full check failed\b/;
-function recheck(store, { project, repo, settings, run: runId, why = '', ownerApproved = '' }) {
+async function recheck(store, { project, repo, settings, run: runId, why = '', approval, consume }) {
     const run = store.db.prepare('SELECT * FROM runs WHERE project=? AND id=?').get(project, Number(runId));
     if (!run) throw new Error(`no run ${runId} in ${project}`);
     if (run.status !== 'rejected' || !run.head) throw new Error(`run ${runId} is ${run.status}; only a rejected, saved change can be checked again`);
@@ -112,11 +127,12 @@ function recheck(store, { project, repo, settings, run: runId, why = '', ownerAp
     // mistake (8.12.2026 Desk attempt 4: the owner's settings commit read as the builder's edit). A real one stays.
     const { loadContract, tampering } = require('./contract');
     const stillTampering = reasons.some(r => /^tampering: /.test(r)) ? tampering(loadContract(store, project, run.task), repo, run.head, run.base || undefined) : [];
-    const allowed = r => FACTORY_SIDE.test(r) || (ownerApproved && WALK.test(r)) || (ownerApproved && why.trim() && FULL.test(r)) || (/^tampering: /.test(r) && !stillTampering.length);
+    const allowed = r => FACTORY_SIDE.test(r) || WALK.test(r) || (why.trim() && FULL.test(r)) || (/^tampering: /.test(r) && !stillTampering.length);
     if (!reasons.length || !reasons.every(allowed)) throw new Error(`run ${runId} was rejected by a check of the change itself, not by the factory: ${reasons.join('; ').slice(0, 300)}`);
+    const seen = await approved({ project, task: run.task, action: 'recheck', attempt: run.attempt, approval, consume }, store);
     for (const q of store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind='attempts'").all(project, run.task)) store.answer(q.id, 'recheck');
     store.db.prepare("UPDATE runs SET status='built', error='' WHERE id=?").run(run.id);
-    store.event(project, run.task, 'recheck', `run ${run.id} (${run.head.slice(0, 10)}) checked again${ownerApproved ? ` (Noam approved: ${ownerApproved})` : ''}: ${why || reasons.join('; ')}`);
+    store.event(project, run.task, 'recheck', `run ${run.id} (${run.head.slice(0, 10)}) checked again (Noam's approval ${seen}): ${why || reasons.join('; ')}`);
     const plan = openPlan(store, project, repo, settings);
     try { plan.setStatus(run.task, 'review'); } finally { plan.close(); }
     return { run: run.id, task: run.task, head: run.head };
@@ -125,15 +141,15 @@ function recheck(store, { project, repo, settings, run: runId, why = '', ownerAp
 // A joined change that the project's own release then refused (8.12.2026 Desk: attempt 4 joined, then release.sh failed
 // on the ring check): the task opens again for one more attempt that starts from the joined line, and the refusal is
 // the next builder's lesson. Only with the owner's approval (his message id); counts as a retry.
-function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
-    if (!ownerApproved) throw new Error('reopening a joined task needs the id of the message in which Noam approves it');
+async function reopen(store, { project, repo, settings, task, why, approval, consume }) {
     if (!why || !why.trim()) throw new Error('say what the release refused (--why), it is the next builder\'s lesson');
     const run = store.db.prepare("SELECT * FROM runs WHERE project=? AND task=? ORDER BY id DESC LIMIT 1").get(project, task);
     if (!run || run.status !== 'joined') throw new Error(`${task}: its last run is ${run ? run.status : 'missing'}; only a joined task is reopened`);
+    const seen = await approved({ project, task, action: 'reopen', attempt: run.attempt, approval, consume }, store);
     // Its code stays joined on the private line (the next attempt starts from it); the run is marked "refused" so the task
     // can be picked again.
     store.db.prepare("UPDATE runs SET status='refused', error=? WHERE id=?").run(`after joining, the release refused it: ${why.trim()}`.slice(0, 1000), run.id);
-    store.event(project, task, 'retry', `reopened after release refused run ${run.id} (Noam approved: ${ownerApproved}): ${why.trim()}`);
+    store.event(project, task, 'retry', `reopened after release refused run ${run.id} (Noam's approval ${seen}): ${why.trim()}`);
     const plan = openPlan(store, project, repo, settings);
     try { plan.setStatus(task, 'planned'); } finally { plan.close(); }
     return { task, run: run.id, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
@@ -143,15 +159,15 @@ function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
 // stallMinutes: this task's own stall limit. spendOverDayUsd: with Noam's approval (the id of his message), this task's NEXT
 // build may start although today's spend has reached the daily cap, up to that many dollars over it; used up once it starts.
 const TASK_LIMITS = ['stallMinutes', 'spendOverDayUsd'];
-function setTaskLimit(store, { project, task, key, value, ownerApproved = '' }) {
+async function setTaskLimit(store, { project, task, key, value, approval, consume }) {
     if (!TASK_LIMITS.includes(key)) throw new Error(`a task may set only: ${TASK_LIMITS.join(', ')}`);
     const n = Number(value);
     if (key === 'stallMinutes' && !(n > 0 && n <= 120)) throw new Error(`${key} must be a number of minutes from 1 to 120`);
     if (key === 'spendOverDayUsd') {
         if (!(n > 0 && n <= 5)) throw new Error(`${key} must be a number of dollars from 0.01 to 5`);
-        if (!ownerApproved) throw new Error('going over the daily cap needs the id of the message in which Noam approves it');
     }
-    store.event(project, task, 'limit', JSON.stringify({ key, value: n, ...(ownerApproved ? { ownerApproved } : {}) }));
+    const seen = key === 'spendOverDayUsd' ? await approved({ project, task, action: 'limit', attempt: null, approval, consume }, store) : null;
+    store.event(project, task, 'limit', JSON.stringify({ key, value: n, ...(seen ? { approval: seen } : {}) }));
     return { task, key, value: n };
 }
 

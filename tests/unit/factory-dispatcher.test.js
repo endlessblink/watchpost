@@ -61,6 +61,9 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
 });
 
+// Noam's one-time approval: the test stands in for the hub (a token that is accepted, or refused).
+const ok = { approval: 'tok', consume: async () => ({ ok: true }) };
+
 describe('dispatcher', () => {
     it('starts at most the cap, only tasks with a contract, never two that touch the same files', () => {
         const s = setup({ builders: 3 });
@@ -221,8 +224,13 @@ describe('dispatcher', () => {
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         d.step(); await settle();
         expect(d.pick()).toEqual([]);
-        expect(() => require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings: s, task: 'TASK-2' })).toThrow(/not stopped/);
-        const r = require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings: s, task: 'TASK-1', note: 'typed message still shows twice' });
+        const { retry } = require('../../modules/factory/intake.js');
+        await expect(retry(store, { project: 'demo', repo, settings: s, task: 'TASK-2', ...ok })).rejects.toThrow(/not stopped/);
+        await expect(retry(store, { project: 'demo', repo, settings: s, task: 'TASK-1' })).rejects.toThrow(/approval token/);
+        expect(store.openQuestions('demo').length).toBe(1); // a refused retry answers nothing
+        const asked = [];
+        const r = await retry(store, { project: 'demo', repo, settings: s, task: 'TASK-1', note: 'typed message still shows twice', approval: 'tok', consume: async a => { asked.push(a); return { ok: true }; } });
+        expect(asked).toEqual([{ token: 'tok', task: 'TASK-1', action: 'retry', attempt: 2 }]);
         expect(r).toMatchObject({ answered: 1, attemptsAllowed: 2 });
         expect(store.openQuestions('demo')).toEqual([]);
         d.plan.sync();
@@ -247,7 +255,7 @@ describe('dispatcher', () => {
         expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).not.toContain('The browser walk');
     });
 
-    it('a change rejected only because the factory\'s tester failed is checked again as it is; a real rejection never (8.12.2026)', () => {
+    it('a change rejected only because the factory\'s tester failed is checked again as it is; a real rejection never (8.12.2026)', async () => {
         const s = setup();
         const { recheck } = require('../../modules/factory/intake.js');
         const add = (reasons) => {
@@ -256,26 +264,33 @@ describe('dispatcher', () => {
             return id;
         };
         const real = add(['done check "x" failed (exit 1): FAIL']);
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: real })).toThrow(/rejected by a check of the change itself/);
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: real, ...ok })).rejects.toThrow(/rejected by a check of the change itself/);
         const mixed = add(['tester (codex-tester) test refused: the tester wrote no test', 'quick check failed (exit 1): x']);
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: mixed })).toThrow(/not by the factory/);
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: mixed, ...ok })).rejects.toThrow(/not by the factory/);
         const ours = add(['tester (codex-tester) test refused: the tester wrote no test']);
-        expect(recheck(store, { project: 'demo', repo, settings: s, run: ours })).toMatchObject({ run: ours, task: 'TASK-1' });
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: ours })).rejects.toThrow(/one-time approval token/);
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: ours, approval: 'used', consume: async () => ({ ok: false, reason: 'token already used' }) })).rejects.toThrow(/token already used/);
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(ours).status).toBe('rejected');
+        expect(await recheck(store, { project: 'demo', repo, settings: s, run: ours, ...ok })).toMatchObject({ run: ours, task: 'TASK-1' });
         expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(ours).status).toBe('built');
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: ours })).toThrow(/only a rejected/);
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: ours, ...ok })).rejects.toThrow(/only a rejected/);
         const walk = add(['tester (codex-tester): 3 of 3 browser runs failed: element(s) not found']);
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: walk })).toThrow(/not by the factory/);
-        expect(recheck(store, { project: 'demo', repo, settings: s, run: walk, ownerApproved: 'cmsg_1' })).toMatchObject({ run: walk });
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
-        // a full-check refusal: only with his approval AND a stated factory fix; the hidden checks never
+        expect(await recheck(store, { project: 'demo', repo, settings: s, run: walk, ...ok })).toMatchObject({ run: walk });
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ...ok })).rejects.toThrow(/not by the factory/);
+        // a full-check refusal: only with a stated factory fix; the hidden checks never
         const full = add(["full check failed (exit 1): check 'gate' failed"]);
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full })).toThrow(/not by the factory/);
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
-        expect(recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1', why: 'check copy lost git history; fixed in ccc73a4' })).toMatchObject({ run: full });
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL', "full check failed (exit 1): y"]), ownerApproved: 'cmsg_1', why: 'w' })).toThrow(/not by the factory/);
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: full, ...ok })).rejects.toThrow(/not by the factory/);
+        expect(await recheck(store, { project: 'demo', repo, settings: s, run: full, ...ok, why: 'check copy lost git history; fixed in ccc73a4' })).toMatchObject({ run: full });
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL', "full check failed (exit 1): y"]), ...ok, why: 'w' })).rejects.toThrow(/not by the factory/);
+        // the token is asked for this exact task, action and attempt, and only a short fingerprint of it is kept
+        const asked = [];
+        const w2 = add(['tester (codex-tester): 1 of 3 browser runs failed']);
+        await recheck(store, { project: 'demo', repo, settings: s, run: w2, approval: 'secret-token', consume: async a => { asked.push(a); return { ok: true }; } });
+        expect(asked).toEqual([{ token: 'secret-token', task: 'TASK-1', action: 'recheck', attempt: 1 }]);
+        expect(JSON.stringify(store.db.prepare("SELECT detail FROM events WHERE kind IN ('approval','recheck')").all())).not.toContain('secret-token');
     });
 
-    it('a "tampering" rejection the check no longer finds may be checked again; real tampering never (8.12.2026)', () => {
+    it('a "tampering" rejection the check no longer finds may be checked again; real tampering never (8.12.2026)', async () => {
         const s = setup();
         contractFor(s, 'TASK-1');
         const { recheck } = require('../../modules/factory/intake.js');
@@ -295,20 +310,21 @@ describe('dispatcher', () => {
             store.db.prepare("INSERT INTO verdicts(run,checker,result,reasons,at) VALUES(?,'codex','rejected',?,'2026-12-08T00:00:00Z')").run(id, JSON.stringify(['tampering: added protected tests/owner.txt']));
             return id;
         };
-        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(cheat) })).toThrow(/not by the factory/);
-        const ok = add(honest);
-        expect(recheck(store, { project: 'demo', repo, settings: s, run: ok })).toMatchObject({ run: ok });
+        await expect(recheck(store, { project: 'demo', repo, settings: s, run: add(cheat), ...ok })).rejects.toThrow(/not by the factory/);
+        const good = add(honest);
+        expect(await recheck(store, { project: 'demo', repo, settings: s, run: good, ...ok })).toMatchObject({ run: good });
     });
 
-    it('a joined task the release refused opens again only with Noam\'s approval, and the refusal is the lesson (8.12.2026)', () => {
+    it('a joined task the release refused opens again only with Noam\'s approval, and the refusal is the lesson (8.12.2026)', async () => {
         const s = setup();
         contractFor(s, 'TASK-1');
         const { reopen } = require('../../modules/factory/intake.js');
-        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'x', ownerApproved: 'cmsg_1' })).toThrow(/only a joined task/);
+        await expect(reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'x', ...ok })).rejects.toThrow(/only a joined task/);
         store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,head) VALUES('demo','TASK-1',1,'script','b','c','joined','2026-12-08T00:00:00Z','abc')").run();
-        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'ring check' })).toThrow(/approves/);
-        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: '', ownerApproved: 'cmsg_1' })).toThrow(/--why/);
-        const r = reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'a tap on a closed ring did not open it', ownerApproved: 'cmsg_1' });
+        await expect(reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'ring check' })).rejects.toThrow(/approval token/);
+        await expect(reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'ring check', ownerApproved: 'cmsg_1' })).rejects.toThrow(/approval token/);
+        await expect(reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: '', ...ok })).rejects.toThrow(/--why/);
+        const r = await reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'a tap on a closed ring did not open it', ...ok });
         expect(r).toMatchObject({ task: 'TASK-1', attemptsAllowed: 4 });
         d.plan.sync();
         expect(d.pick()).toEqual(['TASK-1']);
@@ -319,9 +335,9 @@ describe('dispatcher', () => {
         const s = setup({ stallMinutes: 0.02 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
         const { setTaskLimit } = require('../../modules/factory/intake.js');
-        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'attempts', value: 9 })).toThrow(/only/);
-        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 0 })).toThrow(/1 to 120/);
-        setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 30 });
+        await expect(setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'attempts', value: 9 })).rejects.toThrow(/only/);
+        await expect(setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 0 })).rejects.toThrow(/1 to 120/);
+        await setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 30 });
         expect(d.stallMinutes('TASK-1')).toBe(30);
         expect(d.stallMinutes('TASK-2')).toBe(0.02);
         const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'), '/runs/9');
@@ -336,18 +352,20 @@ describe('dispatcher', () => {
         expect(status('TASK-2')).not.toContain('stalled');
     });
 
-    it('over the daily cap, only a task Noam allowed may start, once, and only up to the amount he allowed (9.12.2026)', () => {
+    it('over the daily cap, only a task Noam allowed may start, once, and only up to the amount he allowed (9.12.2026)', async () => {
         const s = setup({ spendPerDayUsd: 1 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
         store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,spend) VALUES('demo','TASK-9',1,'b','br','c','failed',?,1.5)").run(new Date().toISOString());
         expect(d.pick()).toEqual([]);
         const { setTaskLimit } = require('../../modules/factory/intake.js');
-        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2 })).toThrow(/approves/);
-        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 9, ownerApproved: 'cmsg_1' })).toThrow(/0.01 to 5/);
-        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2, ownerApproved: 'cmsg_1' });
+        await expect(setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2 })).rejects.toThrow(/approval token/);
+        await expect(setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2, approval: 'x', consume: async () => ({ ok: false, reason: 'not signed' }) })).rejects.toThrow(/not signed/);
+        expect(d.pick()).toEqual([]);
+        await expect(setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 9, ...ok })).rejects.toThrow(/0.01 to 5/);
+        await setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2, ...ok });
         expect(d.pick()).toEqual(['TASK-2']); // 1.5 < 1 + 2
         expect(d.pick()).toEqual([]);         // used up once it was picked
-        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 0.4, ownerApproved: 'cmsg_1' });
+        await setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 0.4, ...ok });
         expect(d.pick()).toEqual([]);         // 1.5 is past 1 + 0.4
         expect(d.limits.spendPerDayUsd).toBe(1); // the cap itself never moves
     });
