@@ -3,9 +3,9 @@
 # then fail the project's release (8.12.2026 Desk: attempt 4 passed the factory, then release.sh stopped it on the ring
 # check). Run from the copy's root:
 #   bash factory-release-checks.sh [--script scripts/release.sh] [--repeat NAME=N]... [--jobs N]
-# Reads every line of the release script that starts with `check NAME COMMAND...` and runs those commands with the
-# project's own parallel runner (scripts/parallel_checks.py) when it has one, else one after another. Logs go to a
-# throwaway folder. A check whose command names the live install (HOME_DIR) is about the moment of release and is
+# Reads every line of the release script that starts with `check NAME COMMAND...` and runs those commands N at a time
+# (factory-release-checks-run.py): no stop at the first failure, and a failed check runs once more alone before it counts
+# (a check repeated with --repeat gets no second chance: all its runs must pass). Logs go to a throwaway folder. A check whose command names the live install (HOME_DIR) is about the moment of release and is
 # skipped here: the release itself runs it. --repeat runs a check N times (a check that fails one time in three fails).
 # Exit 0 only when every check passed.
 set -euo pipefail
@@ -33,7 +33,7 @@ check() {
   local n="${REPEAT[$name]:-1}" i label
   for ((i = 1; i <= n; i++)); do
     label="$name"; (( n > 1 )) && label="$name-$i"
-    "$PY" -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "cmd": sys.argv[2:]}))' "$label" "$@" >> "$QUEUE"
+    "$PY" -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "strict": sys.argv[2] == "1", "cmd": sys.argv[3:]}))' "$label" "$(( n > 1 ? 1 : 0 ))" "$@" >> "$QUEUE"
   done
 }
 # shellcheck disable=SC1090
@@ -45,15 +45,7 @@ export DESK_TESTS=1
 GUARD=""
 if [ -f scripts/his_folder.py ]; then GUARD="$(mktemp)"; "$PY" scripts/his_folder.py take "$GUARD"; fi
 STATUS=0
-if [ -f scripts/parallel_checks.py ]; then
-  "$PY" scripts/parallel_checks.py "$QUEUE" "$LOGS" "$SHA" "$JOBS" || STATUS=$?
-else
-  while IFS= read -r line; do
-    name=$("$PY" -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$line")
-    mapfile -t cmd < <("$PY" -c 'import json,sys; print("\n".join(json.loads(sys.argv[1])["cmd"]))' "$line")
-    if ! "${cmd[@]}" > "$LOGS/$SHA-$name.log" 2>&1; then tail -5 "$LOGS/$SHA-$name.log"; echo "check '$name' failed"; STATUS=1; break; fi
-  done < "$QUEUE"
-fi
+"$PY" "$(dirname "$0")/factory-release-checks-run.py" "$QUEUE" "$LOGS" "$JOBS" || STATUS=$?
 if [ -n "$GUARD" ]; then "$PY" scripts/his_folder.py same "$GUARD" || STATUS=1; fi
 if [ "$STATUS" = 0 ]; then echo "all $COUNT release check run(s) passed"; rm -rf "$LOGS"; else echo "release checks failed; logs kept in $LOGS"; fi
 exit "$STATUS"

@@ -44,4 +44,22 @@ describe('the project release check list, run by the factory', () => {
             expect(r.stdout).toMatch(/release checks failed/);
         } finally { for (const d of [once, thrice]) fs.rmSync(d, { recursive: true, force: true }); }
     });
+    it('does not stop at the first failure; a failed check gets one lone rerun, a real failure still fails (8.12.2026)', () => {
+        const dir = project([
+            "check bad bash -c 'exit 1'",
+            "check flaky bash -c 'n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; [ $n -ne 1 ]'",
+            "check later bash -c 'echo yes > later'",
+        ]);
+        const ok = project(["check flaky bash -c 'n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; [ $n -ne 1 ]'"]);
+        try {
+            const r = run(dir, '--jobs', '1');
+            expect(r.status).not.toBe(0);
+            expect(r.stdout).toMatch(/check 'bad' failed/);
+            expect(r.stdout).not.toMatch(/check 'flaky' failed/);
+            expect(fs.existsSync(path.join(dir, 'later'))).toBe(true);
+            const r2 = run(ok);
+            expect(r2.status).toBe(0);
+            expect(r2.stdout).toMatch(/passed only when run again alone .*: flaky/);
+        } finally { for (const d of [dir, ok]) fs.rmSync(d, { recursive: true, force: true }); }
+    });
 });
