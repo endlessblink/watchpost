@@ -176,3 +176,18 @@ TASK-3 spend recorded so far: $2.13 of the $5 cap (attempt 5 recorded none).
 **What a next try would need,** if Noam wants one:
 - a longer stall limit for this task, or a builder that writes its progress note;
 - the same lesson.
+
+## Attempt 6 (8.12.2026, 20:17–20:49 Israel time): rejected at the full check; stopped for good; nothing released
+
+- Factory change first (commit 68aaf22): one task may have its own stall limit (`watchpost-factory limit DIR TASK stallMinutes N`, 1–120; the global default is unchanged). Files the builder edits in its copy now count as progress. The brief names the progress file and says to update it at least every 5 minutes. Factory unit tests: 127 pass; one unrelated failure in the Factory page test comes from other people's uncommitted page edits.
+- TASK-3 stall limit set to 30 minutes, for this task only. One more attempt was approved with the same ring lesson. The builder ran on the subscription.
+- The builder finished in 10 minutes (commit 51ce8bd on `factory/task-3-a6`, only `web/app.js`, +25/−1): a reload while a reply is pending now follows only the last exchange, with no periodic refresh.
+- The full check (the whole Desk release list, the ring check 3 times alone):
+  - **ring check (`regular`) passed 3 of 3**;
+  - `zones` and `talk-stays` failed once among the parallel jobs and passed alone;
+  - **`gate` failed, alone as well**: "this change touches what the model is given on 7 cases (A1 A2 A3 A4 D1 D2 D3): they need a live run on chatgpt/gpt-6.1-sol … The release waits for it."
+- My reading: the change touches only the page script, which the model is never given. The real release run of attempt 4 (on Noam's own home) printed "no case is touched by this change". So the gate's refusal most likely comes from the factory's sandboxed home: a different model or different given text is seen there. It does not come from this fix. It still counts as a failed check. As instructed, I stopped here: no recheck, no further attempt, no live model run.
+- Live Desk is unchanged: `releases/acc0d5a`, `desk.service` active. Logs: `/media/endlessblink/data/.dev-tmp/endlessblink/tmp.OoOf3InPDb`.
+- To release this fix later, two things are needed:
+  - the factory must run the gate against Noam's real model setting (or the gate is run on the release path only, as release.sh already does);
+  - a fresh approval to try again.
