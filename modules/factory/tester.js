@@ -36,12 +36,49 @@ function vetTest(text, scenarios) {
     return p;
 }
 
+// "fakes": stand-ins for services OUTSIDE the app that a built copy cannot honestly reach, each answering fixed JSON,
+// its address handed to the app in the named setting, e.g. { "env": "DESK_STT_URL", "path": "/transcribe",
+// "json": { "text": "words" } } (8.12.2026 Desk pilot: the speech helper turned the browser's fake microphone tone
+// into nothing). The app's own server is never faked; the walk still goes through it.
+const FAKE = "const [file]=process.argv.slice(1);const f=JSON.parse(require('fs').readFileSync(file,'utf8'));" +
+    "const s=require('http').createServer((q,r)=>{q.resume();q.on('end',()=>{const hit=!f.path||q.url.split('?')[0]===f.path;" +
+    "r.writeHead(hit?(f.status||200):404,{'Content-Type':'application/json'});r.end(hit?JSON.stringify(f.json??{}):'{}')})});" +
+    "s.listen(0,'127.0.0.1',()=>console.log(s.address().port))";
+function startFakes(list, dir) {
+    return list.map((f, i) => {
+        if (!f || !f.env) throw new Error('a fake needs "env", the setting that carries its address to the app');
+        const spec = path.join(dir, `fake-${i}.json`);
+        fs.writeFileSync(spec, JSON.stringify(f));
+        const out = path.join(dir, `fake-${i}.port`);
+        const fd = fs.openSync(out, 'w');
+        const child = spawn(process.execPath, ['-e', FAKE, spec], { detached: true, stdio: ['ignore', fd, 'ignore'] });
+        child.unref();
+        fs.closeSync(fd);
+        for (let n = 0; n < 40; n++) {
+            const port = fs.readFileSync(out, 'utf8').trim();
+            if (port) return { env: f.env, url: `http://127.0.0.1:${port}`, pid: child.pid };
+            spawnSync('sleep', ['0.1']);
+        }
+        try { process.kill(child.pid, 'SIGTERM'); } catch { /* gone */ }
+        throw new Error(`the fake for ${f.env} did not start`);
+    });
+}
+
 // Start the built copy on a free port (synchronous, like the rest of the checker). Returns { url, stop, log }.
 function startApp(copy, settings, workdir) {
     const port = Number(spawnSync(process.execPath, ['-e', "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})"], { encoding: 'utf8' }).stdout.trim());
     const env = { ...process.env };
-    for (const [k, v] of Object.entries(settings.app.env || {})) env[k] = String(v).replace('{port}', port);
-    const argv = toArgv(settings.app.start).map(a => a.replace('{port}', port));
+    // "files": written to a folder of this start's own ({dir}), e.g. the app's own recorded test model, so a built copy
+    // answers without a signed-in assistant (8.12.2026 Desk pilot: the copy's assistants never replied).
+    const dir = fs.mkdtempSync(path.join(workdir, 'app-'));
+    const fill = s => String(s).replaceAll('{port}', String(port)).replaceAll('{dir}', dir);
+    for (const [name, content] of Object.entries(settings.app.files || {})) {
+        fs.writeFileSync(path.join(dir, path.basename(name)), typeof content === 'string' ? content : JSON.stringify(content));
+    }
+    const fakes = startFakes(settings.app.fakes || [], dir);
+    for (const f of fakes) env[f.env] = f.url;
+    for (const [k, v] of Object.entries(settings.app.env || {})) env[k] = fill(v);
+    const argv = toArgv(settings.app.start).map(fill);
     const logFile = path.join(workdir, 'app.log');
     const fd = fs.openSync(logFile, 'a');
     const child = spawn(argv[0], argv.slice(1), { cwd: copy, env, detached: true, stdio: ['ignore', fd, fd] });
@@ -49,7 +86,10 @@ function startApp(copy, settings, workdir) {
     fs.closeSync(fd);
     const url = `http://127.0.0.1:${port}`;
     const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '');
-    const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } };
+    const stop = () => {
+        try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
+        for (const f of fakes) try { process.kill(f.pid, 'SIGTERM'); } catch { /* gone */ }
+    };
     for (let i = 0; i < 120; i++) {
         spawnSync('sleep', ['0.25']);
         if (spawnSync('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url + (settings.app.ready || '/')]).status === 0) {
@@ -72,7 +112,10 @@ function runTests(files, { url, workdir, runs }) {
     const results = [];
     for (let n = 1; n <= runs; n++) {
         const evidence = path.join(workdir, `run-${n}`);
-        const r = spawnSync(process.execPath, [PLAYWRIGHT, 'test', ...files, '--reporter=line', '--retries=0', '--workers=1', `--output=${evidence}`, '--trace=on'],
+        // Playwright reads each name as a pattern on the file's path: anchored on the whole path, so a same-named file in
+        // a folder below is not run too (8.12.2026: the before-the-change copy of the walk ran against the fix).
+        const exact = files.map(f => `^${path.resolve(workdir, f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+        const r = spawnSync(process.execPath, [PLAYWRIGHT, 'test', ...exact, '--reporter=line', '--retries=0', '--workers=1', `--output=${evidence}`, '--trace=on'],
             { cwd: workdir, encoding: 'utf8', timeout: 10 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
                 env: { ...process.env, FACTORY_APP_URL: url, NODE_PATH: path.dirname(path.dirname(PLAYWRIGHT)), PLAYWRIGHT_HTML_OPEN: 'never', CI: '1' } });
         const lines = `${r.stdout || ''}${r.stderr || ''}`.split('\n').map(l => l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim()).filter(Boolean);
@@ -83,9 +126,12 @@ function runTests(files, { url, workdir, runs }) {
 }
 
 // The tester's walk, once, on a copy of the code before the change. Returns { ok, summary } or { error }.
+// Beside the test folder, never in it: what is in it is run as the walk of the change.
 function baselineWalk({ repo, base, settings, workdir, testFile }) {
-    const dir = path.join(workdir, 'baseline');
-    const copy = require('./checker').freshCopy(repo, base, path.join(dir, 'copy'));
+    const dir = `${workdir}-baseline`;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const copy = require('./checker').freshCopy(repo, base, `${dir}-copy`);
     if (settings.setup) {
         const s = spawnSync('/bin/bash', ['-c', settings.setup], { cwd: copy, encoding: 'utf8', timeout: 600000 });
         if (s.status !== 0) return { error: `setup failed on the code before the change (exit ${s.status})` };
@@ -121,7 +167,10 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
             `Use: const { test, expect } = require('playwright/test'); open the app with page.goto(process.env.FACTORY_APP_URL + '/...'). Put a comment "// scenario N" before the steps of scenario N, and at least one expect() for each. ` +
             `Prefer roles and visible text (getByRole, getByText) to CSS. Do not change any file of the app. ` +
             `Walk the real app as it runs, with its own server and a throwaway store: never stub, mock or intercept its requests (no page.route, context.route or fulfill). ` +
-            `Your test is also run on the code from before the change, where it must fail on the problem the task fixes, and on the built change, where it must pass. Scenarios:\n${scenarios.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
+            `Your test is also run on the code from before the change, where it must fail on the problem the task fixes, and on the built change, where it must pass. ` +
+            `So assert only what the scenarios promise about the problem the task fixes; never fail on things outside it, such as the words of an assistant's reply or how long an outside service takes. ` +
+            (settings.qa?.notes ? `About this app's built copy: ${[].concat(settings.qa.notes).join(' ')} ` : '') +
+            `Scenarios:\n${scenarios.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
         const argv = toArgv(agent.argv).map(a => a.replace('{brief}', prompt).replace('{task}', run.task).replace('{testDir}', workdir));
         const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
             env: agentEnv({ FACTORY_APP_URL: app.url, FACTORY_COPY: copy, FACTORY_UI_TEST: testFile, FACTORY_TASK: run.task, FACTORY_ROLE: 'qa', FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });

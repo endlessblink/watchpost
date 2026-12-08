@@ -95,3 +95,71 @@ describe('the walk is of the real app, and fails first', () => {
         } finally { store.close(); fs.rmSync(t.root, { recursive: true, force: true }); }
     }, 180000);
 });
+
+// 8.12.2026 Desk recheck: (1) the before-the-change copy of the walk sat in the test folder and ran against the fix too;
+// (2) the built copy had no signed-in assistant and its speech helper turned the fake microphone into nothing. Now the
+// baseline lives beside the test folder and the file filter is exact; "files" and "fakes" give a copy the app's own
+// recorded model and stand-ins for outside services; the brief asks only what the scenarios promise, plus the notes.
+describe('the walk checks only the change, on a copy that can answer', () => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+    const { execFileSync } = require('node:child_process');
+    const { uiTest, runTests, startApp } = require('../../modules/factory/tester.js');
+    const { Store } = require('../../modules/factory/store.js');
+    it('runs only the named file, not a same-named file in a folder below', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-exact-'));
+        try {
+            const ok = "const { test, expect } = require('playwright/test'); test('ok', async () => { expect(1).toBe(1); });\n";
+            fs.writeFileSync(path.join(dir, 'TASK-1.spec.js'), ok);
+            fs.mkdirSync(path.join(dir, 'below'));
+            fs.writeFileSync(path.join(dir, 'below', 'TASK-1.spec.js'), "const { test, expect } = require('playwright/test'); test('bad', async () => { expect(1).toBe(2); });\n");
+            const [r] = runTests(['TASK-1.spec.js'], { url: 'http://127.0.0.1:9', workdir: dir, runs: 1 });
+            expect(r.ok).toBe(true);
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }, 120000);
+    it('gives the app its files and fakes, and stops the fakes with it', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-fakes-'));
+        const copy = path.join(root, 'copy'); fs.mkdirSync(copy);
+        fs.writeFileSync(path.join(copy, 'server.js'), "const fs=require('fs');require('http').createServer(async (q,s)=>{const t=await (await fetch(process.env.SPEECH_URL+'/transcribe',{method:'POST',body:'x'})).json();s.end(t.text+'|'+fs.readFileSync(process.env.REC,'utf8'))}).listen(+process.argv[2],'127.0.0.1')");
+        const settings = { app: { start: ['node', 'server.js', '{port}'], ready: '/', env: { REC: '{dir}/rec.json' },
+            files: { 'rec.json': [{ wait: 1 }, 'noted'] }, fakes: [{ env: 'SPEECH_URL', path: '/transcribe', json: { text: 'spoken words' } }] } };
+        const app = startApp(copy, settings, root);
+        try {
+            const body = execFileSync('curl', ['-fsS', app.url + '/'], { encoding: 'utf8' });
+            expect(body).toBe('spoken words|[{"wait":1},"noted"]');
+        } finally { app.stop(); }
+        execFileSync('sleep', ['0.5']);
+        const ports = fs.readdirSync(root).filter(d => d.startsWith('app-')).flatMap(d => fs.readdirSync(path.join(root, d)).filter(f => f.endsWith('.port')).map(f => fs.readFileSync(path.join(root, d, f), 'utf8').trim()));
+        expect(ports.length).toBe(1);
+        expect(() => execFileSync('curl', ['-fsS', '-m', '2', `http://127.0.0.1:${ports[0]}/transcribe`], { stdio: 'ignore' })).toThrow();
+        fs.rmSync(root, { recursive: true, force: true });
+    }, 60000);
+    it('keeps the baseline outside the test folder and tells the tester to check only what the scenarios promise', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-brief-'));
+        const repo = path.join(root, 'repo'); fs.mkdirSync(repo);
+        const server = t => `require('http').createServer((q,s)=>s.end('<h1>${t}</h1>')).listen(+process.argv[2],'127.0.0.1')`;
+        fs.writeFileSync(path.join(repo, 'server.js'), server('Broken page'));
+        execFileSync('bash', ['-c', 'git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base'], { cwd: repo });
+        const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+        const copy = path.join(root, 'copy'); fs.mkdirSync(copy);
+        fs.writeFileSync(path.join(copy, 'server.js'), server('Fixed page'));
+        const brief = path.join(root, 'brief.txt');
+        fs.writeFileSync(path.join(root, 'agent.sh'), [
+            `printf %s "$1" > ${brief}`,
+            'f=$(printf %s "$1" | sed -n "s/.*exactly this path: \\([^ ]*\\) (also.*/\\1/p" | head -1)',
+            `printf "%s\\n" "const { test, expect } = require('playwright/test');" "test('walk', async ({ page }) => { await page.goto(process.env.FACTORY_APP_URL + '/');" "// scenario 1" "await expect(page.getByText('Fixed page')).toBeVisible(); });" > "$f"`,
+        ].join('\n'));
+        const store = new Store(path.join(root, 'home'));
+        try {
+            const settings = { app: { start: ['node', 'server.js', '{port}'], ready: '/' }, uiTest: { runs: 1 }, agentEnv: [], qa: { notes: 'The assistant is a recorded test model.' } };
+            const r = uiTest(store, { project: 'p', run: { id: 1, task: 'TASK-1', base }, contract: { title: 't', scenarios: ['see the fixed page'] }, copy, settings,
+                agent: { name: 'script', argv: ['/bin/bash', path.join(root, 'agent.sh'), '{brief}'] }, repo });
+            expect(r.verdict.pass).toBe(true);
+            const workdir = path.join(store.projectDir('p'), 'ui-test', '1');
+            expect(fs.existsSync(path.join(workdir, 'baseline'))).toBe(false);
+            expect(fs.existsSync(path.join(`${workdir}-baseline`, 'TASK-1.spec.js'))).toBe(true);
+            const text = fs.readFileSync(brief, 'utf8');
+            expect(text).toMatch(/assert only what the scenarios promise/);
+            expect(text).toMatch(/About this app's built copy: The assistant is a recorded test model\./);
+        } finally { store.close(); fs.rmSync(root, { recursive: true, force: true }); }
+    }, 180000);
+});
