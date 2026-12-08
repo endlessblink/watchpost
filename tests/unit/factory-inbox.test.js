@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const { Inbox, addKey, whoIs, readKeys, removeKey } = require('../../modules/factory/inbox.js');
 const { mountInboxRoutes, watchOnce, callBack } = require('../../modules/factory/inbox-api.js');
-const { InboxClient, handle, runLoop } = require('../../modules/factory/inbox-runner.js');
+const { InboxClient, handle, runLoop, syncDecisions, cardFor } = require('../../modules/factory/inbox-runner.js');
 
 let root, store, server, base, agentKey, runnerKey, otherKey, clock;
 beforeEach(async () => {
@@ -143,5 +143,60 @@ describe('factory inbox over HTTP', () => {
         expect(await callBack({ home: root })).toEqual([]);
         expect(got).toMatchObject([{ id: made.id, status: 'done', result: 'live: TASK-4', task: 'TASK-3', project: 'desk' }]);
         hs.close();
+    });
+
+    it('shows Noam one card per waiting request and brings his answer back; the runner then acts on it', async () => {
+        const runner = new InboxClient({ url: base, key: runnerKey });
+        await call('POST', '', agentKey, { project: 'desk', words: 'typed messages show twice' });
+        await call('POST', '', agentKey, { project: 'desk', words: 'second thing' });
+        // First: built, waits for release OK. Second: stuck.
+        await runLoop({ client: runner, projects: { desk: '/d' }, once: true, log: () => {},
+            work: async () => ({ status: 'needs-noam', result: 'built and passed every check', task: 'TASK-1', decision: { kind: 'release' } }) });
+        const r2 = await runner.claim(['desk']);
+        await runner.finish(r2.id, 'failed', 'tests red'); // attempt 1 of 3 -> back in the queue
+        expect((await runner.waiting()).map(r => [r.id, r.decision.kind])).toEqual([['REQ-1', 'release']]);
+        expect(cardFor((await runner.waiting())[0]).options.map(o => o.value)).toEqual(['approve', 'reject', 'route:desk']);
+
+        // A fake TermFleet: cards by id; Noam taps "approve" on REQ-1.
+        const posted = new Map();
+        const cards = { post: async c => { if (!posted.has(c.id)) posted.set(c.id, { ...c, state: 'pending', answer: null }); return posted.get(c.id); },
+            get: async id => posted.get(id) };
+        expect(await syncDecisions({ client: runner, cards })).toEqual([]);
+        expect(await syncDecisions({ client: runner, cards })).toEqual([]);
+        expect(posted.size).toBe(1);
+        Object.assign(posted.get('REQ-1'), { state: 'answered', answer: { value: 'approve', label: 'שחרר לאוויר' } });
+        expect(await syncDecisions({ client: runner, cards })).toEqual(['REQ-1']);
+        const back = await (await call('GET', '/REQ-1', agentKey)).json();
+        expect(back).toMatchObject({ status: 'queued', attempts: 0, answer: { value: 'approve', label: 'שחרר לאוויר' } });
+
+        // The runner releases through the project's own step, with the request and task in its environment.
+        const out = path.join(root, 'released.txt');
+        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK" > ${out}` }, once: true, log: () => {} });
+        expect(done).toMatchObject([{ status: 'done' }]);
+        expect(fs.readFileSync(out, 'utf8').trim()).toBe('REQ-1 TASK-1');
+        expect((await (await call('GET', '/REQ-1', agentKey)).json()).status).toBe('done');
+    });
+
+    it('route sends the work to that agent in TermFleet, retry runs again with his words, reject closes it', async () => {
+        const runner = new InboxClient({ url: base, key: runnerKey });
+        const inbox = new Inbox(store);
+        for (const w of ['a', 'b', 'c']) {
+            const r = inbox.submit({ agent: 'phone-chat', project: 'desk', words: w });
+            inbox.claim({ runner: 'vps' }); inbox.finish(r.id, 'vps', { status: 'needs-noam', result: 'unclear', decision: { kind: 'question' } });
+        }
+        expect(() => inbox.answer('REQ-1', { value: 'rm -rf' })).toThrow(/value/);
+        inbox.answer('REQ-1', { value: 'route:desk', label: 'העבר לסוכן של הפרויקט' });
+        inbox.answer('REQ-2', { value: 'own', label: 'only the typed case' });
+        inbox.answer('REQ-3', { value: 'reject', label: 'לא עכשיו' });
+        expect(inbox.get('REQ-3').status).toBe('cancelled');
+        const team = path.join(root, 'team.sh'), sent = path.join(root, 'sent.txt');
+        fs.writeFileSync(team, `#!/bin/sh\nprintf '%s|%s' "$1" "$2" > ${sent}\n`, { mode: 0o755 });
+        const seen = [];
+        await runLoop({ client: runner, projects: { desk: root }, teamCli: team, once: true, log: () => {}, work: async () => ({ status: 'done', result: 'x' }) });
+        expect(fs.readFileSync(sent, 'utf8')).toMatch(/^send\|desk/);
+        expect(inbox.get('REQ-1')).toMatchObject({ status: 'done', result: 'sent to desk in TermFleet' });
+        await runLoop({ client: runner, projects: { desk: root }, once: true, log: () => {}, work: async req => { seen.push(req.words); return { status: 'done', result: 'fixed' }; } });
+        expect(seen[0]).toContain("Noam's answer after the last attempt: only the typed case");
+        expect(inbox.get('REQ-2').status).toBe('done');
     });
 });

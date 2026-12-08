@@ -51,7 +51,12 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     }));
     app.post('/api/factory/inbox/:id/finish', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
-        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task });
+        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision });
+    }));
+    // Noam's answer, brought by the runner on his PC from his TermFleet card (runner key only).
+    app.post('/api/factory/inbox/:id/answer', express_json, withInbox((inbox, who, req) => {
+        runnerOnly(who);
+        return inbox.answer(req.params.id, { value: req.body?.value, label: req.body?.label }, req.body?.by || 'noam');
     }));
     app.post('/api/factory/inbox/:id/cancel', express_json, withInbox((inbox, who, req) => {
         mine(inbox.get(req.params.id), who);

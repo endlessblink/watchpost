@@ -57,3 +57,13 @@ It claims the oldest queued request for its projects, reports progress at least 
 (`POST /api/factory/inbox/REQ-n/heartbeat`), and ends with `POST /api/factory/inbox/REQ-n/finish`
 `{ "status": "done" | "needs-noam" | "failed" | "queued", "result": "one plain line" }`.
 A runner silent for 60 minutes loses the request to the queue; after 3 attempts it stops and Noam is asked once.
+
+## Decisions (Noam)
+
+A request that needs Noam (`needs-noam`) carries `decision.kind`: `release` (built, waits for his OK), `question`
+or `stuck` (stopped after its attempts). The runner on his PC shows each one as a TermFleet card on his phone
+(approve / not now / send to the project's agent, or try again / send / drop, or his own words) and brings his tap
+back with `POST /api/factory/inbox/REQ-n/answer { "value", "label" }` (runner key). Reject or drop closes the request;
+any other answer puts it back in the queue with his answer, and the runner acts on it: approve runs the project's
+own release step (`--on-approve`), `route:NAME` hands it to that agent (`termfleet-team send`), retry or his own
+words run the factory line again with them added.

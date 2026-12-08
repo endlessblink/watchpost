@@ -32,6 +32,9 @@ function ensureTables(db) {
     const cols = db.prepare("SELECT name FROM pragma_table_info('requests')").all().map(c => c.name);
     if (!cols.includes('callback')) db.exec("ALTER TABLE requests ADD COLUMN callback TEXT NOT NULL DEFAULT ''");
     if (!cols.includes('called_back_at')) db.exec('ALTER TABLE requests ADD COLUMN called_back_at TEXT');
+    // What Noam is asked (kind + text) and his answer (added 08.12.2026).
+    if (!cols.includes('decision')) db.exec("ALTER TABLE requests ADD COLUMN decision TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('answer')) db.exec("ALTER TABLE requests ADD COLUMN answer TEXT NOT NULL DEFAULT ''");
     if (!cols.includes('callback_tries')) db.exec('ALTER TABLE requests ADD COLUMN callback_tries INTEGER NOT NULL DEFAULT 0');
 }
 
@@ -46,11 +49,13 @@ function callbackOk(url) {
 
 const rid = n => `REQ-${n}`;
 const num = id => { const m = /^REQ-(\d+)$/.exec(String(id || '')); return m ? Number(m[1]) : null; };
+const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 function view(r) {
     if (!r) return null;
-    const { n, ...rest } = r;
-    return { id: rid(n), ...rest };
+    const { n, decision, answer, ...rest } = r;
+    return { id: rid(n), ...rest, decision: json(decision), answer: json(answer) };
 }
+const DECISION_KINDS = ['release', 'question', 'stuck'];
 
 class Inbox {
     constructor(store, { stallMinutes = DEFAULTS.stallMinutes, attempts = DEFAULTS.attempts, clock = () => Date.now() } = {}) {
@@ -113,12 +118,34 @@ class Inbox {
         if (note && note !== r.note) this.store.event(r.project, rid(r.n), 'progress', String(note).slice(0, 500));
         return this.get(id);
     }
-    finish(id, runner, { status, result = '', task = '' }) {
+    finish(id, runner, { status, result = '', task = '', decision = null }) {
         if (!['done', 'needs-noam', 'failed', 'queued'].includes(status)) throw new InboxError(400, 'status: done, needs-noam, failed, or queued (give it back)');
         const r = this.owned(id, runner);
         if (status === 'queued') return this.release(r, `${runner} gave it back: ${result}`);
         if (status === 'failed' && r.attempts < this.attempts) return this.release(r, `attempt ${r.attempts} failed: ${result}`);
+        if (status === 'failed') { this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts: ${result}`, task, { kind: 'stuck' }); return this.get(id); }
+        if (status === 'needs-noam') {
+            const kind = DECISION_KINDS.includes(decision?.kind) ? decision.kind : 'question';
+            this.close(r, status, result, task, { kind });
+            return this.get(id);
+        }
         this.close(r, status, result, task);
+        return this.get(id);
+    }
+    // Noam's answer to a request that waits for him. Reject or drop closes it; anything else puts it back in the
+    // queue with his answer, for the runner to act on (release, send to an agent, try again with his words).
+    answer(id, { value, label = '' } = {}, by = 'noam') {
+        const r = this.row(id);
+        if (!r) throw new InboxError(404, 'no such request');
+        if (r.status !== 'needs-noam') throw new InboxError(409, `${rid(r.n)} is ${r.status}, not waiting for Noam`);
+        value = String(value || '').trim();
+        if (!/^(approve|reject|retry|drop|own|route:[A-Za-z0-9._-]{1,64})$/.test(value)) throw new InboxError(400, 'value: approve, reject, retry, drop, own, or route:NAME');
+        const a = { value, label: String(label || value).slice(0, 2000), by, at: this.at() };
+        this.db.prepare('UPDATE requests SET answer=?, reported_at=COALESCE(reported_at, ?) WHERE n=?').run(JSON.stringify(a), this.at(), r.n);
+        this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE project=? AND task=? AND kind='request' AND status='open'").run(a.label, this.at(), r.project, rid(r.n));
+        this.store.event(r.project, rid(r.n), 'answered', `${by}: ${value}${a.label !== value ? ' — ' + a.label.slice(0, 300) : ''}`);
+        if (value === 'reject' || value === 'drop') { this.close(this.row(id), 'cancelled', `Noam: ${a.label}`); return this.get(id); }
+        this.db.prepare("UPDATE requests SET status='queued', runner='', attempts=0, finished_at=NULL, called_back_at=NULL, callback_tries=0, note=? WHERE n=?").run(`Noam answered: ${a.label}`.slice(0, 2000), r.n);
         return this.get(id);
     }
     cancel(id, why = '') {
@@ -130,15 +157,15 @@ class Inbox {
     }
     release(r, why) {
         if (r.attempts >= this.attempts) {
-            this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts. Last: ${why}`);
+            this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts. Last: ${why}`, '', { kind: 'stuck' });
             return this.get(rid(r.n));
         }
         this.db.prepare("UPDATE requests SET status='queued', runner='', note=? WHERE n=?").run(String(why).slice(0, 2000), r.n);
         this.store.event(r.project, rid(r.n), 'requeued', why);
         return this.get(rid(r.n));
     }
-    close(r, status, result, task = '') {
-        this.db.prepare('UPDATE requests SET status=?, result=?, task=?, finished_at=? WHERE n=?').run(status, String(result).slice(0, 8000), String(task || r.task).slice(0, 64), this.at(), r.n);
+    close(r, status, result, task = '', decision = null) {
+        this.db.prepare('UPDATE requests SET status=?, result=?, task=?, finished_at=?, decision=? WHERE n=?').run(status, String(result).slice(0, 8000), String(task || r.task).slice(0, 64), this.at(), decision ? JSON.stringify(decision) : '', r.n);
         this.store.event(r.project, rid(r.n), status, String(result).slice(0, 500));
         if (status === 'needs-noam') this.store.ask(r.project, rid(r.n), 'request', `${rid(r.n)} from ${r.agent}: ${String(result).slice(0, 400)}`);
     }

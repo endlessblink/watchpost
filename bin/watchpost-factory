@@ -47,8 +47,10 @@ function usage() {
   send PROJECT "WORDS" [--url U] [--key K]
                                  Hand in work (key from --key or $WATCHPOST_FACTORY_KEY); prints the request id
   ask REQ-N [--url U] [--key K]  Where a request stands
-  runner --project NAME=DIR [--project ...] [--release NAME=direct] [--url U] [--key K] [--once]
-                                 Take requests for these projects from the inbox and put each through the factory
+  runner --project NAME=DIR [--project ...] [--release NAME=direct] [--on-approve NAME="CMD"] [--url U] [--key K] [--once]
+                                 Take requests for these projects from the inbox and put each through the factory;
+                                 with ~/.config/termfleet/factory-key, also show Noam each decision as a TermFleet card
+                                 and bring his answer back (approve runs --on-approve, route sends it to that agent)
   Every command takes --home H (factory state folder; default ~/.local/share/watchpost-factory).
   help                           This text`);
 }
@@ -258,7 +260,14 @@ async function main() {
         const home = option('--home') || undefined;
         for (let v; (v = option('--project'));) { const [n, d] = v.split('='); projects[n] = path.resolve(d); }
         for (let v; (v = option('--release'));) { const [n, m] = v.split('='); releases[n] = m; }
-        const out = await runLoop({ client, projects, releases, home, once });
+        const onApprove = {};
+        for (let v; (v = option('--on-approve'));) { const i = v.indexOf('='); onApprove[v.slice(0, i)] = v.slice(i + 1); }
+        // Decisions go to Noam as TermFleet cards when this machine has the TermFleet factory key.
+        const fs = require('fs'), os = require('os');
+        const tfKeyFile = option('--termfleet-key-file') || path.join(os.homedir(), '.config/termfleet/factory-key');
+        const { TermFleetCards } = require('../modules/factory/inbox-runner');
+        const cards = fs.existsSync(tfKeyFile) ? new TermFleetCards({ url: option('--termfleet-url') || undefined, key: fs.readFileSync(tfKeyFile, 'utf8').trim() }) : null;
+        const out = await runLoop({ client, projects, releases, onApprove, cards, home, once });
         return out.every(o => o.status !== 'failed') ? 0 : 1;
     }
     case undefined: case 'help': case '--help': usage(); return 0;
