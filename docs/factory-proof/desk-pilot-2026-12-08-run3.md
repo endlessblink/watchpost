@@ -62,3 +62,29 @@ Because of items 1 and 2, the "must fail on today's code" check was also meaning
 - Have the walk count a failure on today's code only when it fails on the duplicate itself.
 
 The saved fix (`48cf769`, branch `factory/task-3-a3`) still applies cleanly on top of live. Rechecking it again would need a new OK from Noam.
+
+## Walk fixed, last recheck (2026-12-08 11:09–11:22)
+
+**The walk fix (factory code only, watchpost 6fefb7b, with tests):**
+- The before-the-change copy of the walk now runs beside the test folder, and the file filter is exact, so only the change's own walk runs against the fix.
+- A built copy can now get files and stand-ins for outside services. The Desk's factory settings, on the private pilot branch at a9b4a9b, use two seams the Desk already has, so no Desk code changed:
+  - its own recorded test model, which always replies "Noted." after about 6 seconds;
+  - a stand-in speech helper, which always returns "dictated check sentence".
+- I checked both by hand on a copy: the reply came from the "recorded" model, and dictation returned the fixed words. No cloud call was made.
+- The brief now says to assert only what the scenarios promise, never the reply's words, and passes on the Desk's notes.
+
+**Last recheck,** under the same card (`cmsg_01GHE3kwCp1ohcu7ngkCaRrgVSnUhu2WekCSkaHmGZ5dRd`):
+
+| Step | Result |
+|------|--------|
+| Hidden check, Desk checks | passed |
+| Walk on the code before the change | **failed on all 5 cases**, as it should: the old code shows the bug |
+| Walk on the fix | **4 of 5 cases passed**. Typed and dictated messages show once after leaving, coming back and reloading, at 390 and 1440 wide. |
+| Failing case | Scenario 2: send a typed message, then reload while the reply is still coming. After the reload, the chat showed **neither the message nor the typing dots**, and the box was empty. On the old code the same step put the message back in the box. |
+| Judge, release | **not run**. The run stopped at the first failure. |
+
+**Released: no.** Live is still `releases/acc0d5a` and `desk.service` is active.
+
+**Reading:** this time the walk failed on the task's own promise, not on its own setup. The saved fix most likely loses a message from view while its reply is pending and the page is reloaded. Under the coordinator's rule there is no third recheck. Fixing this needs a new build attempt, which needs a new OK from Noam.
+
+**Cost:** $0. The builder was not run, and the tester (Codex) runs on subscription.
