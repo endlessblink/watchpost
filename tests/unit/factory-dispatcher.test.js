@@ -208,6 +208,10 @@ describe('dispatcher', () => {
         expect(recheck(store, { project: 'demo', repo, settings: s, run: ours })).toMatchObject({ run: ours, task: 'TASK-1' });
         expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(ours).status).toBe('built');
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: ours })).toThrow(/only a rejected/);
+        const walk = add(['tester (codex-tester): 3 of 3 browser runs failed: element(s) not found']);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: walk })).toThrow(/not by the factory/);
+        expect(recheck(store, { project: 'demo', repo, settings: s, run: walk, ownerApproved: 'cmsg_1' })).toMatchObject({ run: walk });
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
     });
 
     it('the daily ceiling pauses the factory and says so', async () => {
