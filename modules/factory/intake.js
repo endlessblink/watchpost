@@ -91,4 +91,23 @@ function retry(store, { project, repo, settings, task, note = '' }) {
     return { task, answered: open.length, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
 }
 
-module.exports = { idea, planTasks, retry };
+// A built change rejected only because the factory's own tester could not do its job (not by any check of the
+// change) is checked again as it is: same commit, every check and the browser walk run again, no new build.
+// (8.12.2026 Desk pilot: attempt 3 passed its hidden check, then the tester "wrote no test" because of a factory bug.)
+const FACTORY_SIDE = /^tester(?: \([^)]*\))?(?: test refused: the tester wrote no test$|: the app did not start)/;
+function recheck(store, { project, repo, settings, run: runId, why = '' }) {
+    const run = store.db.prepare('SELECT * FROM runs WHERE project=? AND id=?').get(project, Number(runId));
+    if (!run) throw new Error(`no run ${runId} in ${project}`);
+    if (run.status !== 'rejected' || !run.head) throw new Error(`run ${runId} is ${run.status}; only a rejected, saved change can be checked again`);
+    const v = store.db.prepare('SELECT * FROM verdicts WHERE run=? ORDER BY id DESC LIMIT 1').get(run.id);
+    const reasons = v ? JSON.parse(v.reasons || '[]') : [];
+    if (!reasons.length || !reasons.every(r => FACTORY_SIDE.test(r))) throw new Error(`run ${runId} was rejected by a check of the change itself, not by the factory: ${reasons.join('; ').slice(0, 300)}`);
+    for (const q of store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind='attempts'").all(project, run.task)) store.answer(q.id, 'recheck');
+    store.db.prepare("UPDATE runs SET status='built', error='' WHERE id=?").run(run.id);
+    store.event(project, run.task, 'recheck', `run ${run.id} (${run.head.slice(0, 10)}) checked again: ${why || reasons.join('; ')}`);
+    const plan = openPlan(store, project, repo, settings);
+    try { plan.setStatus(run.task, 'review'); } finally { plan.close(); }
+    return { run: run.id, task: run.task, head: run.head };
+}
+
+module.exports = { idea, planTasks, retry, recheck, FACTORY_SIDE };

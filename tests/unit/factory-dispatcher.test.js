@@ -192,6 +192,24 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
     });
 
+    it('a change rejected only because the factory\'s tester failed is checked again as it is; a real rejection never (8.12.2026)', () => {
+        const s = setup();
+        const { recheck } = require('../../modules/factory/intake.js');
+        const add = (reasons) => {
+            const id = store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,head,error) VALUES('demo','TASK-1',1,'script','b','c','rejected','2026-12-08T00:00:00Z','abc123def0','x')").run().lastInsertRowid;
+            store.db.prepare("INSERT INTO verdicts(run,checker,result,reasons,at) VALUES(?,'codex','rejected',?,'2026-12-08T00:00:00Z')").run(id, JSON.stringify(reasons));
+            return id;
+        };
+        const real = add(['done check "x" failed (exit 1): FAIL']);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: real })).toThrow(/rejected by a check of the change itself/);
+        const mixed = add(['tester (codex-tester) test refused: the tester wrote no test', 'quick check failed (exit 1): x']);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: mixed })).toThrow(/not by the factory/);
+        const ours = add(['tester (codex-tester) test refused: the tester wrote no test']);
+        expect(recheck(store, { project: 'demo', repo, settings: s, run: ours })).toMatchObject({ run: ours, task: 'TASK-1' });
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(ours).status).toBe('built');
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: ours })).toThrow(/only a rejected/);
+    });
+
     it('the daily ceiling pauses the factory and says so', async () => {
         const s = setup({ spendPerDayUsd: 0.05 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
