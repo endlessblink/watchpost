@@ -8,8 +8,8 @@ ROOT=/opt/watchpost; REPO=https://github.com/endlessblink/watchpost.git
 mkdir -p "$ROOT/releases" /var/lib/watchpost/factory /etc/watchpost
 chown -R endlessblink:endlessblink /var/lib/watchpost; chmod 700 /var/lib/watchpost /var/lib/watchpost/factory /etc/watchpost
 
-# The hub runs on its own Node 22 (LTS) in /opt/watchpost/node; the system Node (20, past support) is left alone.
-NODE_VERSION=${NODE_VERSION:-22}
+# The hub runs on its own Node 24 (LTS) in /opt/watchpost/node; the system Node (20, past support) is left alone.
+NODE_VERSION=${NODE_VERSION:-24}
 if ! /opt/watchpost/node/bin/node -v 2>/dev/null | grep -q "^v$NODE_VERSION\."; then
   arch=$(uname -m); case $arch in x86_64) arch=x64;; aarch64) arch=arm64;; esac
   base=https://nodejs.org/dist/latest-v$NODE_VERSION.x
@@ -35,15 +35,17 @@ tmp=$(mktemp -d "$ROOT/releases/.new-XXXX")
 git clone -q --depth 1 --branch "$REF" "$REPO" "$tmp"
 sha=$(git -C "$tmp" rev-parse --short=12 HEAD); dir="$ROOT/releases/$sha"
 if [ -d "$dir" ]; then rm -rf "$tmp"; else mv "$tmp" "$dir"; fi
+chmod 755 "$dir"   # mktemp made it 700; the hub runs as endlessblink and must read it
 cd "$dir"
 npm ci --no-audit --no-fund --silent
+chmod -R a+rX "$dir"
 # The inbox's own tests must pass on this machine before it goes live.
 node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
   || { echo "inbox tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
 install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer /etc/systemd/system/
 chmod +x deploy/vps/*.sh
 systemctl daemon-reload
-prev=$(readlink -f "$ROOT/current" 2>/dev/null || true)
+prev=""; [ -L "$ROOT/current" ] && prev=$(readlink -f "$ROOT/current")   # empty on a first install
 switch_to "$dir"
 systemctl enable -q watchpost-hub watchpost-hub-check.timer watchpost-hub-backup.timer
 systemctl start watchpost-hub-check.timer watchpost-hub-backup.timer
