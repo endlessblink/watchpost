@@ -76,6 +76,8 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
         if (rel.exit === 75) return { result: 'busy', detail: rel.out.slice(-300) };
         if (!rel.ok) {
             const back = run(settings.rollback, repo, env);
+            // A stop always leaves a question for the hub (9.12.2026): a failed release is never only a log line.
+            store.ask(project, '', `release-failed:${sha.slice(0, 8)}`, `${project}: release ${sha.slice(0, 8)} failed (exit ${rel.exit}) and ${back.ok ? 'was undone' : 'THE UNDO FAILED, look now'}. Nothing from it is live. Last words: ${rel.out.slice(-200)}`, { safety: true });
             return record('failed', `release step failed (exit ${rel.exit}): ${rel.out.slice(-300)}; undo ${back.ok ? 'ran' : 'FAILED: ' + back.out.slice(-200)}`);
         }
         const watch = settings.watch || {};

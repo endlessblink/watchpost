@@ -50,11 +50,17 @@ class Factory {
             const { sha } = this.pending.shift();
             const newest = this.pending.length ? null : sha; // only the newest joined change needs releasing
             if (!newest) continue;
-            if (this.release === 'direct') released.push({ sha, ...(await releaseAndWatch({ store: this.store, project: this.project, repo: this.repo, settings: this.settings, sha })) });
+            if (this.release === 'direct') {
+                const r = await releaseAndWatch({ store: this.store, project: this.project, repo: this.repo, settings: this.settings, sha });
+                released.push({ sha, ...r });
+                // Not released and nothing will try again by itself: a question for the hub, never silence (9.12.2026).
+                if (r.result === 'busy' || r.result === 'blocked') this.store.ask(this.project, '', `release-${r.result}:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} was not released (${r.result}: ${String(r.detail).slice(0, 200)}). Release it again?`, { safety: true });
+            }
             else if (this.release === 'build-manager') {
                 const r = await fetch(`${this.buildManagerUrl}/api/builds`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ project: this.project, sha, agent: 'watchpost-factory', title: 'factory change' }) });
                 released.push({ sha, result: r.ok ? 'submitted' : `submit failed (${r.status})` });
+                if (!r.ok) this.store.ask(this.project, '', `release-submit:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} could not be handed to the build manager (${r.status}). Submit it again?`, { safety: true });
                 this.store.event(this.project, '', 'submitted', `${sha.slice(0, 10)} to the build manager: ${r.status}`);
             }
         }
