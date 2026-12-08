@@ -86,13 +86,16 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
     let app;
     try { app = startApp(copy, settings, workdir); } catch (e) { reasons.push(`tester: ${e.message}`); return no([e.message]); }
     try {
-        const prompt = `You are the tester for task ${run.task} ("${contract.title}"). The built app is running at the address in FACTORY_APP_URL; its code is in FACTORY_COPY. ` +
-            `Write ONE Playwright test file to the path in FACTORY_UI_TEST that walks each scenario below the way a person would, in a browser, and checks what a person would see. ` +
+        // The paths and address are written out, not only given as variables: Codex's own shell does not pass the
+        // FACTORY_* values on (8.12.2026 Desk pilot: the tester saw FACTORY_UI_TEST empty and wrote no test).
+        const prompt = `You are the tester for task ${run.task} ("${contract.title}"). The built app is running at ${app.url} (also in FACTORY_APP_URL); its code is in ${copy}. ` +
+            `Write ONE Playwright test file to exactly this path: ${testFile} (also in FACTORY_UI_TEST). It walks each scenario below the way a person would, in a browser, and checks what a person would see. ` +
             `Use: const { test, expect } = require('playwright/test'); open the app with page.goto(process.env.FACTORY_APP_URL + '/...'). Put a comment "// scenario N" before the steps of scenario N, and at least one expect() for each. ` +
             `Prefer roles and visible text (getByRole, getByText) to CSS. Do not change any file of the app. Scenarios:\n${scenarios.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
         const argv = toArgv(agent.argv).map(a => a.replace('{brief}', prompt).replace('{task}', run.task).replace('{testDir}', workdir));
         const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
             env: agentEnv({ FACTORY_APP_URL: app.url, FACTORY_COPY: copy, FACTORY_UI_TEST: testFile, FACTORY_TASK: run.task, FACTORY_ROLE: 'qa', FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });
+        fs.writeFileSync(path.join(workdir, 'qa.log'), `${r.stdout || ''}${r.stderr || ''}`);  // what the tester said, for "wrote no test"
         store.event(project, run.task, 'signin', `qa ${agent.name}: ${si.source}`);
         require('./roles').recordCost(store, { project, task: run.task, run: run.id, role: 'qa', agent: agent.name, usd: require('./roles').costFromOutput(r.stdout), tokens: require('./roles').tokensFromOutput(r.stdout) });
         const text = fs.existsSync(testFile) ? fs.readFileSync(testFile, 'utf8') : '';
