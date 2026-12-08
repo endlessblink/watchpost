@@ -121,7 +121,8 @@ describe('factory inbox over HTTP', () => {
         const out = path.join(root, 'told.txt');
         expect(watchOnce({ home: root, notify: `cat >> ${out}` })).toEqual([r.id]);
         expect(watchOnce({ home: root, notify: `cat >> ${out}` })).toEqual([]);
-        await new Promise(res => setTimeout(res, 200));
+        // The notify command runs in the background; on a busy machine it can take a while (VPS deploy, 08.12).
+        for (let i = 0; i < 100 && !(fs.existsSync(out) && fs.readFileSync(out, 'utf8').includes('REQ-1')); i++) await new Promise(res => setTimeout(res, 50));
         expect(fs.readFileSync(out, 'utf8')).toContain('desk needs you: built; release waits for your OK (REQ-1, from phone-chat)');
     });
 
