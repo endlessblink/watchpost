@@ -23,6 +23,7 @@ case "$b" in
   stuck) echo '{"note":"starting"}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   spender) echo '{"spentUsd":9}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   fails) echo boom; exit 3;;
+  editor) for i in 1 2 3 4 5 6 7 8 9 10; do echo $i > scratch.txt; sleep 0.3; done; echo '{"done":true}' > "$FACTORY_PROGRESS";;
   envdump) env > "$FACTORY_PROGRESS.env"; echo '{"done":true}' > "$FACTORY_PROGRESS";;
 esac`;
 
@@ -149,6 +150,35 @@ describe('dispatcher', () => {
         d.kill(run);
     });
 
+    it('a project moved onto another line starts there, not on the old line of the contract', () => {
+        const s = setup();
+        const commit = (f, m) => { fs.writeFileSync(path.join(repo, f), m + '\n'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
+        const first = git('rev-parse', 'HEAD');
+        commit('old.txt', 'old line');
+        contractFor(s, 'TASK-1');
+        git('checkout', '-qb', 'live', first); commit('live.txt', 'live line');
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(run.base).toBe(git('rev-parse', 'HEAD'));
+        expect(fs.existsSync(path.join(run.copy, 'live.txt'))).toBe(true);
+        d.kill(run);
+    });
+
+    it('a tip behind the contract starts from the contract base', () => {
+        const s = setup();
+        const first = git('rev-parse', 'HEAD');
+        fs.writeFileSync(path.join(repo, 'old.txt'), 'old\n'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'old');
+        contractFor(s, 'TASK-1');
+        const base = git('rev-parse', 'HEAD');
+        git('checkout', '-qb', 'behind', first);
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(run.base).toBe(base);
+        d.kill(run);
+    });
+
     it('a builder never inherits the session that started the factory', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'envdump');
@@ -164,6 +194,17 @@ describe('dispatcher', () => {
         expect(seen).toMatch(/^FACTORY_TASK=TASK-1$/m);
         expect(seen).toMatch(/^PATH=/m);
         expect(seen).toMatch(/^BEHAVIOUR_DIR=/m); // a name the project allows on purpose
+    });
+
+    it("Noam's retry starts the next attempt now, past the failure back-off", async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        d.step(); await settle();
+        d.backoffSeconds = 3600;
+        expect(d.pick()).toEqual([]);
+        await sleep(20);
+        store.event('demo', 'TASK-1', 'retry', '');
+        expect(d.pick()).toEqual(['TASK-1']);
     });
 
     it('three failed attempts stop for Noam', async () => {
@@ -226,6 +267,12 @@ describe('dispatcher', () => {
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: walk })).toThrow(/not by the factory/);
         expect(recheck(store, { project: 'demo', repo, settings: s, run: walk, ownerApproved: 'cmsg_1' })).toMatchObject({ run: walk });
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
+        // a full-check refusal: only with his approval AND a stated factory fix; the hidden checks never
+        const full = add(["full check failed (exit 1): check 'gate' failed"]);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full })).toThrow(/not by the factory/);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
+        expect(recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1', why: 'check copy lost git history; fixed in ccc73a4' })).toMatchObject({ run: full });
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL', "full check failed (exit 1): y"]), ownerApproved: 'cmsg_1', why: 'w' })).toThrow(/not by the factory/);
     });
 
     it('a "tampering" rejection the check no longer finds may be checked again; real tampering never (8.12.2026)', () => {
@@ -266,6 +313,43 @@ describe('dispatcher', () => {
         d.plan.sync();
         expect(d.pick()).toEqual(['TASK-1']);
         expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).toContain('after joining, the release refused it: a tap on a closed ring did not open it');
+    });
+
+    it('one task may get its own stall limit; edits in the copy count as progress; the brief names both (8.12.2026)', async () => {
+        const s = setup({ stallMinutes: 0.02 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        const { setTaskLimit } = require('../../modules/factory/intake.js');
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'attempts', value: 9 })).toThrow(/only/);
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 0 })).toThrow(/1 to 120/);
+        setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 30 });
+        expect(d.stallMinutes('TASK-1')).toBe(30);
+        expect(d.stallMinutes('TASK-2')).toBe(0.02);
+        const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'), '/runs/9');
+        expect(brief).toContain('(/runs/9/progress.json)');
+        expect(brief).toMatch(/at least every 5 minutes.*30 minutes is stopped as stalled/);
+        // a builder that only edits files (no note, no log, no commit) is not stalled while it keeps editing
+        behave('TASK-2', 'editor'); // edits for 3s, stall limit 1.2s
+        d.start('TASK-2');
+        for (let i = 0; i < 6; i++) { await sleep(500); d.tick(); }
+        expect(status('TASK-2')).not.toContain('stalled');
+        await settle();
+        expect(status('TASK-2')).not.toContain('stalled');
+    });
+
+    it('over the daily cap, only a task Noam allowed may start, once, and only up to the amount he allowed (9.12.2026)', () => {
+        const s = setup({ spendPerDayUsd: 1 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,spend) VALUES('demo','TASK-9',1,'b','br','c','failed',?,1.5)").run(new Date().toISOString());
+        expect(d.pick()).toEqual([]);
+        const { setTaskLimit } = require('../../modules/factory/intake.js');
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2 })).toThrow(/approves/);
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 9, ownerApproved: 'cmsg_1' })).toThrow(/0.01 to 5/);
+        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2, ownerApproved: 'cmsg_1' });
+        expect(d.pick()).toEqual(['TASK-2']); // 1.5 < 1 + 2
+        expect(d.pick()).toEqual([]);         // used up once it was picked
+        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 0.4, ownerApproved: 'cmsg_1' });
+        expect(d.pick()).toEqual([]);         // 1.5 is past 1 + 0.4
+        expect(d.limits.spendPerDayUsd).toBe(1); // the cap itself never moves
     });
 
     it('the daily ceiling pauses the factory and says so', async () => {

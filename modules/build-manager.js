@@ -110,6 +110,7 @@ class BuildManager {
                 (release ? !deploy.length : deploy.length > 0) ||
                 (!release && [...project.quick, ...project.full].some(check => check.host)) ||
                 !prefixes(project.restartWhen) || !prefixes(project.restartUnless) || ![undefined, true, false].includes(project.watch) ||
+                ![undefined, true, false].includes(project.releaseOnlyWithApproval) ||
                 (project.branch !== undefined && !/^[\w./-]{1,100}$/.test(project.branch)) ||
                 // Checks on the released version, after it went live (Desk plan 16.6); a sandbox never touches the machine.
                 (project.after !== undefined && !(Array.isArray(project.after) && project.after.every(commandValid) && (release || !project.after.some(check => check.host))))) {
@@ -161,6 +162,9 @@ class BuildManager {
                 name TEXT PRIMARY KEY, kind TEXT NOT NULL, address TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY, job INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(job,kind));
+            CREATE TABLE IF NOT EXISTS release_approvals (
+                id INTEGER PRIMARY KEY, project TEXT NOT NULL, sha TEXT NOT NULL, owner_approved TEXT NOT NULL,
+                at TEXT NOT NULL, used_at TEXT, job INTEGER);
         `);
         // Server, worker and CLI open the same file at once: add columns under one write lock.
         this.db.transaction(() => {
@@ -242,6 +246,21 @@ class BuildManager {
             } catch (error) { this.watchError = `${project.id}: ${error.message}`; }
         }
         return submitted;
+    }
+
+    // Noam's approval for one exact version to go live, used once (9.12.2026: every release goes through an approved
+    // task; a project with releaseOnlyWithApproval never goes live on passing checks alone).
+    approveRelease({ project, sha, ownerApproved }) {
+        if (!this.projects.has(project) || !shaPattern.test(sha || '') || !/^\S{6,200}$/.test(ownerApproved || '')) {
+            throw new Error("A registered project, full commit SHA and Noam's approval id are required");
+        }
+        this.db.prepare('INSERT INTO release_approvals(project,sha,owner_approved,at) VALUES(?,?,?,?)').run(project, sha, ownerApproved, now());
+    }
+    takeApproval(job) {
+        const row = this.db.prepare('SELECT id FROM release_approvals WHERE project=? AND sha=? AND used_at IS NULL ORDER BY id LIMIT 1').get(job.project, job.sha);
+        if (!row) return false;
+        this.db.prepare('UPDATE release_approvals SET used_at=?, job=? WHERE id=?').run(now(), job.id, row.id);
+        return true;
     }
 
     job(id) { return this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id); }
@@ -992,6 +1011,9 @@ class BuildManager {
         if (job.sha !== latest && !ancestor(project.repo, job.sha, latest)) return this.finish(job.id, 'superseded', 'The saved history was rewritten');
         const live = this.live(job.project);
         if (live && live.sha !== job.sha && ancestor(project.repo, job.sha, live.sha)) return this.finish(job.id, 'superseded', 'A newer version is already live');
+        if (project.releaseOnlyWithApproval === true && !this.takeApproval(job)) {
+            return this.finish(job.id, 'failed', 'Checks passed, not released: this project goes live only through an approved task (watchpost-factory)', 'all checks passed; no approval to release');
+        }
         let deployed = false;
         if (project.deploy?.length && this.needsDeploy(project, live, job)) {
             this.db.prepare("UPDATE jobs SET status='deploying',phase='going live' WHERE id=?").run(job.id);

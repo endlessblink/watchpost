@@ -1,0 +1,241 @@
+// wp-task: non-blocking, queued, idempotent task sync to Watchpost (Noam, 2026-12-08).
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawnSync } from 'child_process';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const sync = require('../../lib/task-sync');
+const CLI = path.join(__dirname, '../../bin/wp-task');
+
+const PROJECT = '/tmp/fake-project';
+
+// A small stand-in for Watchpost's three task endpoints, writing the same plan format.
+function fakeWatchpost({ hang = false } = {}) {
+    const state = { md: '# Plan\n\n## Roadmap\n\n### TASK-001: Old task\n\n**Status**: Todo\n', calls: [], refuseAdd: false };
+    const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; });
+        req.on('end', () => {
+            state.calls.push(`${req.method} ${req.url.split('?')[0]}`);
+            if (hang) return; // never answers
+            const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+            const b = body ? JSON.parse(body) : {};
+            if (req.method === 'GET' && req.url === '/api/projects') return send(200, { projects: [{ name: 'fake', root: PROJECT }, { name: 'other', root: '/tmp/other' }] });
+            if (req.method === 'GET' && req.url.startsWith('/api/master-plan')) {
+                if (!req.url.includes('project=fake')) return send(200, { content: 'WRONG PLAN' });
+                return send(200, { content: state.md });
+            }
+            if (req.method === 'POST' && b.project !== 'fake') return send(500, { error: 'wrote to the wrong project' });
+            if (req.method === 'POST' && req.url === '/api/task/add') {
+                if (state.refuseAdd) return send(400, { error: 'Title too long' });
+                const ids = [...state.md.matchAll(/TASK-(\d+)/g)].map(m => Number(m[1]));
+                const id = `TASK-${String(Math.max(0, ...ids) + 1).padStart(3, '0')}`;
+                state.md += `\n### ${id}: ${b.title}\n\n**Priority**: ${b.priority}\n**Status**: Backlog\n\n${b.description}\n`;
+                return send(200, { success: true, task: { id } });
+            }
+            const m = req.url.match(/^\/api\/task\/([A-Z]+-\d+)\/status$/);
+            if (req.method === 'POST' && m) {
+                const id = m[1];
+                const word = { 'todo': '', 'in-progress': '(🔄 IN PROGRESS)', paused: '(⏸️ PAUSED)', review: '(👀 REVIEW)', done: '(✅ DONE)' }[b.status];
+                const human = { 'todo': 'Todo', 'in-progress': 'In Progress', paused: 'Paused', review: 'Review', done: 'Done' }[b.status];
+                const re = new RegExp(`^### (?:~~)?${id}(?:~~)?: (.+?)(?: \\([^)]*\\))?$`, 'm');
+                if (!re.test(state.md)) return send(404, { error: 'Task not found' });
+                state.md = state.md.replace(re, (_, t) => `### ${b.status === 'done' ? `~~${id}~~` : id}: ${t} ${word}`.trim());
+                const blockStart = state.md.search(new RegExp(`^### (?:~~)?${id}`, 'm'));
+                const rest = state.md.slice(blockStart);
+                const next = rest.slice(4).search(/^### /m);
+                const block = next === -1 ? rest : rest.slice(0, next + 4);
+                state.md = state.md.slice(0, blockStart) + block.replace(/^\*\*Status\*\*:.*$/m, `**Status**: ${human}`) + (next === -1 ? '' : rest.slice(next + 4));
+                return send(200, { success: true });
+            }
+            send(404, { error: 'no route' });
+        });
+    });
+    return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, state, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+let home, servers;
+function cfgFor(url, extra = {}) {
+    return sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: url, WP_TASK_REQUEST_TIMEOUT_MS: '800', ...extra });
+}
+const DOWN = 'http://127.0.0.1:9'; // nothing listens on the discard port
+
+beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-task-')); servers = []; });
+afterEach(() => { for (const s of servers) s.server.close(); fs.rmSync(home, { recursive: true, force: true }); });
+async function up(opts) { const s = await fakeWatchpost(opts); servers.push(s); return s; }
+
+const add = (key, title, extra = {}) => ({ kind: 'add', project: PROJECT, key, title, ...extra });
+
+describe('wp-task sync', () => {
+    it('adds a task once; repeating the same add never creates a duplicate', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        const r1 = await sync.submit(cfg, add('bug-audit', 'Bug audit to 100 findings', { status: 'in-progress' }));
+        const r2 = await sync.submit(cfg, add('bug-audit', 'Bug audit to 100 findings', { status: 'in-progress' }));
+        expect(r1.result.existed).toBe(false);
+        expect(r2.result).toEqual({ id: r1.result.id, existed: true });
+        const tasks = sync.parseTasks(wp.state.md).filter(t => t.key === 'bug-audit');
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].status).toBe('in-progress');
+        expect(sync.queueFiles(cfg)).toHaveLength(0);
+    });
+
+    it('does not block when Watchpost is down: queues fast, sends later in order', async () => {
+        const cfg = cfgFor(DOWN);
+        const t0 = Date.now();
+        const r = await sync.submit(cfg, add('steps', 'Step counter UI'));
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'steps', to: 'done' });
+        expect(Date.now() - t0).toBeLessThan(3000);
+        expect(r.queued).toBe(true);
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
+        expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/will retry: Watchpost unreachable/);
+
+        const wp = await up();
+        const f = await sync.flush(cfgFor(wp.url));
+        expect(f).toMatchObject({ sent: 2, dead: 0, pending: 0 });
+        expect(sync.findTask(wp.state.md, 'steps').status).toBe('done');
+    });
+
+    it('gives up within the deadline when Watchpost hangs', async () => {
+        const wp = await up({ hang: true });
+        const t0 = Date.now();
+        const r = await sync.submit(cfgFor(wp.url), add('hang', 'Hanging server'), { deadlineMs: 1500 });
+        expect(Date.now() - t0).toBeLessThan(2500);
+        expect(r.queued).toBe(true);
+    });
+
+    it('moves refused changes to dead-letter and logs them, without stopping the rest', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        const r = await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'never-added', to: 'done' });
+        expect(r.refused).toBe(true);
+        wp.state.refuseAdd = true;
+        await sync.submit(cfg, add('refused', 'Refused task'));
+        wp.state.refuseAdd = false;
+        const ok = await sync.submit(cfg, add('fine', 'Fine task'));
+        expect(ok.result.id).toMatch(/TASK-/);
+        expect(sync.deadFiles(cfg)).toHaveLength(2);
+        expect(fs.readFileSync(cfg.logFile, 'utf8').match(/"level":"error"/g)).toHaveLength(2);
+    });
+
+    it('refuses a folder Watchpost does not know instead of writing to the active project', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        const r = await sync.submit(cfg, { kind: 'add', project: '/tmp/not-registered', key: 'stray', title: 'Stray' });
+        expect(r.refused).toBe(true);
+        expect(wp.state.calls.filter(c => c.startsWith('POST'))).toHaveLength(0);
+        const sub = await sync.submit(cfg, add('sub-folder', 'From a sub folder', { project: PROJECT + '/health-app' }));
+        expect(sub.result.id).toMatch(/TASK-/);
+    });
+
+    it('has no address in code: without WATCHPOST_URL it queues and logs, then uses the url file', async () => {
+        const urlFile = path.join(home, 'url');
+        const none = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL_FILE: urlFile });
+        expect(none.baseUrl).toBeNull();
+        const r = await sync.submit(none, add('no-url', 'No url yet'));
+        expect(r.queued).toBe(true);
+        expect(fs.readFileSync(none.logFile, 'utf8')).toMatch(/WATCHPOST_URL is not set/);
+        const wp = await up();
+        fs.writeFileSync(urlFile, wp.url + '/\n');
+        const withFile = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL_FILE: urlFile });
+        expect(withFile.baseUrl).toBe(wp.url);
+        expect((await sync.flush(withFile)).sent).toBe(1);
+    });
+
+    it('rejects bad input before queueing it', async () => {
+        const cfg = cfgFor(DOWN);
+        await expect(sync.submit(cfg, add('x'.repeat(3), 'y'.repeat(81)))).rejects.toThrow(/max 80/);
+        await expect(sync.submit(cfg, add('Bad Key', 'ok'))).rejects.toThrow(/--key/);
+        await expect(sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'ok-key', to: 'finished' })).rejects.toThrow(/--to/);
+        expect(sync.queueFiles(cfg)).toHaveLength(0);
+    });
+
+    it('a second flusher never loses a change: it leaves it for the one holding the lock', async () => {
+        const cfg = cfgFor(DOWN);
+        fs.mkdirSync(cfg.home, { recursive: true });
+        fs.writeFileSync(cfg.lockFile, '1');
+        const r = await sync.submit(cfg, add('locked', 'Locked'));
+        expect(r.busy).toBe(true);
+        expect(r.queued).toBe(true);
+        fs.unlinkSync(cfg.lockFile);
+        const wp = await up();
+        expect((await sync.flush(cfgFor(wp.url))).sent).toBe(1);
+    });
+
+    it('reconcile flags hand edits, missing tasks, stuck queue and refusals, then clears its own flag', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        await sync.submit(cfg, add('a-task', 'A task', { status: 'in-progress' }));
+        await sync.submit(cfg, add('b-task', 'B task'));
+        // someone marks A done by hand, B disappears from the plan
+        wp.state.md = wp.state.md.replace(/### (TASK-\d+): A task \(🔄 IN PROGRESS\)/, '### ~~$1~~: A task (✅ DONE)');
+        wp.state.md = wp.state.md.replace(/\n### TASK-\d+: B task[\s\S]*$/, '\n');
+        const later = Date.now() + 8 * 86400000;
+        const r = await sync.reconcile(cfg, { now: later, flagProject: PROJECT });
+        expect(r.issues.join('\n')).toMatch(/"a-task".*shows done on the board, last reported in-progress/);
+        expect(r.issues.join('\n')).toMatch(/"b-task".*missing/);
+        expect(r.issues.join('\n')).toMatch(/no update for 8 days/);
+        expect(fs.readFileSync(cfg.reportFile, 'utf8')).toMatch(/issue\(s\)/);
+        const flag = sync.findTask(wp.state.md, sync.DRIFT_KEY);
+        expect(flag.status).toBe('todo');
+
+        // fix the drift: report A as done, re-add B
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'a-task', to: 'done' });
+        await sync.submit(cfg, add('b-task', 'B task'));
+        fs.writeFileSync(cfg.logFile, '');
+        const clean = await sync.reconcile(cfg, { flagProject: PROJECT });
+        expect(clean.issues).toEqual([]);
+        expect(sync.findTask(wp.state.md, sync.DRIFT_KEY).status).toBe('done');
+        // still only one drift task after a second run
+        await sync.reconcile(cfg, { flagProject: PROJECT });
+        expect(sync.parseTasks(wp.state.md).filter(t => t.key === sync.DRIFT_KEY)).toHaveLength(1);
+    });
+
+    it('reconcile reports changes stuck in the queue', async () => {
+        const cfg = cfgFor(DOWN);
+        await sync.submit(cfg, add('stuck', 'Stuck'));
+        const r = await sync.reconcile(cfg, { now: Date.now() + 3600000 });
+        expect(r.issues.join('\n')).toMatch(/Waiting in queue \d+ min: add "stuck"/);
+    });
+
+    it('CLI: exit 0 and "queued" when Watchpost is down, exit 2 on a bad call', () => {
+        const env = { ...process.env, WP_TASK_HOME: home, WATCHPOST_URL: DOWN, WP_TASK_REQUEST_TIMEOUT_MS: '500' };
+        const ok = spawnSync('node', [CLI, 'add', '--project', PROJECT, '--key', 'cli-task', '--title', 'From CLI', '--deadline', '1'], { env, encoding: 'utf8', timeout: 10000 });
+        expect(ok.status).toBe(0);
+        expect(ok.stdout).toMatch(/queued/);
+        const bad = spawnSync('node', [CLI, 'status', '--project', PROJECT, '--key', 'cli-task', '--to', 'nope'], { env, encoding: 'utf8', timeout: 10000 });
+        expect(bad.status).toBe(2);
+    });
+
+    it('hook returns at once even when Watchpost hangs, and applies "Task:" lines from a commit', async () => {
+        const HOOK = path.join(__dirname, '../../bin/wp-task-hook');
+        const hung = await up({ hang: true });
+        const env = { ...process.env, WP_TASK_HOME: home, WATCHPOST_URL: hung.url, WP_TASK_REQUEST_TIMEOUT_MS: '500' };
+        const t0 = Date.now();
+        const r = spawnSync(HOOK, ['flush'], { env, input: '{"hook":"Stop"}', encoding: 'utf8', timeout: 5000 });
+        expect(r.status).toBe(0);
+        expect(Date.now() - t0).toBeLessThan(1500);
+
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        await sync.submit(cfg, add('hook-task', 'Hook task'));
+        const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-repo-'));
+        const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+        git('init', '-q');
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Fix thing\n\nTask: hook-task done\nTask: Not A Key done');
+        // the fake registry knows PROJECT only, so point the hook at it through a symlinked root
+        const env2 = { ...process.env, WP_TASK_HOME: home, WATCHPOST_URL: wp.url };
+        const t1 = Date.now();
+        spawnSync(HOOK, ['commit', repo], { env: env2, encoding: 'utf8', timeout: 5000 });
+        expect(Date.now() - t1).toBeLessThan(1500);
+        // repo is not registered in the fake: the change must be refused, never written elsewhere
+        for (let i = 0; i < 50 && sync.deadFiles(cfg).length === 0; i++) await new Promise(r2 => setTimeout(r2, 100));
+        expect(sync.deadFiles(cfg)).toHaveLength(1);
+        expect(sync.findTask(wp.state.md, 'hook-task').status).toBe('todo');
+        fs.rmSync(repo, { recursive: true, force: true });
+    });
+});

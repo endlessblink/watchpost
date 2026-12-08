@@ -184,3 +184,30 @@ describe('independent checker', () => {
         expect(checker.join(id)).toMatch(/^[0-9a-f]{40}$/);
     });
 });
+
+describe('the check copy keeps the real history (8.12.2026)', () => {
+    it('is at the commit, holds only committed files, keeps each file\'s real commit date, and has no way back', () => {
+        const { freshCopy } = require('../../modules/factory/checker.js');
+        const top = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-copy-'));
+        const src = path.join(top, 'src'); fs.mkdirSync(src);
+        const g = (env, ...a) => execFileSync('git', a, { cwd: src, encoding: 'utf8', env: { ...process.env, ...env } }).trim();
+        g({}, 'init', '-q');
+        fs.writeFileSync(path.join(src, 'old.json'), '1');
+        g({}, 'add', '-A');
+        g({ GIT_COMMITTER_DATE: '2026-11-27T10:00:00Z', GIT_AUTHOR_DATE: '2026-11-27T10:00:00Z' }, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'old');
+        fs.writeFileSync(path.join(src, 'new.json'), '2');
+        g({}, 'add', '-A');
+        g({ GIT_COMMITTER_DATE: '2026-12-08T10:00:00Z', GIT_AUTHOR_DATE: '2026-12-08T10:00:00Z' }, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'new');
+        const sha = g({}, 'rev-parse', 'HEAD');
+        fs.writeFileSync(path.join(src, 'untracked.txt'), 'x');
+        const copy = freshCopy(src, sha, path.join(top, 'copy'));
+        const c = (...a) => execFileSync('git', a, { cwd: copy, encoding: 'utf8' }).trim();
+        expect(c('rev-parse', 'HEAD')).toBe(sha);
+        expect(c('log', '-1', '--format=%cs', '--', 'old.json')).toBe('2026-11-27');
+        expect(c('log', '-1', '--format=%cs', '--', 'new.json')).toBe('2026-12-08');
+        expect(fs.existsSync(path.join(copy, 'untracked.txt'))).toBe(false);
+        expect(c('status', '--porcelain')).toBe('');
+        expect(c('remote')).toBe('');
+        fs.rmSync(top, { recursive: true, force: true });
+    });
+});

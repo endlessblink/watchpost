@@ -21,6 +21,16 @@ const git = (cwd, ...args) => {
 };
 const overlaps = (a, b) => a.some(x => b.some(y => covers(x, y) || covers(y, x)));
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+// The newest edit time of any file the builder changed or added in its copy (0 when none or no copy).
+function editedAt(copy) {
+    if (!copy || !fs.existsSync(copy)) return 0;
+    const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: copy, encoding: 'utf8' });
+    let newest = 0;
+    for (const line of (r.stdout || '').split('\n').filter(Boolean)) {
+        try { newest = Math.max(newest, fs.statSync(path.join(copy, line.slice(3).split(' -> ').pop())).mtimeMs); } catch { /* deleted */ }
+    }
+    return newest;
+}
 const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
 class Dispatcher {
@@ -51,7 +61,9 @@ class Dispatcher {
             if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
             if (runs.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
             const last = runs[runs.length - 1];
-            if (last && last.ended_at && !ignoreBackoff) {
+            // Noam's own retry after the last attempt ended starts it now: the doubling back-off had grown to 4 h by attempt 9.
+            const retried = last && last.ended_at && this.db().prepare("SELECT 1 FROM events WHERE project=? AND task=? AND kind='retry' AND at>? LIMIT 1").get(this.project, t.id, last.ended_at);
+            if (last && last.ended_at && !ignoreBackoff && !retried) {
                 const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
                 if (Date.parse(last.ended_at) + wait > this.clock()) return false;
             }
@@ -59,7 +71,18 @@ class Dispatcher {
         });
     }
     pick() {
-        if (this.spentToday() >= this.limits.spendPerDayUsd) {
+        const today = this.spentToday();
+        // Over the daily cap, only a task Noam allowed to go over it (once, by a set amount) may start (9.12.2026 Desk).
+        const over = today >= this.limits.spendPerDayUsd
+            ? this.candidates().map(t => t.id).filter(id => today < this.limits.spendPerDayUsd + (this.store.taskLimit(this.project, id, 'spendOverDayUsd') || 0))
+            : null;
+        if (over && over.length) {
+            const id = over[0];
+            if (this.running().length) return [];
+            this.store.event(this.project, id, 'limit', JSON.stringify({ key: 'spendOverDayUsd', value: 0, used: true, today: Number(today.toFixed(2)) }));
+            return [id];
+        }
+        if (over) {
             this.store.ask(this.project, '', 'daily-ceiling', `Daily usage limit reached for ${this.project} (about $${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd} by the CLIs' own estimate). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
             return [];
         }
@@ -78,7 +101,7 @@ class Dispatcher {
         }
         return chosen;
     }
-    brief(task, contract) {
+    brief(task, contract, runDir = null) {
         return [
             `You are a builder in the Watchpost AI Work Factory, working on ${this.project}, task ${task}.`,
             `Work only on this task, in this folder (a private copy on its own branch). Save (git commit) your work when done.`,
@@ -86,7 +109,8 @@ class Dispatcher {
             `When you are done, the factory runs these checks on a fresh copy (you cannot see or change them): ${contract.done.map(d => d.name).join(', ')}.`,
             `Never edit these paths, or the task is rejected: ${contract.protected.join(', ')}.`,
             `Expected to change: ${contract.touches.join(', ') || '(not stated)'}.`,
-            `Record progress in the JSON file named by FACTORY_PROGRESS: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Record progress in the JSON file named by FACTORY_PROGRESS${runDir ? ` (${path.join(runDir, 'progress.json')})` : ''}: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Update that progress note at least every 5 minutes while you work: a builder with no progress note, no saved file and no commit for ${this.stallMinutes(task)} minutes is stopped as stalled.`,
             'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
             ...this.lessons(task),
         ].join('\n');
@@ -127,13 +151,16 @@ class Dispatcher {
         // above all). Found in the bigger real-agent trial: a dependent task started from the plan-time version and
         // its first attempt could not find what its dependencies had built.
         const tip = git(this.repo, 'rev-parse', 'HEAD');
-        const startFrom = spawnSync('git', ['merge-base', '--is-ancestor', contract.base, tip], { cwd: this.repo }).status === 0 ? tip : contract.base;
+        // Only a tip that is behind the contract (an ancestor of its base) starts from the contract's base. A project line the
+        // owner moved elsewhere (9.12.2026 Desk: the copy moved onto the live release's line) starts from where it is now.
+        const behind = tip !== contract.base && spawnSync('git', ['merge-base', '--is-ancestor', tip, contract.base], { cwd: this.repo }).status === 0;
+        const startFrom = behind ? contract.base : tip;
         git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
         const runDir = path.join(this.store.projectDir(this.project), 'runs', String(id));
         fs.mkdirSync(runDir, { recursive: true });
-        const brief = this.brief(task, contract);
+        const brief = this.brief(task, contract, runDir);
         fs.writeFileSync(path.join(runDir, 'brief.md'), brief);
         fs.writeFileSync(path.join(runDir, 'progress.json'), '{}');
         // A clean environment: the agents never inherit the session that started the factory (agent-env.js).
@@ -201,6 +228,7 @@ class Dispatcher {
         this.kill(run);
         this.finish(run.id, status, why);
     }
+    stallMinutes(task) { return this.store.taskLimit(this.project, task, 'stallMinutes') || this.limits.stallMinutes; }
     // One watchdog pass over every running builder.
     tick() {
         const t = this.clock();
@@ -223,9 +251,12 @@ class Dispatcher {
             if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
             let lastCommit = 0;
             try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
-            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit);
-            if (t - last > this.limits.stallMinutes * 60 * 1000) {
-                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${this.limits.stallMinutes} min)`);
+            // A file the builder edited in its copy is progress too (8.12.2026 Desk attempt 5: a builder whose log stays empty
+            // until it ends was stopped as stalled while it may have been editing).
+            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit, editedAt(run.copy));
+            const stall = this.stallMinutes(run.task);
+            if (t - last > stall * 60 * 1000) {
+                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${stall} min)`);
             }
         }
     }

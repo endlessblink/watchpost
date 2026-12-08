@@ -96,8 +96,12 @@ function retry(store, { project, repo, settings, task, note = '' }) {
 // (8.12.2026 Desk pilot: attempt 3 passed its hidden check, then the tester "wrote no test" because of a factory bug.)
 const FACTORY_SIDE = /^tester(?: \([^)]*\))?(?: test refused: the tester wrote no test$|: the app did not start)/;
 // With Noam's own approval (the id of his message), a change whose only rejection came from the browser walk may also
-// be walked again, e.g. after the tester itself was fixed. A rejection by the hidden checks or the project's checks never.
+// be walked again, e.g. after the tester itself was fixed. A rejection by the hidden checks never.
 const WALK = /^tester\b/;
+// With his approval AND a stated factory fix (--why), a change the project's full check refused may be checked again:
+// every check runs again on the same commit, nothing is skipped. (8.12.2026 Desk attempt 6: the gate refused only
+// because the factory's check copy had lost the git history the gate reads; fixed in the factory, not in the Desk.)
+const FULL = /^full check failed\b/;
 function recheck(store, { project, repo, settings, run: runId, why = '', ownerApproved = '' }) {
     const run = store.db.prepare('SELECT * FROM runs WHERE project=? AND id=?').get(project, Number(runId));
     if (!run) throw new Error(`no run ${runId} in ${project}`);
@@ -108,7 +112,7 @@ function recheck(store, { project, repo, settings, run: runId, why = '', ownerAp
     // mistake (8.12.2026 Desk attempt 4: the owner's settings commit read as the builder's edit). A real one stays.
     const { loadContract, tampering } = require('./contract');
     const stillTampering = reasons.some(r => /^tampering: /.test(r)) ? tampering(loadContract(store, project, run.task), repo, run.head, run.base || undefined) : [];
-    const allowed = r => FACTORY_SIDE.test(r) || (ownerApproved && WALK.test(r)) || (/^tampering: /.test(r) && !stillTampering.length);
+    const allowed = r => FACTORY_SIDE.test(r) || (ownerApproved && WALK.test(r)) || (ownerApproved && why.trim() && FULL.test(r)) || (/^tampering: /.test(r) && !stillTampering.length);
     if (!reasons.length || !reasons.every(allowed)) throw new Error(`run ${runId} was rejected by a check of the change itself, not by the factory: ${reasons.join('; ').slice(0, 300)}`);
     for (const q of store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind='attempts'").all(project, run.task)) store.answer(q.id, 'recheck');
     store.db.prepare("UPDATE runs SET status='built', error='' WHERE id=?").run(run.id);
@@ -135,4 +139,20 @@ function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
     return { task, run: run.id, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
 }
 
-module.exports = { idea, planTasks, retry, recheck, reopen, FACTORY_SIDE };
+// One limit for one task only, e.g. 30 stall minutes for a slow but real build; the project's own limits stay.
+// stallMinutes: this task's own stall limit. spendOverDayUsd: with Noam's approval (the id of his message), this task's NEXT
+// build may start although today's spend has reached the daily cap, up to that many dollars over it; used up once it starts.
+const TASK_LIMITS = ['stallMinutes', 'spendOverDayUsd'];
+function setTaskLimit(store, { project, task, key, value, ownerApproved = '' }) {
+    if (!TASK_LIMITS.includes(key)) throw new Error(`a task may set only: ${TASK_LIMITS.join(', ')}`);
+    const n = Number(value);
+    if (key === 'stallMinutes' && !(n > 0 && n <= 120)) throw new Error(`${key} must be a number of minutes from 1 to 120`);
+    if (key === 'spendOverDayUsd') {
+        if (!(n > 0 && n <= 5)) throw new Error(`${key} must be a number of dollars from 0.01 to 5`);
+        if (!ownerApproved) throw new Error('going over the daily cap needs the id of the message in which Noam approves it');
+    }
+    store.event(project, task, 'limit', JSON.stringify({ key, value: n, ...(ownerApproved ? { ownerApproved } : {}) }));
+    return { task, key, value: n };
+}
+
+module.exports = { idea, planTasks, retry, recheck, reopen, setTaskLimit, FACTORY_SIDE };
