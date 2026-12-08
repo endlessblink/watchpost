@@ -75,6 +75,14 @@ class Dispatcher {
     pick() {
         // The factory failed on its own side too often today: no new build here until Noam answers (faults.js).
         if (require('./faults').paused(this.store, this.project)) return [];
+        // Held until the project's line contains what is live again (liveBase); looked at again at most once a minute.
+        const held = this.db().prepare("SELECT id FROM questions WHERE project=? AND kind='live-base' AND status='open'").get(this.project);
+        if (held) {
+            if (this.clock() - (this.liveLookedAt || 0) < 60 * 1000) return [];
+            this.liveLookedAt = this.clock();
+            if (!this.liveBase(git(this.repo, 'rev-parse', 'HEAD')).ok) return [];
+            this.store.answer(held.id, 'resolved: the project line contains what is live again');
+        }
         const today = this.spentToday();
         // Over the daily cap, only a task Noam allowed to go over it (once, by a set amount) may start (9.12.2026 Desk).
         const over = today >= this.limits.spendPerDayUsd
@@ -136,6 +144,18 @@ class Dispatcher {
             ...(walk ? ['', `The browser walk that rejected attempt ${last.attempt} (the factory runs it again on your change, in a real browser against the real app; it must pass every case):`, '```js', walk, '```'] : []),
             'Fix exactly these problems.'];
     }
+    // Build only on top of what is live (9.12.2026 Desk: a line that did not contain the live release would have taken live
+    // fixes away when it went out). settings.liveSha prints the live commit; a start line without it starts nothing.
+    liveBase(startFrom) {
+        if (!this.settings.liveSha) return { ok: true };
+        const argv = toArgv(this.settings.liveSha);
+        const r = spawnSync(argv[0], argv.slice(1), { cwd: this.repo, encoding: 'utf8', timeout: 30 * 1000 });
+        const sha = (r.stdout || '').trim().split('\n').pop().trim();
+        if (r.status !== 0 || !/^[0-9a-f]{7,40}$/.test(sha)) return { ok: false, why: `it cannot tell what is live (liveSha exit ${r.status}: ${(r.stderr || sha || '').trim().slice(-200)})` };
+        const known = spawnSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: this.repo }).status === 0;
+        if (known && spawnSync('git', ['merge-base', '--is-ancestor', sha, startFrom], { cwd: this.repo }).status === 0) return { ok: true, sha };
+        return { ok: false, why: `the live version ${sha.slice(0, 10)} is not in the line a build would start from (${startFrom.slice(0, 10)})` };
+    }
     start(task) {
         const contract = loadContract(this.store, this.project, task);
         // Only on the signed-in CLI account, never paid credits: ask the agent's CLI first, with the agent's own
@@ -159,6 +179,12 @@ class Dispatcher {
         // owner moved elsewhere (9.12.2026 Desk: the copy moved onto the live release's line) starts from where it is now.
         const behind = tip !== contract.base && spawnSync('git', ['merge-base', '--is-ancestor', tip, contract.base], { cwd: this.repo }).status === 0;
         const startFrom = behind ? contract.base : tip;
+        const live = this.liveBase(startFrom);
+        if (!live.ok) {
+            this.store.ask(this.project, '', 'live-base', `No build starts in ${this.project}: ${live.why}. Builds start again by themselves once the project's line contains what is live.`, { safety: true });
+            this.store.event(this.project, task, 'live-base-refused', live.why);
+            return null;
+        }
         git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;

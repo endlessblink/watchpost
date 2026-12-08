@@ -415,4 +415,29 @@ describe('dispatcher', () => {
         expect(store.openQuestions('demo')).toEqual([]);
         expect(d.pick()).toEqual(['TASK-1']);
     });
+    it('a build starts only on a line that contains what is live, and starts by itself once it does (9.12.2026)', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        const main = git('rev-parse', '--abbrev-ref', 'HEAD');
+        git('checkout', '-q', '-b', 'live');
+        fs.writeFileSync(path.join(repo, 'hotfix.txt'), 'live fix\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'live hotfix');
+        const live = git('rev-parse', 'HEAD');
+        git('checkout', '-q', main);
+        s.liveSha = `echo ${live}`;
+        expect(d.step()).toEqual([]);
+        expect(status('TASK-1')).toEqual([]);
+        const q = store.openQuestions('demo');
+        expect(q.map(x => [x.kind, x.safety])).toEqual([['live-base', 1]]);
+        expect(q[0].question).toMatch(new RegExp(`live version ${live.slice(0, 10)} is not in the line`));
+        expect(d.pick()).toEqual([]);
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-edit', 'live');
+        d.liveLookedAt = 0;
+        expect(d.pick()).toEqual(['TASK-1']);
+        expect(store.openQuestions('demo')).toEqual([]);
+        // cannot tell what is live: nothing starts either
+        s.liveSha = 'exit 3';
+        expect(d.step()).toEqual([]);
+        expect(store.openQuestions('demo')[0].question).toMatch(/cannot tell what is live/);
+    });
 });
