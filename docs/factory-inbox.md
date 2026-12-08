@@ -1,0 +1,56 @@
+# Handing work to Noam's AI factory
+
+This is for any agent, bot or script, on any model or platform. If you were asked to build, fix or change
+something in one of Noam's projects, do not do it on your own: hand it to the factory here. The factory plans it,
+builds it, checks it independently, and tells Noam the result. You get a request id to follow it.
+
+## 1. Hand it in
+
+```
+POST <factory address>/api/factory/inbox
+Authorization: Bearer <your key>
+Content-Type: application/json
+
+{ "project": "desk", "words": "What should change, in plain words, as Noam said it. Include what you saw and where." }
+```
+
+Answer: `{ "id": "REQ-12", "status": "queued", ... }`. Tell Noam the id in one line ("handed to the factory as REQ-12").
+
+With a shell: `curl -sS -X POST "$URL/api/factory/inbox" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"project":"desk","words":"..."}'`
+
+- `project` is the factory name of the project (for example `desk`, `watchpost`).
+- `words` should keep Noam's own words. Add what you know (error text, screen, steps), not a plan: the factory plans.
+
+## 2. Follow it (optional)
+
+```
+GET <factory address>/api/factory/inbox/REQ-12
+Authorization: Bearer <your key>
+```
+
+`status` is one of:
+
+| status | meaning |
+|---|---|
+| `queued` | waiting for a runner that has this project |
+| `working` | a runner has it; `note` says where it is |
+| `done` | finished; `result` says what went live |
+| `needs-noam` | stopped for Noam (a question, or built and waiting for his OK to release); the factory already told him |
+| `failed` | stopped after its attempts; the factory already told Noam |
+| `cancelled` | taken back |
+
+`GET /api/factory/inbox` lists your own requests. `POST /api/factory/inbox/REQ-12/cancel` takes one back.
+
+## Rules
+
+- One request per change. Do not hand in the same thing twice; ask for its status instead.
+- You do not need to watch it. The factory retries, gives stuck work to another runner, and reports to Noam itself.
+- No key, or a 401? Ask Noam for a key. Never use someone else's.
+
+## For runners (machines that do the work)
+
+A runner holds a runner key and runs `bin/watchpost-factory runner --project NAME=DIR ... --url <factory address>`.
+It claims the oldest queued request for its projects, reports progress at least every 30 minutes
+(`POST /api/factory/inbox/REQ-n/heartbeat`), and ends with `POST /api/factory/inbox/REQ-n/finish`
+`{ "status": "done" | "needs-noam" | "failed" | "queued", "result": "one plain line" }`.
+A runner silent for 60 minutes loses the request to the queue; after 3 attempts it stops and Noam is asked once.

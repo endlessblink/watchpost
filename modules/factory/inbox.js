@@ -1,0 +1,175 @@
+'use strict';
+// AI Work Factory inbox: the one door every agent uses to hand work to the factory, from anywhere and on any model
+// (Claude, Codex, a phone chat bot, a script). Plain HTTP with a per-agent key; nothing agent-specific.
+//
+//   agent  -> POST /api/factory/inbox            { project, words }    -> { id: "REQ-12", status: "queued" }
+//   agent  -> GET  /api/factory/inbox/REQ-12                           -> status, result, what it waits for
+//   runner -> POST /api/factory/inbox/claim       { projects: [...] }  -> the oldest queued request it can work on
+//   runner -> POST /api/factory/inbox/REQ-12/heartbeat { note }        (at least every 30 minutes)
+//   runner -> POST /api/factory/inbox/REQ-12/finish    { status, result }
+//
+// The factory, not the agent, owns a request once it is in: a runner that goes quiet past the stall limit loses it,
+// it goes back to the queue for another runner, and after the attempt limit it stops and asks Noam once.
+// Requests live in the factory's own SQLite file (store.js), never in an agent's memory.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { now } = require('./store');
+
+const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled'];
+const FINISHED = ['done', 'needs-noam', 'failed', 'cancelled'];
+const DEFAULTS = { stallMinutes: 60, attempts: 3 };
+
+function ensureTables(db) {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS requests (
+            n INTEGER PRIMARY KEY, project TEXT NOT NULL, words TEXT NOT NULL, agent TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued', runner TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
+            task TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, claimed_at TEXT, heartbeat_at TEXT, finished_at TEXT, reported_at TEXT);
+    `);
+}
+
+const rid = n => `REQ-${n}`;
+const num = id => { const m = /^REQ-(\d+)$/.exec(String(id || '')); return m ? Number(m[1]) : null; };
+function view(r) {
+    if (!r) return null;
+    const { n, ...rest } = r;
+    return { id: rid(n), ...rest };
+}
+
+class Inbox {
+    constructor(store, { stallMinutes = DEFAULTS.stallMinutes, attempts = DEFAULTS.attempts, clock = () => Date.now() } = {}) {
+        Object.assign(this, { store, db: store.db, stallMinutes, attempts, clock });
+        ensureTables(this.db);
+    }
+    at() { return new Date(this.clock()).toISOString(); }
+    row(id) { const n = num(id); return n === null ? null : this.db.prepare('SELECT * FROM requests WHERE n=?').get(n); }
+    get(id) { return view(this.row(id)); }
+    list({ status, project, limit = 50 } = {}) {
+        const where = [], args = [];
+        if (status) { where.push('status=?'); args.push(status); }
+        if (project) { where.push('project=?'); args.push(project); }
+        return this.db.prepare(`SELECT * FROM requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY n DESC LIMIT ?`)
+            .all(...args, Math.max(1, Math.min(500, Number(limit) || 50))).map(view);
+    }
+
+    submit({ agent, project, words }) {
+        project = String(project || '').trim();
+        words = String(words || '').trim();
+        if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project: the factory name of a project (letters, digits, . _ -)');
+        if (!words) throw new InboxError(400, 'words: what should be built or fixed, in plain words');
+        if (words.length > 20000) throw new InboxError(400, 'words: at most 20000 characters');
+        const n = this.db.prepare('INSERT INTO requests(project,words,agent,created_at) VALUES(?,?,?,?)').run(project, words, agent, this.at()).lastInsertRowid;
+        this.store.event(project, rid(n), 'request', `${agent}: ${words.replace(/\s+/g, ' ').slice(0, 300)}`);
+        return this.get(rid(n));
+    }
+
+    // The oldest queued request for one of the runner's projects ("*" = any). One at a time per request.
+    claim({ runner, projects = ['*'] }) {
+        this.sweep();
+        const any = projects.includes('*');
+        const take = this.db.transaction(() => {
+            const r = any
+                ? this.db.prepare("SELECT * FROM requests WHERE status='queued' ORDER BY n LIMIT 1").get()
+                : this.db.prepare(`SELECT * FROM requests WHERE status='queued' AND project IN (${projects.map(() => '?').join(',')}) ORDER BY n LIMIT 1`).get(...projects);
+            if (!r) return null;
+            const t = this.at();
+            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=attempts+1, claimed_at=?, heartbeat_at=? WHERE n=? AND status='queued'").run(runner, t, t, r.n);
+            return r.n;
+        });
+        const n = take();
+        if (n === null) return null;
+        const r = this.row(rid(n));
+        this.store.event(r.project, rid(n), 'claimed', `${runner}, attempt ${r.attempts}`);
+        return view(r);
+    }
+
+    owned(id, runner) {
+        const r = this.row(id);
+        if (!r) throw new InboxError(404, 'no such request');
+        if (r.status !== 'working' || r.runner !== runner) throw new InboxError(409, `${rid(r.n)} is ${r.status}${r.runner ? ' with ' + r.runner : ''}, not working with ${runner}`);
+        return r;
+    }
+    heartbeat(id, runner, { note = '', task = '' } = {}) {
+        const r = this.owned(id, runner);
+        this.db.prepare('UPDATE requests SET heartbeat_at=?, note=?, task=? WHERE n=?').run(this.at(), String(note).slice(0, 2000) || r.note, String(task || r.task).slice(0, 64), r.n);
+        if (note && note !== r.note) this.store.event(r.project, rid(r.n), 'progress', String(note).slice(0, 500));
+        return this.get(id);
+    }
+    finish(id, runner, { status, result = '', task = '' }) {
+        if (!['done', 'needs-noam', 'failed', 'queued'].includes(status)) throw new InboxError(400, 'status: done, needs-noam, failed, or queued (give it back)');
+        const r = this.owned(id, runner);
+        if (status === 'queued') return this.release(r, `${runner} gave it back: ${result}`);
+        if (status === 'failed' && r.attempts < this.attempts) return this.release(r, `attempt ${r.attempts} failed: ${result}`);
+        this.close(r, status, result, task);
+        return this.get(id);
+    }
+    cancel(id, why = '') {
+        const r = this.row(id);
+        if (!r) throw new InboxError(404, 'no such request');
+        if (FINISHED.includes(r.status)) return this.get(id);
+        this.close(r, 'cancelled', why || 'cancelled');
+        return this.get(id);
+    }
+    release(r, why) {
+        if (r.attempts >= this.attempts) {
+            this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts. Last: ${why}`);
+            return this.get(rid(r.n));
+        }
+        this.db.prepare("UPDATE requests SET status='queued', runner='', note=? WHERE n=?").run(String(why).slice(0, 2000), r.n);
+        this.store.event(r.project, rid(r.n), 'requeued', why);
+        return this.get(rid(r.n));
+    }
+    close(r, status, result, task = '') {
+        this.db.prepare('UPDATE requests SET status=?, result=?, task=?, finished_at=? WHERE n=?').run(status, String(result).slice(0, 8000), String(task || r.task).slice(0, 64), this.at(), r.n);
+        this.store.event(r.project, rid(r.n), status, String(result).slice(0, 500));
+        if (status === 'needs-noam') this.store.ask(r.project, rid(r.n), 'request', `${rid(r.n)} from ${r.agent}: ${String(result).slice(0, 400)}`);
+    }
+
+    // Watchdog: a runner that has not reported within the stall limit loses the request.
+    sweep() {
+        const limit = new Date(this.clock() - this.stallMinutes * 60000).toISOString();
+        const stale = this.db.prepare("SELECT * FROM requests WHERE status='working' AND heartbeat_at < ?").all(limit);
+        for (const r of stale) this.release(r, `${r.runner} went quiet for over ${this.stallMinutes} minutes`);
+        return stale.map(r => rid(r.n));
+    }
+
+    // Finished requests not yet reported to Noam (the notifier marks them).
+    unreported() { return this.db.prepare(`SELECT * FROM requests WHERE status IN ('done','needs-noam','failed') AND reported_at IS NULL ORDER BY n`).all().map(view); }
+    markReported(id) { this.db.prepare('UPDATE requests SET reported_at=? WHERE n=?').run(this.at(), num(id)); }
+}
+
+class InboxError extends Error { constructor(code, message) { super(message); this.code = code; } }
+
+// Keys: one per agent or runner, stored only as a SHA-256 hash in <factory home>/inbox-keys.json.
+// { "keys": [{ "name": "phone-chat", "role": "agent"|"runner", "hash": "...", "created": "..." }] }
+const hash = key => crypto.createHash('sha256').update(String(key)).digest('hex');
+function keysFile(home) { return path.join(home, 'inbox-keys.json'); }
+function readKeys(home) {
+    try { return JSON.parse(fs.readFileSync(keysFile(home), 'utf8')).keys || []; } catch { return []; }
+}
+function addKey(home, { name, role = 'agent' }) {
+    if (!/^[A-Za-z0-9._-]{1,48}$/.test(name || '')) throw new Error('key name: letters, digits, . _ - (up to 48)');
+    if (!['agent', 'runner'].includes(role)) throw new Error('role: agent or runner');
+    const keys = readKeys(home).filter(k => k.name !== name);
+    const key = `wpf_${crypto.randomBytes(24).toString('base64url')}`;
+    keys.push({ name, role, hash: hash(key), created: now() });
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(keysFile(home), JSON.stringify({ keys }, null, 2), { mode: 0o600 });
+    return key;
+}
+function removeKey(home, name) {
+    const keys = readKeys(home);
+    const left = keys.filter(k => k.name !== name);
+    fs.writeFileSync(keysFile(home), JSON.stringify({ keys: left }, null, 2), { mode: 0o600 });
+    return keys.length - left.length;
+}
+function whoIs(home, key) {
+    if (!key) return null;
+    const h = hash(key);
+    const k = readKeys(home).find(x => x.hash.length === h.length && crypto.timingSafeEqual(Buffer.from(x.hash), Buffer.from(h)));
+    return k ? { name: k.name, role: k.role } : null;
+}
+
+module.exports = { Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, addKey, removeKey, readKeys, whoIs, rid, num };
