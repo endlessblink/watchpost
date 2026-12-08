@@ -52,6 +52,11 @@ describe('independent checker', () => {
         const tail = "node:internal/x:1\n  throw err;\nTypeError: slug is not a function\n    at Object.<anonymous> (check.js:2:5)\n    at node:internal/main/run_main_module:36:49\n\nNode.js v22.19.0";
         expect(gist(tail)).toBe('TypeError: slug is not a function');
     });
+    it('a test\'s own FAIL and the lines under it win over server tracebacks after them (8.12.2026 Desk pilot)', () => {
+        const tb = 'Traceback (most recent call last):\n  File "server.py", line 191, in _send\n    self.wfile.write(body)\nBrokenPipeError: [Errno 32] Broken pipe\n----------------------------------------\n';
+        const tail = `FAIL\n - A phone pending: his words stand 2 times in the chat (must be 1)\n - B phone: his sent words are back in the writing box\n--- the test server said:\n${tb}${tb}`;
+        expect(gist(tail)).toBe('FAIL / - A phone pending: his words stand 2 times in the chat (must be 1) / - B phone: his sent words are back in the writing box / BrokenPipeError: [Errno 32] Broken pipe / BrokenPipeError: [Errno 32] Broken pipe');
+    });
 
     it('reads the AI judge\'s verdict from its answer, not from progress or token lines after it', () => {
         const contractWithJudge = () => {

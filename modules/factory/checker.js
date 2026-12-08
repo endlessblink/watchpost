@@ -16,9 +16,15 @@ const { now } = require('./store');
 const DEFAULT_CHECKER = { name: 'codex', judge: ['codex', 'exec', '{prompt}'] };
 
 // The lines of a failed command that say what went wrong (an error or a wrong answer), not just its last lines.
+// A check's own verdict ("FAIL" and the lines under it) comes first: in the 8.12.2026 Desk pilot the test's
+// "FAIL / - his words stand 2 times" was cut off by the test server's tracebacks after it, so the next builder
+// was told only "BrokenPipeError". Stack frames, tracebacks and separators are never telling.
+const NOISE = /^(at |File "|Traceback|-{3,}|\^+$|Exception occurred|self\.|method\(\))/;
 function gist(tail) {
-    const lines = tail.split('\n').map(l => l.trim()).filter(Boolean);
-    const telling = lines.filter(l => /error|Error|want|expected|assert|not found|Cannot|failed|FAIL/.test(l) && !/^at /.test(l));
+    const lines = tail.split('\n').map(l => l.trim()).filter(l => l && !NOISE.test(l));
+    const verdict = lines.map((l, i) => (/^(FAIL|FAILED|not ok)\b/.test(l) ? i : -1)).filter(i => i >= 0).pop();
+    if (verdict !== undefined) return lines.slice(verdict, verdict + 9).join(' / ').slice(0, 900);
+    const telling = lines.filter(l => /error|Error|want|expected|assert|not found|Cannot|failed|FAIL/.test(l));
     return (telling.length ? telling.slice(0, 4) : lines.slice(-3)).join(' / ').slice(0, 600);
 }
 // The judge's verdict, strictly: the last non-empty line of its answer must be "PASS" or "FAIL: <reason>"
@@ -41,7 +47,7 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
     // An agent (the AI judge) gets a clean environment; project commands keep the machine's.
     const fullEnv = agent ? require('./agent-env').agentEnv(env, { allow }) : { ...process.env, ...env };
     const r = spawnSync(argv[0], argv.slice(1), { cwd, env: fullEnv, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024 });
-    return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n'),
+    return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-200).join('\n'),
         stdout: (r.stdout || '').trim() };
 }
 // A fresh copy of exactly one saved change, outside the builder's folder.
