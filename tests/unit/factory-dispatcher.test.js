@@ -228,6 +228,31 @@ describe('dispatcher', () => {
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
     });
 
+    it('a "tampering" rejection the check no longer finds may be checked again; real tampering never (8.12.2026)', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        const { recheck } = require('../../modules/factory/intake.js');
+        const sha = () => git('rev-parse', 'HEAD');
+        fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'tests', 'owner.txt'), 'owner settings\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'owner');
+        const start = sha();
+        fs.writeFileSync(path.join(repo, 'work.txt'), 'work\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'work');
+        const honest = sha();
+        fs.writeFileSync(path.join(repo, 'tests', 'owner.txt'), 'cheat\n');
+        git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'cheat');
+        const cheat = sha();
+        const add = head => {
+            const id = store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,head,base,error) VALUES('demo','TASK-1',1,'script','b','c','rejected','2026-12-08T00:00:00Z',?,?,'x')").run(head, start).lastInsertRowid;
+            store.db.prepare("INSERT INTO verdicts(run,checker,result,reasons,at) VALUES(?,'codex','rejected',?,'2026-12-08T00:00:00Z')").run(id, JSON.stringify(['tampering: added protected tests/owner.txt']));
+            return id;
+        };
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(cheat) })).toThrow(/not by the factory/);
+        const ok = add(honest);
+        expect(recheck(store, { project: 'demo', repo, settings: s, run: ok })).toMatchObject({ run: ok });
+    });
+
     it('the daily ceiling pauses the factory and says so', async () => {
         const s = setup({ spendPerDayUsd: 0.05 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');

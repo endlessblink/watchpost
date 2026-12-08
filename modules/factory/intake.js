@@ -104,7 +104,11 @@ function recheck(store, { project, repo, settings, run: runId, why = '', ownerAp
     if (run.status !== 'rejected' || !run.head) throw new Error(`run ${runId} is ${run.status}; only a rejected, saved change can be checked again`);
     const v = store.db.prepare('SELECT * FROM verdicts WHERE run=? ORDER BY id DESC LIMIT 1').get(run.id);
     const reasons = v ? JSON.parse(v.reasons || '[]') : [];
-    const allowed = r => FACTORY_SIDE.test(r) || (ownerApproved && WALK.test(r));
+    // A "tampering" rejection that the tampering check, judged again now, no longer finds was the factory's own
+    // mistake (8.12.2026 Desk attempt 4: the owner's settings commit read as the builder's edit). A real one stays.
+    const { loadContract, tampering } = require('./contract');
+    const stillTampering = reasons.some(r => /^tampering: /.test(r)) ? tampering(loadContract(store, project, run.task), repo, run.head, run.base || undefined) : [];
+    const allowed = r => FACTORY_SIDE.test(r) || (ownerApproved && WALK.test(r)) || (/^tampering: /.test(r) && !stillTampering.length);
     if (!reasons.length || !reasons.every(allowed)) throw new Error(`run ${runId} was rejected by a check of the change itself, not by the factory: ${reasons.join('; ').slice(0, 300)}`);
     for (const q of store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind='attempts'").all(project, run.task)) store.answer(q.id, 'recheck');
     store.db.prepare("UPDATE runs SET status='built', error='' WHERE id=?").run(run.id);
