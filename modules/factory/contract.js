@@ -122,6 +122,9 @@ function ownerStops(contract, repo, head, base = contract.base) {
     return stops;
 }
 
+const BUSY = /REFUSED: the release of \S+ runs since .*\(wait for (\S+) to go\)/;
+const busyWaitMs = () => 1000 * Number(process.env.FACTORY_BUSY_WAIT_SECONDS || 3 * 3600);
+const busyPollSeconds = () => Number(process.env.FACTORY_BUSY_POLL_SECONDS || 20);
 // Put the hidden checks into a fresh copy and run every "done" check there. Used by the checker, never the builder.
 function runDone(store, contract, copy, { timeoutSeconds = 900, env = {} } = {}) {
     const hiddenRoot = path.join(contractDir(store, contract.project, contract.task), 'hidden');
@@ -134,8 +137,17 @@ function runDone(store, contract, copy, { timeoutSeconds = 900, env = {} } = {})
     for (const check of contract.done) {
         const argv = toArgv(check.run);
         const t0 = Date.now();
-        const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024,
+        const once = () => spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: timeoutSeconds * 1000, maxBuffer: 64 * 1024 * 1024,
             env: { ...process.env, ...env, FACTORY_TASK: contract.task } });
+        let r = once();
+        // The project refused to run it beside one of its own releases ("... (wait for FILE to go)"): that is no verdict on the
+        // change. Wait for that release to end and run it again (8.12.2026 Desk; same rule as the release-check runner).
+        for (const until = Date.now() + busyWaitMs(); r.status !== 0 && Date.now() < until;) {
+            const busy = BUSY.exec(`${r.stdout || ''}${r.stderr || ''}`);
+            if (!busy) break;
+            while (fs.existsSync(busy[1]) && Date.now() < until) spawnSync('sleep', [String(busyPollSeconds())]);
+            r = once();
+        }
         results.push({ name: check.name, ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10,
             tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-40).join('\n') });
     }
