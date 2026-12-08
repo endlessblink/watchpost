@@ -124,7 +124,8 @@ class Checker {
         for (const rel of contract.hidden) fs.rmSync(path.join(copy, rel), { force: true });
         for (const [name, command] of [['quick check', this.settings.check?.quick], ['full check', this.settings.check?.full], ['smoke check', this.settings.smoke]]) {
             if (!command) continue;
-            const r = runCommand(command, copy, this.env(run));
+            // A project's full check may be its whole release list (8.12.2026 Desk: about 17 minutes): "check.minutes" sets the limit.
+            const r = runCommand(command, copy, this.env(run), 60 * (this.settings.check?.minutes || 30));
             if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${gist(r.tail)}`);
         }
         // Stage 12, layer 1: every saved outside page must still give its expected records.
@@ -226,7 +227,7 @@ class Checker {
                 if (joined !== run.head) {
                     // Checked again on top of what joined before.
                     const copy = freshCopy(this.repo, joined, path.join(this.store.projectDir(this.project), 'check', `join-${run.id}`));
-                    const again = [this.settings.setup, this.settings.check?.full].filter(Boolean).map(c => runCommand(c, copy, this.env(run)));
+                    const again = [this.settings.setup, this.settings.check?.full].filter(Boolean).map(c => runCommand(c, copy, this.env(run), 60 * (this.settings.check?.minutes || 30)));
                     fs.rmSync(copy, { recursive: true, force: true });
                     if (again.some(r => !r.ok)) {
                         this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run('red once joined with newer changes', run.id);
