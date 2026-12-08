@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { vetShape, failFirst, makePlan } = require('../../modules/factory/planner.js');
+const { vetShape, failFirst, makePlan, tidy } = require('../../modules/factory/planner.js');
 const { Store } = require('../../modules/factory/store.js');
 const { normalize } = require('../../modules/factory/settings.js');
 
@@ -61,6 +61,31 @@ describe('plan rules', () => {
         expect(failFirst(repo, 'HEAD', [{ ...passing, guard: true }], { dir: path.join(root, 'ff') }).reasons).toEqual([]);
         expect(failFirst(repo, 'HEAD', [{ ...task(), guard: true }], { dir: path.join(root, 'ff') }).reasons[0]).toMatch(/not a guard/);
         expect(failFirst(repo, 'HEAD', [task({ done: [{ name: 'x', run: 'no-such-tool tests/plan/add.test.js' }] })], { dir: path.join(root, 'ff') }).reasons[0]).toMatch(/cannot run/);
+    });
+    it('shortens an overlong title itself instead of refusing the plan (8.12.2026 Desk pilot run 2)', () => {
+        const plan = { tasks: [task({ title: 'A message sent or dictated in the Desk chat appears once after leaving and returning' })] };
+        const notes = tidy(plan);
+        expect(plan.tasks[0].title.length).toBeLessThanOrEqual(80);
+        expect(plan.tasks[0].title).toBe('A message sent or dictated in the Desk chat appears once after leaving and');
+        expect(notes[0]).toMatch(/shortened the title of task "add"/);
+        expect(vetShape(plan, { words: WORDS })).toEqual([]);
+        expect(tidy({ tasks: [task()] })).toEqual([]);
+    });
+    it('reuses an earlier plan file as attempt 1 without a new planner run; rules and judge still apply', () => {
+        const store = new Store(path.join(root, 'home'));
+        const s = normalize({ version: 1, name: 'p', plan: 'MASTER_PLAN.md', check: { quick: 'true', full: 'true' },
+            planner: { name: 'never', argv: ['/bin/bash', '-c', 'touch "$FACTORY_PLAN_FILE.ran"; exit 1'] },
+            planJudge: { name: 'judge', argv: ['/bin/bash', '-c', 'echo PASS > "$FACTORY_ANSWER"'] } });
+        const earlier = path.join(root, 'earlier.json');
+        fs.writeFileSync(earlier, JSON.stringify({ tasks: [task({ title: 'x'.repeat(30) + ' ' + 'y'.repeat(60) })] }));
+        const r = makePlan(store, { project: 'p', repo, settings: s, ideaId: 'TASK-9', words: WORDS, fromPlan: earlier });
+        expect(r.result).toBe('planned');
+        const dir = path.join(store.projectDir('p'), 'plan', 'TASK-9');
+        expect(fs.existsSync(path.join(dir, 'plan-1.json.ran'))).toBe(false);
+        const costs = store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='costs'").get();
+        if (costs) expect(store.db.prepare("SELECT COUNT(*) n FROM costs WHERE role='planner'").get().n).toBe(0);
+        expect(store.db.prepare("SELECT COUNT(*) n FROM events WHERE kind='plan-reused'").get().n).toBe(1);
+        store.close();
     });
     it('never accepts a plan without a second opinion from a different agent', () => {
         const store = new Store(path.join(root, 'home'));

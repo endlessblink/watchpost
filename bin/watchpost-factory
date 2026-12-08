@@ -18,7 +18,7 @@ function usage() {
   release DIR [SHA] [--home H]   Put SHA (or $WATCHPOST_BUILD_SHA) live, watch health, undo by itself when
                                  unhealthy. Exit 0 live, 1 undone or failed, 75 busy (another release running)
   idea DIR "WORDS" [--ledger R-1] Record an idea in Noam's words in DIR's plan file; prints its task id
-  think DIR "WORDS" [--idea ID] [--evidence FILE]
+  think DIR "WORDS" [--idea ID] [--evidence FILE] [--plan-file PLAN.json]
                                  The planner agent investigates and plans; rules (checks must fail first) and a
                                  second agent accept or refuse the plan; accepted tasks get work contracts
   canary DIR SOURCE              One budgeted live check of an outside source (never for account-risk sources);
@@ -78,13 +78,14 @@ async function main() {
         const home = option('--home');
         const ideaId = option('--idea') || '';
         const evidenceFile = option('--evidence');
+        const fromPlan = option('--plan-file') || '';
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
         try {
             const r = require('../modules/factory/planner').makePlan(store, { project: s.name, repo: dir, settings: s, ideaId, words: rest[1] || '',
-                evidence: evidenceFile ? require('fs').readFileSync(evidenceFile, 'utf8') : '' });
+                evidence: evidenceFile ? require('fs').readFileSync(evidenceFile, 'utf8') : '', fromPlan: fromPlan && path.resolve(fromPlan) });
             console.log(JSON.stringify(r, null, 2));
             return r.result === 'planned' ? 0 : 1;
         } finally { store.close(); }

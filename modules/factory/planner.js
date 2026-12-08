@@ -77,6 +77,21 @@ function vetShape(plan, { words }) {
     return p;
 }
 
+// Fixes the factory makes itself instead of refusing a plan: a title over the limit is shortened at a word boundary
+// (8.12.2026 Desk pilot run 2: a plan the judge never saw was refused, and a $0.93 planner run lost, because its
+// title had 84 characters). Returns notes on what was changed, for the plan's assumptions.
+function tidy(plan) {
+    const notes = [];
+    for (const t of Array.isArray(plan?.tasks) ? plan.tasks : []) {
+        if (!t || typeof t.title !== 'string' || t.title.length <= 80) continue;
+        const cut = t.title.slice(0, 80);
+        const short = (cut.lastIndexOf(' ') > 40 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:.-]+$/, '');
+        notes.push(`the factory shortened the title of task "${t.key}" to 80 characters: "${short}"`);
+        t.title = short;
+    }
+    return notes;
+}
+
 // A copy of the project at `base` with the task's test files in it.
 function copyAt(repo, base, dir) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -147,7 +162,9 @@ If the request cannot be turned into checkable tasks, write {"unclear":"why"} in
 
 // The whole step: plan, vet, maybe re-plan, then write tasks and contracts. Returns { result, ids?, reasons? }.
 // result: planned | unclear | refused | not-started
-function makePlan(store, { project, repo, settings, ideaId = '', words, evidence = '', base = 'HEAD', attempts = 2, planner = settings.planner, judge = settings.planJudge }) {
+// fromPlan: a plan file already written (e.g. by an earlier run that a shape rule refused) is used as attempt 1
+// instead of a new planner run; it still goes through every rule, fail-first and the judge.
+function makePlan(store, { project, repo, settings, ideaId = '', words, evidence = '', base = 'HEAD', attempts = 2, planner = settings.planner, judge = settings.planJudge, fromPlan = '' }) {
     if (!planner) throw new Error('No planner agent in the settings file ("planner": { name, argv }).');
     // The second opinion is required: the rules cannot see a plan that covers only part of the request, or a check
     // that expects the wrong answer (11.11.2026 trial: a local planner's one-task plan for a three-bug request
@@ -166,13 +183,18 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
         const prompt = [`You are the planner for project "${project}". Plan only; do not change any file in the project.`,
             `Noam's words: "${words}"`, evidence ? `Where to look and what is known:\n${evidence}` : '',
             refusedWith.length ? `Your previous plan was refused for these reasons; fix every one:\n- ${refusedWith.join('\n- ')}` : '', FORMAT].filter(Boolean).join('\n\n');
-        const r = runAgent(planner, { prompt, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_TASK: ideaId, FACTORY_ROLE: 'planner' } });
+        const reuse = attempt === 1 && fromPlan;
+        if (reuse) { fs.copyFileSync(fromPlan, planFile); store.event(project, ideaId, 'plan-reused', `attempt 1: ${fromPlan}`); }
+        const r = reuse ? { ok: true, exit: 0, out: '', source: 'earlier plan file' }
+            : runAgent(planner, { prompt, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_TASK: ideaId, FACTORY_ROLE: 'planner' } });
         if (r.refused) {
             store.ask(project, ideaId, 'signin', `${ideaId || project}: the planner (${planner.name}) was not started: ${r.refused}. Sign the CLI in, then plan again.`, { safety: true });
             return { result: 'not-started', reasons: [r.refused] };
         }
-        store.event(project, ideaId, 'signin', `planner ${planner.name}: ${r.source}`);
-        recordCost(store, { project, task: ideaId, role: 'planner', agent: planner.name, usd: costFromOutput(r.out), tokens: tokensFromOutput(r.out) });
+        if (!reuse) {
+            store.event(project, ideaId, 'signin', `planner ${planner.name}: ${r.source}`);
+            recordCost(store, { project, task: ideaId, role: 'planner', agent: planner.name, usd: costFromOutput(r.out), tokens: tokensFromOutput(r.out) });
+        }
         let plan = null;
         try { plan = JSON.parse(fs.readFileSync(planFile, 'utf8')); } catch { /* checked below */ }
         if (!plan) { refusedWith = [`no readable plan in FACTORY_PLAN_FILE (planner exit ${r.exit})`]; store.event(project, ideaId, 'plan-refused', `attempt ${attempt}: ${refusedWith[0]}`); continue; }
@@ -185,6 +207,12 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
         if (plan.unclear) {
             require('./intake').planTasks(store, { project, repo, settings, ideaId, unclear: String(plan.unclear) });
             return { result: 'unclear', reasons: [String(plan.unclear)] };
+        }
+        const tidied = tidy(plan);
+        if (tidied.length) {
+            plan.assumptions = [...(Array.isArray(plan.assumptions) ? plan.assumptions : []), ...tidied];
+            fs.writeFileSync(planFile, JSON.stringify(plan, null, 2));
+            store.event(project, ideaId, 'plan-tidied', tidied.join('; ').slice(0, 600));
         }
         let reasons = vetShape(plan, { words });
         let results = [];
@@ -224,4 +252,4 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
     return { result: 'refused', reasons: refusedWith };
 }
 
-module.exports = { makePlan, vetShape, failFirst, LIMITS };
+module.exports = { makePlan, vetShape, failFirst, tidy, LIMITS };
