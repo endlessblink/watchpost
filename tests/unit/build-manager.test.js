@@ -563,6 +563,22 @@ describe('persistent exact-revision queue', () => {
         expect(e).not.toBe(f);
     });
 
+    it('a project that releases only with approval goes live only for an approved version, once', async () => {
+        const marker = join(dir, 'deploys');
+        const deploy = { name: 'release', timeoutSeconds: 5, argv: node(`require('fs').appendFileSync(${JSON.stringify(marker)},process.env.WATCHPOST_BUILD_SHA+'\\n')`) };
+        config.projects[0] = { ...config.projects[0], quick: [pass('fast')], full: [pass('all')], mode: 'release', deploy: [deploy], releaseOnlyWithApproval: true }; reopen();
+        const a = save('one'); const first = manager.submit({ project: 'demo', sha: a }); await drain();
+        expect(existsSync(marker)).toBe(false);
+        expect(manager.job(first.id).status).toBe('failed');
+        expect(manager.job(first.id).error).toContain('only through an approved task');
+        expect(() => manager.approveRelease({ project: 'demo', sha: a, ownerApproved: '' })).toThrow();
+        const b = save('two');
+        manager.approveRelease({ project: 'demo', sha: b, ownerApproved: 'cmsg_test_approval' });
+        manager.submit({ project: 'demo', sha: b }); await drain();
+        expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual([b]);
+        expect(manager.db.prepare('SELECT COUNT(*) n FROM release_approvals WHERE used_at IS NULL').get().n).toBe(0);
+    });
+
     it('refuses a sandbox that could touch a real app and a release project with no release step', () => {
         const base = config.projects[0];
         for (const bad of [{ ...base, deploy: [pass('go')] }, { ...base, mode: 'release' }, { ...base, quick: [{ ...pass('q'), host: true }] }, { ...base, mode: 'live' }]) {
