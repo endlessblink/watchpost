@@ -28,6 +28,20 @@ function ensureTables(db) {
             task TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL, claimed_at TEXT, heartbeat_at TEXT, finished_at TEXT, reported_at TEXT);
     `);
+    // Where to send the result back to the agent that asked (added 08.12.2026).
+    const cols = db.prepare("SELECT name FROM pragma_table_info('requests')").all().map(c => c.name);
+    if (!cols.includes('callback')) db.exec("ALTER TABLE requests ADD COLUMN callback TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('called_back_at')) db.exec('ALTER TABLE requests ADD COLUMN called_back_at TEXT');
+    if (!cols.includes('callback_tries')) db.exec('ALTER TABLE requests ADD COLUMN callback_tries INTEGER NOT NULL DEFAULT 0');
+}
+
+// A callback is an https address (or http on this machine): the result goes straight back to the agent that asked.
+function callbackOk(url) {
+    if (!url) return true;
+    try {
+        const u = new URL(url);
+        return u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+    } catch { return false; }
 }
 
 const rid = n => `REQ-${n}`;
@@ -54,13 +68,15 @@ class Inbox {
             .all(...args, Math.max(1, Math.min(500, Number(limit) || 50))).map(view);
     }
 
-    submit({ agent, project, words }) {
+    submit({ agent, project, words, callback = '' }) {
+        callback = String(callback || '').trim();
+        if (!callbackOk(callback) || callback.length > 2000) throw new InboxError(400, 'callback: an https address the result is sent to when the request ends');
         project = String(project || '').trim();
         words = String(words || '').trim();
         if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project: the factory name of a project (letters, digits, . _ -)');
         if (!words) throw new InboxError(400, 'words: what should be built or fixed, in plain words');
         if (words.length > 20000) throw new InboxError(400, 'words: at most 20000 characters');
-        const n = this.db.prepare('INSERT INTO requests(project,words,agent,created_at) VALUES(?,?,?,?)').run(project, words, agent, this.at()).lastInsertRowid;
+        const n = this.db.prepare('INSERT INTO requests(project,words,agent,callback,created_at) VALUES(?,?,?,?,?)').run(project, words, agent, callback, this.at()).lastInsertRowid;
         this.store.event(project, rid(n), 'request', `${agent}: ${words.replace(/\s+/g, ' ').slice(0, 300)}`);
         return this.get(rid(n));
     }
@@ -137,6 +153,12 @@ class Inbox {
 
     // Finished requests not yet reported to Noam (the notifier marks them).
     unreported() { return this.db.prepare(`SELECT * FROM requests WHERE status IN ('done','needs-noam','failed') AND reported_at IS NULL ORDER BY n`).all().map(view); }
+    // Finished requests whose agent asked to be called back and has not been reached yet (5 tries).
+    callbacksDue() { return this.db.prepare(`SELECT * FROM requests WHERE status IN ('done','needs-noam','failed','cancelled') AND callback!='' AND called_back_at IS NULL AND callback_tries < 5 ORDER BY n`).all().map(view); }
+    calledBack(id, ok) {
+        if (ok) this.db.prepare('UPDATE requests SET called_back_at=? WHERE n=?').run(this.at(), num(id));
+        else this.db.prepare('UPDATE requests SET callback_tries=callback_tries+1 WHERE n=?').run(num(id));
+    }
     markReported(id) { this.db.prepare('UPDATE requests SET reported_at=? WHERE n=?').run(this.at(), num(id)); }
 }
 
@@ -172,4 +194,4 @@ function whoIs(home, key) {
     return k ? { name: k.name, role: k.role } : null;
 }
 
-module.exports = { Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, addKey, removeKey, readKeys, whoIs, rid, num };
+module.exports = { Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, callbackOk, addKey, removeKey, readKeys, whoIs, rid, num };

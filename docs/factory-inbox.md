@@ -20,6 +20,9 @@ With a shell: `curl -sS -X POST "$URL/api/factory/inbox" -H "Authorization: Bear
 
 - `project` is the factory name of the project (for example `desk`, `watchpost`).
 - `words` should keep Noam's own words. Add what you know (error text, screen, steps), not a plan: the factory plans.
+- `callback` (optional): an https address of yours. When the request ends, the factory POSTs
+  `{ "id", "project", "status", "result", "task", "note" }` there, so you can carry on without anyone relaying it.
+  Without one, ask for the status (below).
 
 ## 2. Follow it (optional)
 

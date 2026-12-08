@@ -8,7 +8,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const { Inbox, addKey, whoIs, readKeys, removeKey } = require('../../modules/factory/inbox.js');
-const { mountInboxRoutes, watchOnce } = require('../../modules/factory/inbox-api.js');
+const { mountInboxRoutes, watchOnce, callBack } = require('../../modules/factory/inbox-api.js');
 const { InboxClient, handle, runLoop } = require('../../modules/factory/inbox-runner.js');
 
 let root, store, server, base, agentKey, runnerKey, otherKey, clock;
@@ -123,5 +123,25 @@ describe('factory inbox over HTTP', () => {
         expect(watchOnce({ home: root, notify: `cat >> ${out}` })).toEqual([]);
         await new Promise(res => setTimeout(res, 200));
         expect(fs.readFileSync(out, 'utf8')).toContain('desk needs you: built; release waits for your OK (REQ-1, from phone-chat)');
+    });
+
+    it('sends the result straight back to the agent that asked, and keeps trying until it is delivered', async () => {
+        expect((await call('POST', '', agentKey, { project: 'desk', words: 'x', callback: 'http://example.com/hook' })).status).toBe(400);
+        const got = [];
+        const hook = express(); hook.use(express.json());
+        let up = false;
+        hook.post('/hook', (req, res) => { if (!up) return res.status(503).end(); got.push(req.body); res.json({ ok: true }); });
+        const hs = await new Promise(r => { const s = hook.listen(0, '127.0.0.1', () => r(s)); });
+        const url = `http://127.0.0.1:${hs.address().port}/hook`;
+        const made = await (await call('POST', '', agentKey, { project: 'desk', words: 'fix it', callback: url })).json();
+        const inbox = new Inbox(store);
+        inbox.claim({ runner: 'vps' });
+        inbox.finish(made.id, 'vps', { status: 'done', result: 'live: TASK-4', task: 'TASK-3' });
+        expect(await callBack({ home: root })).toEqual([]);
+        up = true;
+        expect(await callBack({ home: root })).toEqual([made.id]);
+        expect(await callBack({ home: root })).toEqual([]);
+        expect(got).toMatchObject([{ id: made.id, status: 'done', result: 'live: TASK-4', task: 'TASK-3', project: 'desk' }]);
+        hs.close();
     });
 });

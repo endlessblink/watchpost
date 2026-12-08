@@ -33,7 +33,7 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     app.get('/api/factory/inbox/how', (_req, res) => res.type('text/markdown; charset=utf-8').send(fs.readFileSync(HOW, 'utf8')));
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
         if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
-        return inbox.submit({ agent: who.name, project: req.body?.project, words: req.body?.words });
+        return inbox.submit({ agent: who.name, project: req.body?.project, words: req.body?.words, callback: req.body?.callback });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
         const all = inbox.list({ status: req.query.status, project: req.query.project, limit: req.query.limit });
@@ -59,7 +59,10 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     }));
 
     if (watch) {
-        const tick = () => { try { watchOnce({ home, inboxOptions, notify }); } catch (e) { console.error('[factory inbox]', e.message); } };
+        const tick = () => {
+            try { watchOnce({ home, inboxOptions, notify }); } catch (e) { console.error('[factory inbox]', e.message); }
+            callBack({ home, inboxOptions }).catch(e => console.error('[factory inbox callbacks]', e.message));
+        };
         const timer = setInterval(tick, 60000);
         timer.unref?.();
         tick();
@@ -91,6 +94,27 @@ function watchOnce({ home, inboxOptions = {}, notify = '' }) {
     } finally { store.close(); }
 }
 
+// Send each finished request's result straight back to the agent that asked for it (its callback address).
+// The agent gets { id, project, status, result, task, note }; a 2xx answer counts as delivered, else up to 5 tries.
+async function callBack({ home, inboxOptions = {}, fetchImpl = fetch }) {
+    const store = new Store(home);
+    let due;
+    try { due = new Inbox(store, inboxOptions).callbacksDue(); } finally { store.close(); }
+    const sent = [];
+    for (const r of due) {
+        let ok = false;
+        try {
+            const res = await fetchImpl(r.callback, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'watchpost-factory-inbox' },
+                body: JSON.stringify({ id: r.id, project: r.project, status: r.status, result: r.result, task: r.task, note: r.note }), signal: AbortSignal.timeout(10000) });
+            ok = res.ok;
+        } catch { ok = false; }
+        const s2 = new Store(home);
+        try { new Inbox(s2, inboxOptions).calledBack(r.id, ok); } finally { s2.close(); }
+        if (ok) sent.push(r.id);
+    }
+    return sent;
+}
+
 // Body parsing per route, so mounting this before or after the app's own express.json() both work.
 function express_json(req, res, next) {
     if (req._body || req.readableEnded) return next(); // already parsed by the app's express.json()
@@ -102,4 +126,4 @@ function express_json(req, res, next) {
     });
 }
 
-module.exports = { mountInboxRoutes, watchOnce };
+module.exports = { mountInboxRoutes, watchOnce, callBack };
