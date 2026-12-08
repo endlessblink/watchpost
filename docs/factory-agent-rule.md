@@ -21,8 +21,8 @@ registers), do not start building it yourself. Hand it to the factory and tell h
   him only real decisions.
 - Full contract: GET https://api.in-theflow.com/watchpost/api/factory/inbox/how (no key needed).
 - Work you do yourself (Noam asked you to do it now, or you are already in the middle of it) is registered too: send
-  the same call with `"doing":"self","stall_minutes":240`, send `/REQ-n/heartbeat {"note":...}` each time you act,
-  and `/REQ-n/finish {"status":"done","result":...}` when it ends. If you go quiet past the limit, the factory takes it.
+  the same call with `"doing":"self","stall_minutes":240`, send `/REQ-n/heartbeat {"lease":N,"note":...}` each time you act
+  (N = the lease the registration returned), and `/REQ-n/finish {"lease":N,"status":"done","result":...}` when it ends. If you go quiet past the limit, the factory takes it.
 - Not registered: a question, research, or writing that changes no project.
 
 ## Where Watchpost is (one name, never a hard-coded address)

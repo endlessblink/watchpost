@@ -154,7 +154,7 @@ describe('factory inbox over HTTP', () => {
         await runLoop({ client: runner, projects: { desk: '/d' }, once: true, log: () => {},
             work: async () => ({ status: 'needs-noam', result: 'built and passed every check', task: 'TASK-1', decision: { kind: 'release' } }) });
         const r2 = await runner.claim(['desk']);
-        await runner.finish(r2.id, 'failed', 'tests red'); // attempt 1 of 3 -> back in the queue
+        await runner.finish(r2.id, 'failed', 'tests red', undefined, null, r2.lease); // attempt 1 of 3 -> back in the queue
         expect((await runner.waiting()).map(r => [r.id, r.decision.kind])).toEqual([['REQ-1', 'release']]);
         expect(cardFor((await runner.waiting())[0]).options.map(o => o.value)).toEqual(['approve', 'reject', 'route:desk']);
 
@@ -210,13 +210,15 @@ describe('work an agent does itself', () => {
         expect((await call('POST', '/claim', runnerKey, {})).status).toBe(200);
         expect((await call('GET', `/${r.id}`, agentKey)).status).toBe(200);
         expect((await call('POST', `/${r.id}/heartbeat`, otherKey, { note: 'x' })).status).toBe(403);
-        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', stall_minutes: 5 });
+        expect(r.lease).toBe(1);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', stall_minutes: 5, lease: 1 });
         expect(res.status).toBe(400);
-        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release' });
+        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'no lease' })).status).toBe(400);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', lease: 1 });
         expect(await res.json()).toMatchObject({ status: 'working', note: 'fix checked, waiting for release' });
-        res = await call('POST', `/${r.id}/finish`, agentKey, { status: 'done', result: 'live as abc123' });
+        res = await call('POST', `/${r.id}/finish`, agentKey, { status: 'done', result: 'live as abc123', lease: 1 });
         expect(await res.json()).toMatchObject({ status: 'done', result: 'live as abc123' });
-        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, {})).status).toBe(409);
+        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, { lease: 1 })).status).toBe(409);
 
         const inbox = new Inbox(store, { clock: () => clock.t, stallMinutes: 60 });
         const s = inbox.submit({ agent: 'laptop-codex', project: 'desk', words: 'build the loading screen', doing: 'self', stall_minutes: 180 });
@@ -227,5 +229,41 @@ describe('work an agent does itself', () => {
         expect(inbox.get(s.id)).toMatchObject({ status: 'queued', runner: '' });
         expect(inbox.claim({ runner: 'pc', projects: ['desk'] })).toMatchObject({ id: s.id, attempts: 2 });
         expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'later' })).toThrow(/doing/);
+    });
+});
+
+describe('review fixes 08.12', () => {
+    it('refuses a stale holder with the same name once the work was taken over', () => {
+        let t = Date.parse('2026-12-08T10:00:00Z');
+        const inbox = new Inbox(store, { clock: () => t, stallMinutes: 60 });
+        const r = inbox.submit({ agent: 'a', project: 'desk', words: 'x' });
+        const first = inbox.claim({ runner: 'pc' });
+        t += 61 * 60000; inbox.sweep();
+        const second = inbox.claim({ runner: 'pc' });
+        expect(second.lease).toBe(first.lease + 1);
+        expect(() => inbox.heartbeat(r.id, 'pc', { lease: first.lease })).toThrow(/lease .* is old/);
+        expect(inbox.heartbeat(r.id, 'pc', { lease: second.lease }).status).toBe('working');
+    });
+
+    it('takes who answered from the runner key and the card, never from the body', async () => {
+        const inbox = new Inbox(store);
+        const r = inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'x' });
+        inbox.claim({ runner: 'vps' }); inbox.finish(r.id, 'vps', { status: 'needs-noam', result: 'ok?', decision: { kind: 'release' } });
+        expect((await call('POST', `/${r.id}/answer`, runnerKey, { value: 'approve', by: 'noam' })).status).toBe(400);
+        const res = await call('POST', `/${r.id}/answer`, runnerKey, { value: 'approve', by: 'noam', card: 'REQ-1' });
+        expect((await res.json()).answer).toMatchObject({ value: 'approve', by: 'noam (card, via vps)', card: 'REQ-1' });
+    });
+
+    it('counts Noam as told only when the notify command succeeded', async () => {
+        const inbox = new Inbox(store);
+        const r = inbox.submit({ agent: 'a', project: 'desk', words: 'x' });
+        inbox.claim({ runner: 'vps' }); inbox.finish(r.id, 'vps', { status: 'done', result: 'ok' });
+        expect(watchOnce({ home: root, notify: 'cat >/dev/null; exit 3' })).toEqual([r.id]);
+        await new Promise(res => setTimeout(res, 300));
+        expect(new Inbox(store).unreported().map(x => x.id)).toEqual([r.id]);
+        const out = path.join(root, 'told2.txt');
+        watchOnce({ home: root, notify: `cat >> ${out}` });
+        for (let i = 0; i < 100 && new Inbox(store).unreported().length; i++) await new Promise(res => setTimeout(res, 50));
+        expect(new Inbox(store).unreported()).toEqual([]);
     });
 });

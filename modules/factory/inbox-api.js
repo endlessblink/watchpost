@@ -30,6 +30,12 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
         const r = inbox.get(id);
         if (!r || r.agent !== who.name || r.runner !== who.name) throw new InboxError(403, 'only a runner key, or your own key on work you hold');
     };
+    // Every heartbeat/finish over HTTP names the lease its claim gave (a stale holder is refused).
+    const leaseOf = req => {
+        const v = req.body?.lease;
+        if (!Number.isInteger(v) || v < 1) throw new InboxError(400, 'lease: the lease number your claim (or doing:self) returned');
+        return v;
+    };
     const mine = (r, who) => {
         if (!r) throw new InboxError(404, 'no such request');
         if (who.role !== 'runner' && r.agent !== who.name) throw new InboxError(404, 'no such request');
@@ -54,16 +60,20 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     app.get('/api/factory/inbox/:id', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
     app.post('/api/factory/inbox/:id/heartbeat', express_json, withInbox((inbox, who, req) => {
         holder(inbox, who, req.params.id);
-        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes });
+        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes, lease: leaseOf(req) });
     }));
     app.post('/api/factory/inbox/:id/finish', express_json, withInbox((inbox, who, req) => {
         holder(inbox, who, req.params.id);
-        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision });
+        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision, lease: leaseOf(req) });
     }));
     // Noam's answer, brought by the runner on his PC from his TermFleet card (runner key only).
     app.post('/api/factory/inbox/:id/answer', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
-        return inbox.answer(req.params.id, { value: req.body?.value, label: req.body?.label }, req.body?.by || 'noam');
+        // Who answered is never taken from the body (review 08.12): it is Noam's card, brought by this runner, and the
+        // card id must come with it. One-time approval tokens minted by the hub replace this when TermFleet has them.
+        const card = String(req.body?.card || '').trim();
+        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(card)) throw new InboxError(400, 'card: the id of the TermFleet card Noam answered');
+        return inbox.answer(req.params.id, { value: req.body?.value, label: req.body?.label, card }, `noam (card, via ${who.name})`);
     }));
     app.post('/api/factory/inbox/:id/cancel', express_json, withInbox((inbox, who, req) => {
         mine(inbox.get(req.params.id), who);
@@ -84,6 +94,7 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
 }
 
 // One watchdog pass: take requests back from quiet runners, then tell Noam about finished ones (one line each).
+const telling = new Set();
 function watchOnce({ home, inboxOptions = {}, notify = '' }) {
     const store = new Store(home);
     try {
@@ -95,11 +106,20 @@ function watchOnce({ home, inboxOptions = {}, notify = '' }) {
             const line = r.status === 'done' ? `✅ ${r.project}: ${r.result || 'done'} (${r.id}, from ${r.agent})`
                 : r.status === 'needs-noam' ? `❓ ${r.project} needs you: ${r.result} (${r.id}, from ${r.agent})`
                     : `❌ ${r.project}: ${r.result} (${r.id}, from ${r.agent})`;
-            const child = spawn('sh', ['-c', notify], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
-            child.on('error', () => {});
+            // Counted as told only when the notify command exits 0; otherwise it is tried again next pass (review 08.12).
+            if (telling.has(r.id)) continue;
+            telling.add(r.id);
+            const child = spawn('sh', ['-c', notify], { stdio: ['pipe', 'ignore', 'ignore'] });
+            const done = ok => {
+                telling.delete(r.id);
+                if (!ok) { console.error(`[factory inbox] could not tell Noam about ${r.id}; will try again`); return; }
+                const s2 = new Store(home);
+                try { new Inbox(s2, inboxOptions).markReported(r.id); } finally { s2.close(); }
+            };
+            child.on('error', () => done(false));
+            child.on('close', code => done(code === 0));
+            child.stdin.on('error', () => {});
             child.stdin.end(line);
-            child.unref();
-            inbox.markReported(r.id);
             sent.push(r.id);
         }
         return sent;

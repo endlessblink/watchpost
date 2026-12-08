@@ -24,10 +24,10 @@ class InboxClient {
         return data;
     }
     claim(projects) { return this.call('POST', '/claim', { projects }).then(d => d.request); }
-    heartbeat(id, note, task) { return this.call('POST', `/${id}/heartbeat`, { note, task }); }
-    finish(id, status, result, task, decision) { return this.call('POST', `/${id}/finish`, { status, result, task, ...(decision ? { decision } : {}) }); }
+    heartbeat(id, note, task, lease) { return this.call('POST', `/${id}/heartbeat`, { note, task, lease }); }
+    finish(id, status, result, task, decision, lease) { return this.call('POST', `/${id}/finish`, { status, result, task, lease, ...(decision ? { decision } : {}) }); }
     waiting() { return this.call('GET', '?status=needs-noam&limit=100').then(d => d.requests || []); }
-    answer(id, value, label) { return this.call('POST', `/${id}/answer`, { value, label }); }
+    answer(id, value, label, card) { return this.call('POST', `/${id}/answer`, { value, label, card }); }
 }
 
 // The phone side: TermFleet's decision cards (termcontrol bridge, localhost only, factory key).
@@ -70,7 +70,7 @@ async function syncDecisions({ client, cards, log = () => {} }) {
             const c = await cards.get(req.id);
             if (c.state === 'answered' && c.answer) {
                 const value = c.answer.value === 'own' ? 'own' : c.answer.value;
-                await client.answer(req.id, value, c.answer.label);
+                await client.answer(req.id, value, c.answer.label, c.id || req.id);
                 answered.push(req.id);
                 log(`${req.id}: Noam answered ${value}`);
             }
@@ -179,19 +179,19 @@ async function answerWork(req, opts) {
 async function handle(client, req, { projects, releases = {}, onApprove = {}, teamCli, home, work = factoryWork, heartbeatMs = HEARTBEAT_MS, log = () => {} }) {
     const dir = projects[req.project];
     let last = `started on ${req.project}`, task = '';
-    const beat = () => client.heartbeat(req.id, last, task).catch(e => log(`heartbeat ${req.id}: ${e.message}`));
+    const beat = () => client.heartbeat(req.id, last, task, req.lease).catch(e => log(`heartbeat ${req.id}: ${e.message}`));
     const timer = setInterval(beat, heartbeatMs);
     timer.unref?.();
     try {
         await beat();
         const opts = { dir, release: releases[req.project] || 'none', home, onApprove, teamCli, work, note: async (n, t) => { last = n; task = t || task; await beat(); } };
         const out = req.answer ? await answerWork(req, opts) : await work(req, opts);
-        await client.finish(req.id, out.status, out.result, out.task || task, out.decision);
+        await client.finish(req.id, out.status, out.result, out.task || task, out.decision, req.lease);
         log(`${req.id} ${req.project}: ${out.status} — ${out.result}`);
         return out;
     } catch (e) {
         log(`${req.id}: ${e.message}`);
-        await client.finish(req.id, 'failed', `runner error: ${e.message}`, task).catch(() => {});
+        await client.finish(req.id, 'failed', `runner error: ${e.message}`, task, null, req.lease).catch(() => {});
         return { status: 'failed', result: e.message };
     } finally { clearInterval(timer); }
 }

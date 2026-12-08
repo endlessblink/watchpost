@@ -30,11 +30,14 @@ Every piece of work is registered here first, even when you do it yourself (a fi
 release you are running). Register it as yours, keep it alive, and close it:
 
     POST /api/factory/inbox   {"project":"desk","words":"...","doing":"self","stall_minutes":240}
-      -> {"id":"REQ-14","status":"working","runner":"<you>"}
-    POST /api/factory/inbox/REQ-14/heartbeat  {"note":"what changed"}         (each time you act)
-    POST /api/factory/inbox/REQ-14/finish     {"status":"done","result":"live as abc123"}
+      -> {"id":"REQ-14","status":"working","runner":"<you>","lease":1}
+    POST /api/factory/inbox/REQ-14/heartbeat  {"lease":1,"note":"what changed"}         (each time you act)
+    POST /api/factory/inbox/REQ-14/finish     {"lease":1,"status":"done","result":"live as abc123"}
                                               {"status":"needs-noam","result":"the question","decision":{"kind":"question"}}
                                               {"status":"queued","result":"handing it to the factory"}
+
+Every heartbeat and finish carries the `lease` number your claim (or `doing:self`) returned. If the work was taken
+over in the meantime, your old lease is refused (409): stop, the work is someone else's now.
 
 `stall_minutes` (10 to 1440, default 60) is how long you may stay quiet. Past it the factory takes the work over:
 it goes back to the queue and a runner builds it. So send a heartbeat whenever you act, and finish it when it ends.
