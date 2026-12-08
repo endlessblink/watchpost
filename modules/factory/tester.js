@@ -10,7 +10,9 @@
 //   proof  screenshots and a trace of every run are kept; on a pass the test is kept, so the same walk guards every
 //          later change (outside the builders' reach, like the hidden checks).
 //   settings: "qa": { name, argv, "mode": "playwright" }, "app": { "start": "node server.js", "ready": "/" ,
-//             "env": { "PORT": "{port}" } }, optional "uiTest": { "runs": 3 }
+//             "env": { "PORT": "{port}" }, "after": "command(s) run once the app answers, {url} {port}" },
+//             optional "uiTest": { "runs": 3 }. The walk never stubs the app's server, and with the project at hand it is
+//             also run once on the code before the change, where it must fail (fail first).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -26,6 +28,8 @@ function vetTest(text, scenarios) {
     if (!text || !text.trim()) return ['the tester wrote no test'];
     if (!/page\.goto\(/.test(text)) p.push('the test never opens the app (page.goto)');
     if (/\b(test|it|describe)\.(skip|only|fixme)\b/.test(text)) p.push('the test skips or narrows itself (.skip, .only or .fixme)');
+    // The walk is of the real app (8.12.2026 Desk pilot: the tester replaced the Desk's server with made-up answers).
+    if (/\.route\s*\(|routeFromHAR|\.fulfill\s*\(|\.unroute\s*\(/.test(text)) p.push("the test stubs or intercepts the app's server (route, fulfill); walk the real app");
     const expects = (text.match(/\bexpect\s*\(/g) || []).length;
     for (let i = 1; i <= scenarios.length; i++) if (!new RegExp(`//\\s*scenario\\s+${i}\\b`, 'i').test(text)) p.push(`scenario ${i} is not walked (no "// scenario ${i}" in the test)`);
     if (expects < scenarios.length) p.push(`${expects} assertion(s) for ${scenarios.length} scenario(s): each scenario needs at least one expect()`);
@@ -48,7 +52,15 @@ function startApp(copy, settings, workdir) {
     const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } };
     for (let i = 0; i < 120; i++) {
         spawnSync('sleep', ['0.25']);
-        if (spawnSync('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url + (settings.app.ready || '/')]).status === 0) return { url, stop, log };
+        if (spawnSync('curl', ['-fsS', '-m', '2', '-o', '/dev/null', url + (settings.app.ready || '/')]).status === 0) {
+            // "after": what a fresh store needs before a person could walk the scenarios, e.g. switch on the parts they
+            // use (8.12.2026 Desk pilot: the voice part is off in a fresh store, so there was no microphone button).
+            for (const line of [].concat(settings.app.after || [])) {
+                const a = spawnSync('/bin/bash', ['-c', String(line).replaceAll('{url}', url).replaceAll('{port}', String(port))], { cwd: copy, env, encoding: 'utf8', timeout: 60000 });
+                if (a.status !== 0) { stop(); throw new Error(`the app's "after" step failed (exit ${a.status}): ${`${a.stdout || ''}${a.stderr || ''}`.trim().slice(-200)}`); }
+            }
+            return { url, stop, log };
+        }
         try { process.kill(child.pid, 0); } catch { break; }
     }
     stop();
@@ -70,8 +82,24 @@ function runTests(files, { url, workdir, runs }) {
     return results;
 }
 
+// The tester's walk, once, on a copy of the code before the change. Returns { ok, summary } or { error }.
+function baselineWalk({ repo, base, settings, workdir, testFile }) {
+    const dir = path.join(workdir, 'baseline');
+    const copy = require('./checker').freshCopy(repo, base, path.join(dir, 'copy'));
+    if (settings.setup) {
+        const s = spawnSync('/bin/bash', ['-c', settings.setup], { cwd: copy, encoding: 'utf8', timeout: 600000 });
+        if (s.status !== 0) return { error: `setup failed on the code before the change (exit ${s.status})` };
+    }
+    let app;
+    try { app = startApp(copy, settings, dir); } catch (e) { return { error: `on the code before the change: ${e.message}` }; }
+    try {
+        fs.copyFileSync(testFile, path.join(dir, path.basename(testFile)));
+        return runTests([path.basename(testFile)], { url: app.url, workdir: dir, runs: 1 })[0];
+    } finally { app.stop(); fs.rmSync(copy, { recursive: true, force: true }); }
+}
+
 // The tester for one built run. Returns { reasons, verdict } like the other reviewers ({ refused } if not started).
-function uiTest(store, { project, run, contract, copy, settings, agent = settings.qa }) {
+function uiTest(store, { project, run, contract, copy, settings, agent = settings.qa, repo = null }) {
     const scenarios = (contract.scenarios || []).map(s => (typeof s === 'string' ? s : s.text));
     const workdir = path.join(store.projectDir(project), 'ui-test', String(run.id));
     const keptDir = path.join(store.projectDir(project), 'ui-tests');
@@ -91,7 +119,9 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
         const prompt = `You are the tester for task ${run.task} ("${contract.title}"). The built app is running at ${app.url} (also in FACTORY_APP_URL); its code is in ${copy}. ` +
             `Write ONE Playwright test file to exactly this path: ${testFile} (also in FACTORY_UI_TEST). It walks each scenario below the way a person would, in a browser, and checks what a person would see. ` +
             `Use: const { test, expect } = require('playwright/test'); open the app with page.goto(process.env.FACTORY_APP_URL + '/...'). Put a comment "// scenario N" before the steps of scenario N, and at least one expect() for each. ` +
-            `Prefer roles and visible text (getByRole, getByText) to CSS. Do not change any file of the app. Scenarios:\n${scenarios.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
+            `Prefer roles and visible text (getByRole, getByText) to CSS. Do not change any file of the app. ` +
+            `Walk the real app as it runs, with its own server and a throwaway store: never stub, mock or intercept its requests (no page.route, context.route or fulfill). ` +
+            `Your test is also run on the code from before the change, where it must fail on the problem the task fixes, and on the built change, where it must pass. Scenarios:\n${scenarios.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
         const argv = toArgv(agent.argv).map(a => a.replace('{brief}', prompt).replace('{task}', run.task).replace('{testDir}', workdir));
         const r = spawnSync(argv[0], argv.slice(1), { cwd: copy, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024,
             env: agentEnv({ FACTORY_APP_URL: app.url, FACTORY_COPY: copy, FACTORY_UI_TEST: testFile, FACTORY_TASK: run.task, FACTORY_ROLE: 'qa', FACTORY_BRIEF_TEXT: prompt }, { allow: settings.agentEnv || [] }) });
@@ -104,6 +134,20 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
             reasons.push(`tester (${agent.name}) test refused: ${rules.join('; ')}`);
             store.event(project, run.task, 'ui-test', `refused: ${rules.join('; ')}`);
             return no(rules);
+        }
+        // Fail first, as for the plan's checks: the same walk on the code before the change must fail, or it proves
+        // nothing (8.12.2026: asked for by Noam's coordinator after a walk that tested a made-up server).
+        const base = run.base || contract.base;
+        if (repo && base) {
+            app.stop();
+            const baseline = baselineWalk({ repo, base, settings, workdir, testFile });
+            store.event(project, run.task, 'ui-test', `baseline on ${base.slice(0, 10)}: ${baseline.ok ? 'passed' : 'failed'}${baseline.summary ? ` (${baseline.summary.slice(0, 300)})` : ''}`);
+            if (baseline.error) { reasons.push(`tester: ${baseline.error}`); return no([baseline.error]); }
+            if (baseline.ok) {
+                reasons.push(`tester (${agent.name}) test refused: the walk already passes on the code before the change, so it cannot show the fix`);
+                return no(['the walk passes on the code before the change']);
+            }
+            app = startApp(copy, settings, workdir);
         }
         // This task's walk plus every walk kept from earlier screen tasks (they guard what already worked).
         const kept = fs.readdirSync(keptDir).filter(f => f.endsWith('.spec.js') && f !== `${run.task}.spec.js`);
@@ -122,4 +166,4 @@ function uiTest(store, { project, run, contract, copy, settings, agent = setting
     } finally { app.stop(); }
 }
 
-module.exports = { uiTest, vetTest, runTests, startApp, PLAYWRIGHT };
+module.exports = { uiTest, vetTest, runTests, startApp, baselineWalk, PLAYWRIGHT };

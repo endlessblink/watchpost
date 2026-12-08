@@ -105,7 +105,7 @@ function runDesigner(store, { project, repo, settings, task, contract, brief }) 
 }
 
 // QA and reviewer, side by side, after the automatic checks passed. Returns { reasons, verdicts }.
-function runReviewers(store, { project, run, contract, copy, settings }) {
+function runReviewers(store, { project, run, contract, copy, settings, repo = null }) {
     const roles = [];
     // Stage 11: a QA in "playwright" mode writes a browser test that the factory runs (tester.js), instead of a verdict.
     const browserQa = contract.route?.qa && settings.qa?.mode === 'playwright';
@@ -115,7 +115,7 @@ function runReviewers(store, { project, run, contract, copy, settings }) {
     const early = [];
     if (browserQa) {
         if (settings.qa.name === run.builder) return { reasons: [`qa: refused, ${settings.qa.name} built this change and may not judge it`], verdicts: [] };
-        const t = require('./tester').uiTest(store, { project, run, contract, copy, settings });
+        const t = require('./tester').uiTest(store, { project, run, contract, copy, settings, repo });
         if (t.refused) {
             store.ask(project, run.task, 'signin', `${run.task}: qa (${settings.qa.name}) was not started: ${t.refused}. Sign the CLI in, then check again.`, { safety: true });
             return { reasons: [], verdicts: [], refused: t.refused };

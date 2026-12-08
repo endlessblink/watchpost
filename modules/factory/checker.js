@@ -170,7 +170,7 @@ class Checker {
         // QA and reviewer: only after every automatic check passed (cheap gate first), side by side, yes/no only.
         let reviewed = [];
         if (!reasons.length) {
-            const r = roles.runReviewers(this.store, { project: this.project, run, contract, copy, settings: this.settings });
+            const r = roles.runReviewers(this.store, { project: this.project, run, contract, copy, settings: this.settings, repo: this.repo });
             if (r.refused) {
                 fs.rmSync(copy, { recursive: true, force: true });
                 this.db().prepare("UPDATE runs SET status='judge-stuck', error=? WHERE id=?").run(r.refused, run.id);
