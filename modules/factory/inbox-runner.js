@@ -13,7 +13,7 @@ const CLI = path.resolve(__dirname, '../../bin/watchpost-factory');
 const HEARTBEAT_MS = 10 * 60 * 1000;
 
 class InboxClient {
-    constructor({ url, key, fetchImpl = fetch }) { Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, fetchImpl }); }
+    constructor({ url, key, fetchImpl = fetch, version = require('./inbox').codeVersion() }) { Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, fetchImpl, version }); }
     async call(method, route, body) {
         const r = await this.fetchImpl(`${this.url}/api/factory/inbox${route}`, {
             method, headers: { Authorization: `Bearer ${this.key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -23,7 +23,7 @@ class InboxClient {
         if (!r.ok) throw new Error(`${method} ${route}: ${r.status} ${data.error || ''}`.trim());
         return data;
     }
-    claim(projects) { return this.call('POST', '/claim', { projects }).then(d => d.request); }
+    claim(projects) { return this.call('POST', '/claim', { projects, version: this.version }).then(d => d.request); }
     heartbeat(id, note, task, lease) { return this.call('POST', `/${id}/heartbeat`, { note, task, lease }); }
     finish(id, status, result, task, decision, lease) { return this.call('POST', `/${id}/finish`, { status, result, task, lease, ...(decision ? { decision } : {}) }); }
     waiting() { return this.call('GET', '?status=needs-noam&limit=100').then(d => d.requests || []); }

@@ -6,11 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { Store, factoryHome } = require('./store');
-const { Inbox, InboxError, whoIs } = require('./inbox');
+const { Inbox, InboxError, whoIs, codeVersion } = require('./inbox');
 
 const HOW = path.resolve(__dirname, '../../docs/factory-inbox.md');
 
-function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
+function mountInboxRoutes(app, { hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
     const dir = factoryHome(home);
     const withInbox = fn => (req, res) => {
         const who = whoIs(dir, String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim());
@@ -55,7 +55,10 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     app.post('/api/factory/inbox/claim', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
         const projects = Array.isArray(req.body?.projects) && req.body.projects.length ? req.body.projects.map(String) : ['*'];
-        return { request: inbox.claim({ runner: who.name, projects }) };
+        // A runner on other code than the hub takes no work (review 08.12): update it first.
+        const hub = hubVersion(), theirs = String(req.body?.version || '');
+        if (hub && theirs !== hub) throw new InboxError(409, `runner code ${theirs.slice(0, 7) || 'unknown'} differs from the hub ${hub.slice(0, 7)}: update the runner to ${hub}`);
+        return { request: inbox.claim({ runner: who.name, projects }), version: hub };
     }));
     app.get('/api/factory/inbox/:id', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
     app.post('/api/factory/inbox/:id/heartbeat', express_json, withInbox((inbox, who, req) => {

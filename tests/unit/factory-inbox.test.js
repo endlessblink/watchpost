@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
-const { Inbox, addKey, whoIs, readKeys, removeKey } = require('../../modules/factory/inbox.js');
+const { Inbox, addKey, whoIs, readKeys, removeKey, codeVersion } = require('../../modules/factory/inbox.js');
 const { mountInboxRoutes, watchOnce, callBack } = require('../../modules/factory/inbox-api.js');
 const { InboxClient, handle, runLoop, syncDecisions, cardFor } = require('../../modules/factory/inbox-runner.js');
 
@@ -207,7 +207,9 @@ describe('work an agent does itself', () => {
         let res = await call('POST', '', agentKey, { project: 'desk', words: 'fix the double message', doing: 'self', stall_minutes: 240 });
         const r = await res.json();
         expect(r).toMatchObject({ status: 'working', runner: 'phone-chat', attempts: 1, stall_minutes: 240 });
-        expect((await call('POST', '/claim', runnerKey, {})).status).toBe(200);
+        expect((await call('POST', '/claim', runnerKey, {})).status).toBe(409); // runner on unknown code takes no work
+        expect((await call('POST', '/claim', runnerKey, { version: 'old' })).status).toBe(409);
+        expect((await call('POST', '/claim', runnerKey, { version: codeVersion() })).status).toBe(200);
         expect((await call('GET', `/${r.id}`, agentKey)).status).toBe(200);
         expect((await call('POST', `/${r.id}/heartbeat`, otherKey, { note: 'x' })).status).toBe(403);
         expect(r.lease).toBe(1);

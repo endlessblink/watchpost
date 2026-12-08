@@ -39,7 +39,10 @@ function ensureTables(db) {
     // Work an agent registers and does itself ("doing": "self"), with its own quiet limit (added 08.12.2026).
     if (!cols.includes('stall_minutes')) db.exec('ALTER TABLE requests ADD COLUMN stall_minutes INTEGER');
     // Lease number: a new one on every claim, so a stale holder with the same name is refused (review 08.12).
-    if (!cols.includes('lease')) db.exec('ALTER TABLE requests ADD COLUMN lease INTEGER NOT NULL DEFAULT 0');
+    if (!cols.includes('lease')) {
+        db.exec('ALTER TABLE requests ADD COLUMN lease INTEGER NOT NULL DEFAULT 0');
+        db.exec("UPDATE requests SET lease=1 WHERE status='working'"); // work held before leases existed: lease 1
+    }
 }
 const MAX_STALL = 1440;
 function stallOk(v) {
@@ -213,6 +216,17 @@ class Inbox {
     markReported(id) { this.db.prepare('UPDATE requests SET reported_at=? WHERE n=?').run(this.at(), num(id)); }
 }
 
+// The code version a hub or runner runs (git commit of its folder), so a runner on other code refuses to work.
+const versions = new Map();
+function codeVersion(dir = path.resolve(__dirname, '../..')) {
+    if (!versions.has(dir)) {
+        let v = '';
+        try { v = require('child_process').execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { v = ''; }
+        versions.set(dir, v);
+    }
+    return versions.get(dir);
+}
+
 class InboxError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
 // Keys: one per agent or runner, stored only as a SHA-256 hash in <factory home>/inbox-keys.json.
@@ -245,4 +259,4 @@ function whoIs(home, key) {
     return k ? { name: k.name, role: k.role } : null;
 }
 
-module.exports = { Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, callbackOk, addKey, removeKey, readKeys, whoIs, rid, num };
+module.exports = { codeVersion, Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, callbackOk, addKey, removeKey, readKeys, whoIs, rid, num };
