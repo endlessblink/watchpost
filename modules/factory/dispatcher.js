@@ -98,8 +98,15 @@ class Dispatcher {
         if (!earlier.length) return [];
         // Noam's note with a retry (e.g. what the last check really said) is part of the lesson.
         const notes = this.db().prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='retry' AND detail<>'' ORDER BY id").all(this.project, task).map(e => `- note with the retry: ${e.detail.slice(0, 1200)}`);
+        // The browser walk that rejected the newest attempt, word for word: it is the factory's own test, not a hidden
+        // check, and the next builder must make exactly it pass (8.12.2026 Desk: "reload while the reply is pending").
+        const last = earlier[earlier.length - 1];
+        const walkFile = path.join(this.store.projectDir(this.project), 'ui-test', String(last.id), `${task}.spec.js`);
+        const walk = /^tester\b/.test(last.error) && fs.existsSync(walkFile) ? fs.readFileSync(walkFile, 'utf8').slice(0, 8000) : '';
         return ['', `This is attempt ${earlier.length + 1}. Earlier attempts were not accepted:`,
-            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), ...notes, 'Fix exactly these problems.'];
+            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), ...notes,
+            ...(walk ? ['', `The browser walk that rejected attempt ${last.attempt} (the factory runs it again on your change, in a real browser against the real app; it must pass every case):`, '```js', walk, '```'] : []),
+            'Fix exactly these problems.'];
     }
     start(task) {
         const contract = loadContract(this.store, this.project, task);

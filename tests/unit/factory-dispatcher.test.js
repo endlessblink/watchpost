@@ -192,6 +192,20 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
     });
 
+    it('the next builder is given the browser walk that rejected the last attempt, word for word (8.12.2026)', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        const id = store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,head,error) VALUES('demo','TASK-1',1,'script','b','c','rejected','2026-12-08T00:00:00Z','abc','tester (codex-tester): 3 of 3 browser runs failed: reload while pending')").run().lastInsertRowid;
+        const dir = path.join(store.projectDir('demo'), 'ui-test', String(id));
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'TASK-1.spec.js'), "test('typed message survives reopening while the reply is pending', () => {});\n");
+        const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'));
+        expect(brief).toContain('The browser walk that rejected attempt 1');
+        expect(brief).toContain("test('typed message survives reopening while the reply is pending'");
+        store.db.prepare("UPDATE runs SET error='check failed: hidden' WHERE id=?").run(id);
+        expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).not.toContain('The browser walk');
+    });
+
     it('a change rejected only because the factory\'s tester failed is checked again as it is; a real rejection never (8.12.2026)', () => {
         const s = setup();
         const { recheck } = require('../../modules/factory/intake.js');
