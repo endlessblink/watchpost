@@ -150,6 +150,35 @@ describe('dispatcher', () => {
         d.kill(run);
     });
 
+    it('a project moved onto another line starts there, not on the old line of the contract', () => {
+        const s = setup();
+        const commit = (f, m) => { fs.writeFileSync(path.join(repo, f), m + '\n'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
+        const first = git('rev-parse', 'HEAD');
+        commit('old.txt', 'old line');
+        contractFor(s, 'TASK-1');
+        git('checkout', '-qb', 'live', first); commit('live.txt', 'live line');
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(run.base).toBe(git('rev-parse', 'HEAD'));
+        expect(fs.existsSync(path.join(run.copy, 'live.txt'))).toBe(true);
+        d.kill(run);
+    });
+
+    it('a tip behind the contract starts from the contract base', () => {
+        const s = setup();
+        const first = git('rev-parse', 'HEAD');
+        fs.writeFileSync(path.join(repo, 'old.txt'), 'old\n'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'old');
+        contractFor(s, 'TASK-1');
+        const base = git('rev-parse', 'HEAD');
+        git('checkout', '-qb', 'behind', first);
+        behave('TASK-1', 'stuck');
+        const [id] = d.step();
+        const run = store.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+        expect(run.base).toBe(base);
+        d.kill(run);
+    });
+
     it('a builder never inherits the session that started the factory', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'envdump');

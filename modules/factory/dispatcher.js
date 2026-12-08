@@ -149,7 +149,10 @@ class Dispatcher {
         // above all). Found in the bigger real-agent trial: a dependent task started from the plan-time version and
         // its first attempt could not find what its dependencies had built.
         const tip = git(this.repo, 'rev-parse', 'HEAD');
-        const startFrom = spawnSync('git', ['merge-base', '--is-ancestor', contract.base, tip], { cwd: this.repo }).status === 0 ? tip : contract.base;
+        // Only a tip that is behind the contract (an ancestor of its base) starts from the contract's base. A project line the
+        // owner moved elsewhere (9.12.2026 Desk: the copy moved onto the live release's line) starts from where it is now.
+        const behind = tip !== contract.base && spawnSync('git', ['merge-base', '--is-ancestor', tip, contract.base], { cwd: this.repo }).status === 0;
+        const startFrom = behind ? contract.base : tip;
         git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
