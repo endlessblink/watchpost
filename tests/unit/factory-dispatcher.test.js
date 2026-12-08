@@ -23,6 +23,7 @@ case "$b" in
   stuck) echo '{"note":"starting"}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   spender) echo '{"spentUsd":9}' > "$FACTORY_PROGRESS"; exec sleep 600;;
   fails) echo boom; exit 3;;
+  editor) for i in 1 2 3 4 5 6 7 8 9 10; do echo $i > scratch.txt; sleep 0.3; done; echo '{"done":true}' > "$FACTORY_PROGRESS";;
   envdump) env > "$FACTORY_PROGRESS.env"; echo '{"done":true}' > "$FACTORY_PROGRESS";;
 esac`;
 
@@ -266,6 +267,27 @@ describe('dispatcher', () => {
         d.plan.sync();
         expect(d.pick()).toEqual(['TASK-1']);
         expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).toContain('after joining, the release refused it: a tap on a closed ring did not open it');
+    });
+
+    it('one task may get its own stall limit; edits in the copy count as progress; the brief names both (8.12.2026)', async () => {
+        const s = setup({ stallMinutes: 0.02 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        const { setTaskLimit } = require('../../modules/factory/intake.js');
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'attempts', value: 9 })).toThrow(/only/);
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 0 })).toThrow(/1 to 120/);
+        setTaskLimit(store, { project: 'demo', task: 'TASK-1', key: 'stallMinutes', value: 30 });
+        expect(d.stallMinutes('TASK-1')).toBe(30);
+        expect(d.stallMinutes('TASK-2')).toBe(0.02);
+        const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'), '/runs/9');
+        expect(brief).toContain('(/runs/9/progress.json)');
+        expect(brief).toMatch(/at least every 5 minutes.*30 minutes is stopped as stalled/);
+        // a builder that only edits files (no note, no log, no commit) is not stalled while it keeps editing
+        behave('TASK-2', 'editor'); // edits for 3s, stall limit 1.2s
+        d.start('TASK-2');
+        for (let i = 0; i < 6; i++) { await sleep(500); d.tick(); }
+        expect(status('TASK-2')).not.toContain('stalled');
+        await settle();
+        expect(status('TASK-2')).not.toContain('stalled');
     });
 
     it('the daily ceiling pauses the factory and says so', async () => {

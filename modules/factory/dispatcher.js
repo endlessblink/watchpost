@@ -21,6 +21,16 @@ const git = (cwd, ...args) => {
 };
 const overlaps = (a, b) => a.some(x => b.some(y => covers(x, y) || covers(y, x)));
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+// The newest edit time of any file the builder changed or added in its copy (0 when none or no copy).
+function editedAt(copy) {
+    if (!copy || !fs.existsSync(copy)) return 0;
+    const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: copy, encoding: 'utf8' });
+    let newest = 0;
+    for (const line of (r.stdout || '').split('\n').filter(Boolean)) {
+        try { newest = Math.max(newest, fs.statSync(path.join(copy, line.slice(3).split(' -> ').pop())).mtimeMs); } catch { /* deleted */ }
+    }
+    return newest;
+}
 const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
 class Dispatcher {
@@ -78,7 +88,7 @@ class Dispatcher {
         }
         return chosen;
     }
-    brief(task, contract) {
+    brief(task, contract, runDir = null) {
         return [
             `You are a builder in the Watchpost AI Work Factory, working on ${this.project}, task ${task}.`,
             `Work only on this task, in this folder (a private copy on its own branch). Save (git commit) your work when done.`,
@@ -86,7 +96,8 @@ class Dispatcher {
             `When you are done, the factory runs these checks on a fresh copy (you cannot see or change them): ${contract.done.map(d => d.name).join(', ')}.`,
             `Never edit these paths, or the task is rejected: ${contract.protected.join(', ')}.`,
             `Expected to change: ${contract.touches.join(', ') || '(not stated)'}.`,
-            `Record progress in the JSON file named by FACTORY_PROGRESS: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Record progress in the JSON file named by FACTORY_PROGRESS${runDir ? ` (${path.join(runDir, 'progress.json')})` : ''}: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Update that progress note at least every 5 minutes while you work: a builder with no progress note, no saved file and no commit for ${this.stallMinutes(task)} minutes is stopped as stalled.`,
             'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
             ...this.lessons(task),
         ].join('\n');
@@ -133,7 +144,7 @@ class Dispatcher {
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
         const runDir = path.join(this.store.projectDir(this.project), 'runs', String(id));
         fs.mkdirSync(runDir, { recursive: true });
-        const brief = this.brief(task, contract);
+        const brief = this.brief(task, contract, runDir);
         fs.writeFileSync(path.join(runDir, 'brief.md'), brief);
         fs.writeFileSync(path.join(runDir, 'progress.json'), '{}');
         // A clean environment: the agents never inherit the session that started the factory (agent-env.js).
@@ -201,6 +212,7 @@ class Dispatcher {
         this.kill(run);
         this.finish(run.id, status, why);
     }
+    stallMinutes(task) { return this.store.taskLimit(this.project, task, 'stallMinutes') || this.limits.stallMinutes; }
     // One watchdog pass over every running builder.
     tick() {
         const t = this.clock();
@@ -223,9 +235,12 @@ class Dispatcher {
             if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
             let lastCommit = 0;
             try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
-            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit);
-            if (t - last > this.limits.stallMinutes * 60 * 1000) {
-                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${this.limits.stallMinutes} min)`);
+            // A file the builder edited in its copy is progress too (8.12.2026 Desk attempt 5: a builder whose log stays empty
+            // until it ends was stopped as stalled while it may have been editing).
+            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit, editedAt(run.copy));
+            const stall = this.stallMinutes(run.task);
+            if (t - last > stall * 60 * 1000) {
+                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${stall} min)`);
             }
         }
     }

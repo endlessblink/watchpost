@@ -62,6 +62,13 @@ class Store {
         this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE id=?").run(answer, now(), id);
     }
     // Extra attempts Noam granted a task by answering "retry" (each grants one more than limits.attempts).
+    // A limit set for one task only (Noam's coordinator 8.12.2026: the Desk duplicate-message task gets 30 stall minutes,
+    // the project default stays). The newest 'limit' event for that key wins; null when none.
+    taskLimit(project, task, key) {
+        const rows = this.db.prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='limit' ORDER BY id DESC").all(project, task || '');
+        for (const r of rows) { try { const d = JSON.parse(r.detail); if (d.key === key && Number(d.value) > 0) return Number(d.value); } catch { /* not ours */ } }
+        return null;
+    }
     retries(project, task) {
         return this.db.prepare("SELECT COUNT(*) n FROM events WHERE project=? AND task=? AND kind='retry'").get(project, task || '').n;
     }

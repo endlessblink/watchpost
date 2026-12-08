@@ -35,6 +35,7 @@ function usage() {
   run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
                                  Run the factory on DIR: builders, independent checker, join, release
   recheck DIR RUN [--why TEXT] [--owner-approved MSG-ID]
+  limit DIR TASK stallMinutes N   One task's own stall limit (the project default stays)
   reopen DIR TASK --why TEXT --owner-approved MSG-ID   A joined task the release refused: one more attempt from the joined line
                                  Check a saved change again when only the factory's own tester failed (no new build);
                                  with Noam's approval, also after a failed browser walk (never after a failed check)
@@ -150,6 +151,15 @@ async function main() {
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
         try { console.log(JSON.stringify(require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, ownerApproved }))); return 0; }
+        finally { store.close(); }
+    }
+    case 'limit': {
+        const home = option('--home');
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        try { console.log(JSON.stringify(require('../modules/factory/intake').setTaskLimit(store, { project: s.name, task: rest[1], key: rest[2], value: rest[3] }))); return 0; }
         finally { store.close(); }
     }
     case 'reopen': {

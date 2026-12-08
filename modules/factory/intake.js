@@ -135,4 +135,14 @@ function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
     return { task, run: run.id, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
 }
 
-module.exports = { idea, planTasks, retry, recheck, reopen, FACTORY_SIDE };
+// One limit for one task only, e.g. 30 stall minutes for a slow but real build; the project's own limits stay.
+const TASK_LIMITS = ['stallMinutes'];
+function setTaskLimit(store, { project, task, key, value }) {
+    if (!TASK_LIMITS.includes(key)) throw new Error(`a task may set only: ${TASK_LIMITS.join(', ')}`);
+    const n = Number(value);
+    if (!(n > 0 && n <= 120)) throw new Error(`${key} must be a number of minutes from 1 to 120`);
+    store.event(project, task, 'limit', JSON.stringify({ key, value: n }));
+    return { task, key, value: n };
+}
+
+module.exports = { idea, planTasks, retry, recheck, reopen, setTaskLimit, FACTORY_SIDE };
