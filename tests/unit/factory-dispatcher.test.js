@@ -296,6 +296,22 @@ describe('dispatcher', () => {
         expect(status('TASK-2')).not.toContain('stalled');
     });
 
+    it('over the daily cap, only a task Noam allowed may start, once, and only up to the amount he allowed (9.12.2026)', () => {
+        const s = setup({ spendPerDayUsd: 1 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,spend) VALUES('demo','TASK-9',1,'b','br','c','failed',?,1.5)").run(new Date().toISOString());
+        expect(d.pick()).toEqual([]);
+        const { setTaskLimit } = require('../../modules/factory/intake.js');
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2 })).toThrow(/approves/);
+        expect(() => setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 9, ownerApproved: 'cmsg_1' })).toThrow(/0.01 to 5/);
+        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 2, ownerApproved: 'cmsg_1' });
+        expect(d.pick()).toEqual(['TASK-2']); // 1.5 < 1 + 2
+        expect(d.pick()).toEqual([]);         // used up once it was picked
+        setTaskLimit(store, { project: 'demo', task: 'TASK-2', key: 'spendOverDayUsd', value: 0.4, ownerApproved: 'cmsg_1' });
+        expect(d.pick()).toEqual([]);         // 1.5 is past 1 + 0.4
+        expect(d.limits.spendPerDayUsd).toBe(1); // the cap itself never moves
+    });
+
     it('the daily ceiling pauses the factory and says so', async () => {
         const s = setup({ spendPerDayUsd: 0.05 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');

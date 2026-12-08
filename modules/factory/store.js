@@ -66,7 +66,7 @@ class Store {
     // the project default stays). The newest 'limit' event for that key wins; null when none.
     taskLimit(project, task, key) {
         const rows = this.db.prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='limit' ORDER BY id DESC").all(project, task || '');
-        for (const r of rows) { try { const d = JSON.parse(r.detail); if (d.key === key && Number(d.value) > 0) return Number(d.value); } catch { /* not ours */ } }
+        for (const r of rows) { try { const d = JSON.parse(r.detail); if (d.key === key) return Number(d.value) > 0 ? Number(d.value) : null; } catch { /* not ours */ } }
         return null;
     }
     retries(project, task) {

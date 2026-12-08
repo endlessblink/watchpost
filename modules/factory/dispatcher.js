@@ -69,7 +69,18 @@ class Dispatcher {
         });
     }
     pick() {
-        if (this.spentToday() >= this.limits.spendPerDayUsd) {
+        const today = this.spentToday();
+        // Over the daily cap, only a task Noam allowed to go over it (once, by a set amount) may start (9.12.2026 Desk).
+        const over = today >= this.limits.spendPerDayUsd
+            ? this.candidates().map(t => t.id).filter(id => today < this.limits.spendPerDayUsd + (this.store.taskLimit(this.project, id, 'spendOverDayUsd') || 0))
+            : null;
+        if (over && over.length) {
+            const id = over[0];
+            if (this.running().length) return [];
+            this.store.event(this.project, id, 'limit', JSON.stringify({ key: 'spendOverDayUsd', value: 0, used: true, today: Number(today.toFixed(2)) }));
+            return [id];
+        }
+        if (over) {
             this.store.ask(this.project, '', 'daily-ceiling', `Daily usage limit reached for ${this.project} (about $${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd} by the CLIs' own estimate). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
             return [];
         }

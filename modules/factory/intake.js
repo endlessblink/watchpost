@@ -140,12 +140,18 @@ function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
 }
 
 // One limit for one task only, e.g. 30 stall minutes for a slow but real build; the project's own limits stay.
-const TASK_LIMITS = ['stallMinutes'];
-function setTaskLimit(store, { project, task, key, value }) {
+// stallMinutes: this task's own stall limit. spendOverDayUsd: with Noam's approval (the id of his message), this task's NEXT
+// build may start although today's spend has reached the daily cap, up to that many dollars over it; used up once it starts.
+const TASK_LIMITS = ['stallMinutes', 'spendOverDayUsd'];
+function setTaskLimit(store, { project, task, key, value, ownerApproved = '' }) {
     if (!TASK_LIMITS.includes(key)) throw new Error(`a task may set only: ${TASK_LIMITS.join(', ')}`);
     const n = Number(value);
-    if (!(n > 0 && n <= 120)) throw new Error(`${key} must be a number of minutes from 1 to 120`);
-    store.event(project, task, 'limit', JSON.stringify({ key, value: n }));
+    if (key === 'stallMinutes' && !(n > 0 && n <= 120)) throw new Error(`${key} must be a number of minutes from 1 to 120`);
+    if (key === 'spendOverDayUsd') {
+        if (!(n > 0 && n <= 5)) throw new Error(`${key} must be a number of dollars from 0.01 to 5`);
+        if (!ownerApproved) throw new Error('going over the daily cap needs the id of the message in which Noam approves it');
+    }
+    store.event(project, task, 'limit', JSON.stringify({ key, value: n, ...(ownerApproved ? { ownerApproved } : {}) }));
     return { task, key, value: n };
 }
 
