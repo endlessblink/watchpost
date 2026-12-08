@@ -63,6 +63,20 @@ describe('release-desk.sh (8.12.2026)', () => {
         expect(released()).toBe('');
     });
 
+    it('when another change went live meanwhile, puts the task\'s change on top of what is live now', () => {
+        run('joined', settings, own);
+        git('checkout', '-q', '-b', 'other', live);
+        const newer = commit('other.js', 'released by someone else\n', 'another release');
+        git('checkout', '-q', '-');
+        fs.unlinkSync(path.join(home, 'current'));
+        fs.symlinkSync(`releases/${newer.slice(0, 7)}`, path.join(home, 'current'));
+        const r = release();
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        const [sha, text] = released().split('\n');
+        expect(text).toBe('fixed');
+        expect(git('rev-parse', `${sha}~1`)).toBe(newer);
+    });
+
     it('stops when the hidden check fails on the live-based candidate', () => {
         const bad = commit('app.js', 'wrong\n', 'not the fix');
         run('refused', settings, own); // an earlier attempt of the same task: its commits are the task's own too

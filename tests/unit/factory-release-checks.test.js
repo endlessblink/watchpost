@@ -62,4 +62,18 @@ describe('the project release check list, run by the factory', () => {
             expect(r2.stdout).toMatch(/passed only when run again alone .*: flaky/);
         } finally { for (const d of [dir, ok]) fs.rmSync(d, { recursive: true, force: true }); }
     });
+    it('a check the project refused because its own release is running waits for that release and runs again (8.12.2026)', () => {
+        // the "release" ends a second after the check is first refused; a strict (repeated) check gets no ordinary rerun
+        const busy = "check ring bash -c 'if [ ! -e seen ]; then touch seen running; (sleep 1; rm -f running) & echo \"REFUSED: the release of abc1234 runs since 21:14:28; nothing heavy beside it (wait for $PWD/running to go)\"; exit 1; fi; [ ! -e running ]'";
+        const real = "check bad bash -c 'echo REFUSED: something else; exit 1'";
+        const dir = project([busy]);
+        const other = project([real]);
+        try {
+            const r = spawnSync('bash', [SCRIPT, '--repeat', 'ring=1'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_BUSY_POLL_SECONDS: '0.2' } });
+            expect(r.status, r.stdout).toBe(0);
+            const r2 = run(other, '--jobs', '1');
+            expect(r2.status).not.toBe(0);
+            expect(r2.stdout).toMatch(/check 'bad' failed/);
+        } finally { for (const d of [dir, other]) fs.rmSync(d, { recursive: true, force: true }); }
+    });
 });

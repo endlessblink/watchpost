@@ -3,7 +3,7 @@
 #   FACTORY_TASK=TASK-3 bash scripts/release-desk.sh <id of Noam's message approving this release>
 # Stops at the first failure; nothing is released unless all of these hold:
 #   1. the task's last run is "joined" in the factory (hidden check, Desk checks, walk, judge: all passed);
-#   2. every commit between the live release and that run's head is either the task's own (from its runs' base..head)
+#   2. every commit between the live release (or where the run's line left it) and that run's head is either the task's own (from its runs' base..head)
 #      or a factory settings commit (only .watchpost/ or .gitignore); anything else is an unknown change: STOP;
 #   3. the task's own commits apply, in order, on top of the release that is live now, in a new worktree;
 #   4. the task's hidden checks pass again on that exact candidate;
@@ -36,14 +36,16 @@ for (const r of d.prepare("select base,head from runs where project=? and task=?
   "$W" "$HOME_F/factory.sqlite" "$TASK" "$P" | sort -u)
 
 LIVE=$(readlink "$DESK_HOME/current"); LIVE=${LIVE#releases/}
-git -C "$P" merge-base --is-ancestor "$LIVE" "$HEAD" || { echo "STOP: the live release $LIVE is not under $HEAD; nothing released"; exit 1; }
+# The live release may have moved on since the task was built (another change released meanwhile): the task's change is
+# then taken from where its line left live's, and applied on top of what is live now; release.sh runs every check on it.
+FORK=$(git -C "$P" merge-base "$LIVE" "$HEAD") || { echo "STOP: the live release $LIVE shares no history with $HEAD; nothing released"; exit 1; }
 PICK=()
 while read -r c; do
   [[ -z "$c" ]] && continue
   if grep -qx "$c" <<<"$OWN"; then PICK+=("$c"); continue; fi
   other=$(git -C "$P" diff-tree --no-commit-id --name-only -r "$c" | grep -v -e '^\.watchpost/' -e '^\.gitignore$' || true)
   [[ -z "$other" ]] || { echo "STOP: $c is neither $TASK's own change nor factory settings ($other); nothing released"; exit 1; }
-done < <(git -C "$P" rev-list --reverse --no-merges "$LIVE..$HEAD")
+done < <(git -C "$P" rev-list --reverse --no-merges "$FORK..$HEAD")
 (( ${#PICK[@]} )) || { echo "STOP: no change of $TASK between live and $HEAD; nothing released"; exit 1; }
 echo "live $LIVE + ${#PICK[@]} commit(s) of $TASK: ${PICK[*]}"
 
