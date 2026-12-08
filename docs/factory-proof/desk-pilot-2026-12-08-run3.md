@@ -152,3 +152,27 @@ So the fix most likely makes this check unstable. The likely cause is a line the
 - That attempt should get this failing check as its lesson.
 - Then release again through the same path.
 - TASK-3 has used $2.13 of its $5 cap.
+
+## Release checks inside the factory, then attempt 5: stalled, nothing released (2026-12-08 18:45–19:45 Israel time)
+
+**Closing the gap. Factory code is pushed to watchpost main, up to cf8aece; the Desk settings are `f81f8c3` on the pilot branch.**
+- The Desk's full check in the factory is now its whole release list: every `check` line of `scripts/release.sh`, 109 runs, run inside the built copy with a throwaway logs folder and the Desk's own guard that his folders are unchanged.
+  - The ring check runs 3 times, alone, after the others, and all 3 runs must pass.
+  - Any other failed check gets one lone rerun before it counts.
+  - The one check that needs the live install ("store", the trial of his store's move) is left to the release itself.
+- Why it works this way: on unchanged live code, the ring check and the calm-return check timed out among four parallel jobs. In that setting, a failure said nothing about the change.
+- With these rules, live code `acc0d5a` passed all 109 runs. One check, "share", needed its lone rerun.
+- On the old attempt-4 fix, the runner also failed the ring check, and once the "keep" check ("the words did not survive a reload after the failed send").
+- `reopen`: a joined task that the release refused opens again only with Noam's approval id, and the refusal becomes the next builder's lesson.
+
+**Attempt 5:**
+- Reopened with the ring-check lesson: no periodic refresh, use a targeted update, keep the keep check passing.
+- The builder (Claude) started at 19:30 and saved nothing and wrote no progress. The factory's 15-minute stall watchdog stopped it at 19:45.
+- No change was made, there is nothing to check, and no cost was recorded: a stopped Claude run does not report one.
+
+**Released: no.** As the coordinator's rule says, a failure stops the work here, with no further attempt. Live is still `releases/acc0d5a`.
+TASK-3 spend recorded so far: $2.13 of the $5 cap (attempt 5 recorded none).
+
+**What a next try would need,** if Noam wants one:
+- a longer stall limit for this task, or a builder that writes its progress note;
+- the same lesson.
