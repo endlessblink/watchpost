@@ -20,4 +20,7 @@ registers), do not start building it yourself. Hand it to the factory and tell h
 - Tell Noam one line: "Handed to the factory as REQ-n." Do not relay progress; the factory reports results and asks
   him only real decisions.
 - Full contract: GET https://api.in-theflow.com/watchpost/api/factory/inbox/how (no key needed).
-- Exceptions: a question, research, writing, or a change Noam explicitly asks you to make yourself right now.
+- Work you do yourself (Noam asked you to do it now, or you are already in the middle of it) is registered too: send
+  the same call with `"doing":"self","stall_minutes":240`, send `/REQ-n/heartbeat {"note":...}` each time you act,
+  and `/REQ-n/finish {"status":"done","result":...}` when it ends. If you go quiet past the limit, the factory takes it.
+- Not registered: a question, research, or writing that changes no project.

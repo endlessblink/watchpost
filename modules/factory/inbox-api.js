@@ -24,6 +24,12 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
         } finally { store.close(); }
     };
     const runnerOnly = who => { if (who.role !== 'runner') throw new InboxError(403, 'only a runner key can do this'); };
+    // A runner key, or the agent's own key on work it registered with doing: "self" and still holds.
+    const holder = (inbox, who, id) => {
+        if (who.role === 'runner') return;
+        const r = inbox.get(id);
+        if (!r || r.agent !== who.name || r.runner !== who.name) throw new InboxError(403, 'only a runner key, or your own key on work you hold');
+    };
     const mine = (r, who) => {
         if (!r) throw new InboxError(404, 'no such request');
         if (who.role !== 'runner' && r.agent !== who.name) throw new InboxError(404, 'no such request');
@@ -33,7 +39,8 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     app.get('/api/factory/inbox/how', (_req, res) => res.type('text/markdown; charset=utf-8').send(fs.readFileSync(HOW, 'utf8')));
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
         if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
-        return inbox.submit({ agent: who.name, project: req.body?.project, words: req.body?.words, callback: req.body?.callback });
+        const b = req.body || {};
+        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
         const all = inbox.list({ status: req.query.status, project: req.query.project, limit: req.query.limit });
@@ -46,11 +53,11 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     }));
     app.get('/api/factory/inbox/:id', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
     app.post('/api/factory/inbox/:id/heartbeat', express_json, withInbox((inbox, who, req) => {
-        runnerOnly(who);
-        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task });
+        holder(inbox, who, req.params.id);
+        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes });
     }));
     app.post('/api/factory/inbox/:id/finish', express_json, withInbox((inbox, who, req) => {
-        runnerOnly(who);
+        holder(inbox, who, req.params.id);
         return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision });
     }));
     // Noam's answer, brought by the runner on his PC from his TermFleet card (runner key only).

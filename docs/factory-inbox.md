@@ -24,6 +24,21 @@ With a shell: `curl -sS -X POST "$URL/api/factory/inbox" -H "Authorization: Bear
   `{ "id", "project", "status", "result", "task", "note" }` there, so you can carry on without anyone relaying it.
   Without one, ask for the status (below).
 
+## 1b. Work you do yourself (still registered)
+
+Every piece of work is registered here first, even when you do it yourself (a fix Noam asked you to make now, a
+release you are running). Register it as yours, keep it alive, and close it:
+
+    POST /api/factory/inbox   {"project":"desk","words":"...","doing":"self","stall_minutes":240}
+      -> {"id":"REQ-14","status":"working","runner":"<you>"}
+    POST /api/factory/inbox/REQ-14/heartbeat  {"note":"what changed"}         (each time you act)
+    POST /api/factory/inbox/REQ-14/finish     {"status":"done","result":"live as abc123"}
+                                              {"status":"needs-noam","result":"the question","decision":{"kind":"question"}}
+                                              {"status":"queued","result":"handing it to the factory"}
+
+`stall_minutes` (10 to 1440, default 60) is how long you may stay quiet. Past it the factory takes the work over:
+it goes back to the queue and a runner builds it. So send a heartbeat whenever you act, and finish it when it ends.
+
 ## 2. Follow it (optional)
 
 ```

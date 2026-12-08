@@ -200,3 +200,31 @@ describe('factory inbox over HTTP', () => {
         expect(inbox.get('REQ-2').status).toBe('done');
     });
 });
+
+describe('work an agent does itself', () => {
+    it('is registered as working with the agent, kept alive by its own key, and taken over by the factory when it goes quiet', async () => {
+        let res = await call('POST', '', agentKey, { project: 'desk', words: 'fix the double message', doing: 'self', stall_minutes: 240 });
+        const r = await res.json();
+        expect(r).toMatchObject({ status: 'working', runner: 'phone-chat', attempts: 1, stall_minutes: 240 });
+        expect((await call('POST', '/claim', runnerKey, {})).status).toBe(200);
+        expect((await call('GET', `/${r.id}`, agentKey)).status).toBe(200);
+        expect((await call('POST', `/${r.id}/heartbeat`, otherKey, { note: 'x' })).status).toBe(403);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', stall_minutes: 5 });
+        expect(res.status).toBe(400);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release' });
+        expect(await res.json()).toMatchObject({ status: 'working', note: 'fix checked, waiting for release' });
+        res = await call('POST', `/${r.id}/finish`, agentKey, { status: 'done', result: 'live as abc123' });
+        expect(await res.json()).toMatchObject({ status: 'done', result: 'live as abc123' });
+        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, {})).status).toBe(409);
+
+        const inbox = new Inbox(store, { clock: () => clock.t, stallMinutes: 60 });
+        const s = inbox.submit({ agent: 'laptop-codex', project: 'desk', words: 'build the loading screen', doing: 'self', stall_minutes: 180 });
+        clock.t += 120 * 60000;
+        expect(inbox.sweep()).toEqual([]);
+        clock.t += 61 * 60000;
+        expect(inbox.sweep()).toEqual([s.id]);
+        expect(inbox.get(s.id)).toMatchObject({ status: 'queued', runner: '' });
+        expect(inbox.claim({ runner: 'pc', projects: ['desk'] })).toMatchObject({ id: s.id, attempts: 2 });
+        expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'later' })).toThrow(/doing/);
+    });
+});

@@ -36,6 +36,15 @@ function ensureTables(db) {
     if (!cols.includes('decision')) db.exec("ALTER TABLE requests ADD COLUMN decision TEXT NOT NULL DEFAULT ''");
     if (!cols.includes('answer')) db.exec("ALTER TABLE requests ADD COLUMN answer TEXT NOT NULL DEFAULT ''");
     if (!cols.includes('callback_tries')) db.exec('ALTER TABLE requests ADD COLUMN callback_tries INTEGER NOT NULL DEFAULT 0');
+    // Work an agent registers and does itself ("doing": "self"), with its own quiet limit (added 08.12.2026).
+    if (!cols.includes('stall_minutes')) db.exec('ALTER TABLE requests ADD COLUMN stall_minutes INTEGER');
+}
+const MAX_STALL = 1440;
+function stallOk(v) {
+    if (v === undefined || v === null || v === '') return null;
+    const m = Number(v);
+    if (!Number.isInteger(m) || m < 10 || m > MAX_STALL) throw new InboxError(400, `stall_minutes: a whole number from 10 to ${MAX_STALL}`);
+    return m;
 }
 
 // A callback is an https address (or http on this machine): the result goes straight back to the agent that asked.
@@ -73,7 +82,9 @@ class Inbox {
             .all(...args, Math.max(1, Math.min(500, Number(limit) || 50))).map(view);
     }
 
-    submit({ agent, project, words, callback = '' }) {
+    // doing: "self" registers work the agent does itself: it starts as working with the agent as its runner, the agent
+    // sends heartbeats and finishes it with its own key. If it goes quiet past its limit, the factory takes it over.
+    submit({ agent, project, words, callback = '', doing = '', stall_minutes = null }) {
         callback = String(callback || '').trim();
         if (!callbackOk(callback) || callback.length > 2000) throw new InboxError(400, 'callback: an https address the result is sent to when the request ends');
         project = String(project || '').trim();
@@ -81,8 +92,15 @@ class Inbox {
         if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project: the factory name of a project (letters, digits, . _ -)');
         if (!words) throw new InboxError(400, 'words: what should be built or fixed, in plain words');
         if (words.length > 20000) throw new InboxError(400, 'words: at most 20000 characters');
-        const n = this.db.prepare('INSERT INTO requests(project,words,agent,callback,created_at) VALUES(?,?,?,?,?)').run(project, words, agent, callback, this.at()).lastInsertRowid;
+        if (doing && doing !== 'self' && doing !== 'factory') throw new InboxError(400, 'doing: "self" (you do it and report) or "factory" (default)');
+        const stall = stallOk(stall_minutes);
+        const n = this.db.prepare('INSERT INTO requests(project,words,agent,callback,created_at,stall_minutes) VALUES(?,?,?,?,?,?)').run(project, words, agent, callback, this.at(), stall).lastInsertRowid;
         this.store.event(project, rid(n), 'request', `${agent}: ${words.replace(/\s+/g, ' ').slice(0, 300)}`);
+        if (doing === 'self') {
+            const t = this.at();
+            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=1, claimed_at=?, heartbeat_at=? WHERE n=?").run(agent, t, t, n);
+            this.store.event(project, rid(n), 'claimed', `${agent} does it itself`);
+        }
         return this.get(rid(n));
     }
 
@@ -112,9 +130,10 @@ class Inbox {
         if (r.status !== 'working' || r.runner !== runner) throw new InboxError(409, `${rid(r.n)} is ${r.status}${r.runner ? ' with ' + r.runner : ''}, not working with ${runner}`);
         return r;
     }
-    heartbeat(id, runner, { note = '', task = '' } = {}) {
+    heartbeat(id, runner, { note = '', task = '', stall_minutes = null } = {}) {
         const r = this.owned(id, runner);
-        this.db.prepare('UPDATE requests SET heartbeat_at=?, note=?, task=? WHERE n=?').run(this.at(), String(note).slice(0, 2000) || r.note, String(task || r.task).slice(0, 64), r.n);
+        const stall = stallOk(stall_minutes);
+        this.db.prepare('UPDATE requests SET heartbeat_at=?, note=?, task=?, stall_minutes=COALESCE(?, stall_minutes) WHERE n=?').run(this.at(), String(note).slice(0, 2000) || r.note, String(task || r.task).slice(0, 64), stall, r.n);
         if (note && note !== r.note) this.store.event(r.project, rid(r.n), 'progress', String(note).slice(0, 500));
         return this.get(id);
     }
@@ -172,9 +191,10 @@ class Inbox {
 
     // Watchdog: a runner that has not reported within the stall limit loses the request.
     sweep() {
-        const limit = new Date(this.clock() - this.stallMinutes * 60000).toISOString();
-        const stale = this.db.prepare("SELECT * FROM requests WHERE status='working' AND heartbeat_at < ?").all(limit);
-        for (const r of stale) this.release(r, `${r.runner} went quiet for over ${this.stallMinutes} minutes`);
+        const quiet = r => r.stall_minutes || this.stallMinutes;
+        const stale = this.db.prepare("SELECT * FROM requests WHERE status='working'").all()
+            .filter(r => r.heartbeat_at < new Date(this.clock() - quiet(r) * 60000).toISOString());
+        for (const r of stale) this.release(r, `${r.runner} went quiet for over ${quiet(r)} minutes`);
         return stale.map(r => rid(r.n));
     }
 
