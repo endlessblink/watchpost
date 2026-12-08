@@ -1,0 +1,26 @@
+# Watchpost hub on the VPS: the always-on Watchpost with the factory inbox.
+# Installed by deploy/vps/deploy.sh. Code: /opt/watchpost/current (a symlink to one release folder).
+[Unit]
+Description=Watchpost hub (factory inbox, always on)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=endlessblink
+Group=endlessblink
+WorkingDirectory=/opt/watchpost/current
+EnvironmentFile=-/etc/watchpost/hub.env
+Environment=NODE_ENV=production PORT=6011 WATCHPOST_HOST=127.0.0.1
+ExecStart=/opt/watchpost/node/bin/node server.js
+Restart=always
+RestartSec=5
+# Factory state (queue, runs, keys) lives outside the code folder, so a release or rollback never touches it.
+Environment=WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

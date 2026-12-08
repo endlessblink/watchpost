@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily backup of the Watchpost hub factory state (kept 14 days)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/watchpost/current/deploy/vps/backup.sh
