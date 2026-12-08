@@ -49,7 +49,7 @@ class Dispatcher {
             if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
             const runs = this.runs(t.id);
             if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
-            if (runs.length >= this.limits.attempts) return false;
+            if (runs.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
             const last = runs[runs.length - 1];
             if (last && last.ended_at && !ignoreBackoff) {
                 const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
@@ -96,8 +96,10 @@ class Dispatcher {
     lessons(task) {
         const earlier = this.runs(task).filter(r => r.error);
         if (!earlier.length) return [];
+        // Noam's note with a retry (e.g. what the last check really said) is part of the lesson.
+        const notes = this.db().prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='retry' AND detail<>'' ORDER BY id").all(this.project, task).map(e => `- note with the retry: ${e.detail.slice(0, 1200)}`);
         return ['', `This is attempt ${earlier.length + 1}. Earlier attempts were not accepted:`,
-            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), 'Fix exactly these problems.'];
+            ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), ...notes, 'Fix exactly these problems.'];
     }
     start(task) {
         const contract = loadContract(this.store, this.project, task);
@@ -180,7 +182,7 @@ class Dispatcher {
         }
         const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck'].includes(r.status)).length;
         const safety = status === 'over-time' || status === 'over-spend';
-        if (safety || failures >= this.limits.attempts) {
+        if (safety || failures >= this.limits.attempts + this.store.retries(this.project, run.task)) {
             const why = safety ? error : `${failures} failed attempts; last: ${error}`;
             this.store.ask(this.project, run.task, safety ? status : 'attempts', `${run.task} stopped: ${why}. Retry, change the task, or drop it?`, { safety: true });
             this.plan.setStatus(run.task, 'paused');

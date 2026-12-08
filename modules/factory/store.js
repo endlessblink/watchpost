@@ -61,6 +61,10 @@ class Store {
     answer(id, answer) {
         this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE id=?").run(answer, now(), id);
     }
+    // Extra attempts Noam granted a task by answering "retry" (each grants one more than limits.attempts).
+    retries(project, task) {
+        return this.db.prepare("SELECT COUNT(*) n FROM events WHERE project=? AND task=? AND kind='retry'").get(project, task || '').n;
+    }
     openQuestions(project) {
         return this.db.prepare(`SELECT * FROM questions WHERE status='open' ${project ? 'AND project=?' : ''} ORDER BY safety DESC, id`).all(...(project ? [project] : []));
     }

@@ -91,7 +91,7 @@ class Checker {
             this.verdict(run, 'rejected', reasons);
             this.store.event(this.project, run.task, 'rejected', reasons.join('; '));
             const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck')").get(this.project, run.task).n;
-            if (failures >= this.settings.limits.attempts) {
+            if (failures >= this.settings.limits.attempts + this.store.retries(this.project, run.task)) {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
             } else this.plan.setStatus(run.task, 'planned');

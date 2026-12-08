@@ -175,6 +175,23 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
     });
 
+    it('Noam\'s "retry" gives a stopped task one more attempt, and its note reaches the builder (8.12.2026)', async () => {
+        const s = setup({ attempts: 1 });
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        d.step(); await settle();
+        expect(d.pick()).toEqual([]);
+        expect(() => require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings: s, task: 'TASK-2' })).toThrow(/not stopped/);
+        const r = require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings: s, task: 'TASK-1', note: 'typed message still shows twice' });
+        expect(r).toMatchObject({ answered: 1, attemptsAllowed: 2 });
+        expect(store.openQuestions('demo')).toEqual([]);
+        d.plan.sync();
+        expect(d.pick()).toEqual(['TASK-1']);
+        expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).toContain('note with the retry: typed message still shows twice');
+        d.step(); await settle();
+        expect(status('TASK-1')).toEqual(['failed', 'failed']);
+        expect(d.pick()).toEqual([]);
+    });
+
     it('the daily ceiling pauses the factory and says so', async () => {
         const s = setup({ spendPerDayUsd: 0.05 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');

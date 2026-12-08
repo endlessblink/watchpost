@@ -27,6 +27,7 @@ function usage() {
                                  with work contracts
   run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
                                  Run the factory on DIR: builders, independent checker, join, release
+  retry DIR TASK [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same spend and time limits
   status [DIR] [--json]          The board numbers and the open questions for Noam
   Every command takes --home H (factory state folder; default ~/.local/share/watchpost-factory).
   help                           This text`);
@@ -102,6 +103,16 @@ async function main() {
             console.log(`${r.result}: ${r.detail}`);
             return r.result === 'ok' ? 0 : r.result === 'refused' ? 75 : 1;
         } finally { store.close(); }
+    }
+    case 'retry': {
+        const home = option('--home');
+        const note = option('--note') || '';
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        try { console.log(JSON.stringify(require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note }))); return 0; }
+        finally { store.close(); }
     }
     case 'idea': case 'plan': case 'run': case 'status': {
         const fs = require('fs');

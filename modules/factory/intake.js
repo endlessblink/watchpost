@@ -79,4 +79,16 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
     } finally { plan.close(); }
 }
 
-module.exports = { idea, planTasks };
+// Noam answers a stopped task with "retry": its stop questions are answered, it gets one more attempt, and it goes
+// back to the plan as ready. The spend and time limits are unchanged. (8.12.2026: "Retry" was offered but had no way in.)
+function retry(store, { project, repo, settings, task, note = '' }) {
+    const open = store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND status='open' AND kind IN ('attempts','over-spend','over-time')").all(project, task);
+    if (!open.length) throw new Error(`${task} is not stopped (no open question asking to retry it)`);
+    for (const q of open) store.answer(q.id, 'retry');
+    store.event(project, task, 'retry', note);
+    const plan = openPlan(store, project, repo, settings);
+    try { plan.setStatus(task, 'planned'); } finally { plan.close(); }
+    return { task, answered: open.length, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
+}
+
+module.exports = { idea, planTasks, retry };
