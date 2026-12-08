@@ -28,6 +28,7 @@ function usage() {
   run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
                                  Run the factory on DIR: builders, independent checker, join, release
   recheck DIR RUN [--why TEXT] [--owner-approved MSG-ID]
+  reopen DIR TASK --why TEXT --owner-approved MSG-ID   A joined task the release refused: one more attempt from the joined line
                                  Check a saved change again when only the factory's own tester failed (no new build);
                                  with Noam's approval, also after a failed browser walk (never after a failed check)
   retry DIR TASK [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same spend and time limits
@@ -116,6 +117,15 @@ async function main() {
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
         try { console.log(JSON.stringify(require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, ownerApproved }))); return 0; }
+        finally { store.close(); }
+    }
+    case 'reopen': {
+        const home = option('--home');
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        try { console.log(JSON.stringify(require('../modules/factory/intake').reopen(store, { project: s.name, repo: dir, settings: s, task: rest[1], why: option('--why') || '', ownerApproved: option('--owner-approved') || '' }))); return 0; }
         finally { store.close(); }
     }
     case 'retry': {

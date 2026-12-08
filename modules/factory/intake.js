@@ -118,4 +118,21 @@ function recheck(store, { project, repo, settings, run: runId, why = '', ownerAp
     return { run: run.id, task: run.task, head: run.head };
 }
 
-module.exports = { idea, planTasks, retry, recheck, FACTORY_SIDE };
+// A joined change that the project's own release then refused (8.12.2026 Desk: attempt 4 joined, then release.sh failed
+// on the ring check): the task opens again for one more attempt that starts from the joined line, and the refusal is
+// the next builder's lesson. Only with the owner's approval (his message id); counts as a retry.
+function reopen(store, { project, repo, settings, task, why, ownerApproved }) {
+    if (!ownerApproved) throw new Error('reopening a joined task needs the id of the message in which Noam approves it');
+    if (!why || !why.trim()) throw new Error('say what the release refused (--why), it is the next builder\'s lesson');
+    const run = store.db.prepare("SELECT * FROM runs WHERE project=? AND task=? ORDER BY id DESC LIMIT 1").get(project, task);
+    if (!run || run.status !== 'joined') throw new Error(`${task}: its last run is ${run ? run.status : 'missing'}; only a joined task is reopened`);
+    // Its code stays joined on the private line (the next attempt starts from it); the run is marked "refused" so the task
+    // can be picked again.
+    store.db.prepare("UPDATE runs SET status='refused', error=? WHERE id=?").run(`after joining, the release refused it: ${why.trim()}`.slice(0, 1000), run.id);
+    store.event(project, task, 'retry', `reopened after release refused run ${run.id} (Noam approved: ${ownerApproved}): ${why.trim()}`);
+    const plan = openPlan(store, project, repo, settings);
+    try { plan.setStatus(task, 'planned'); } finally { plan.close(); }
+    return { task, run: run.id, attemptsAllowed: settings.limits.attempts + store.retries(project, task) };
+}
+
+module.exports = { idea, planTasks, retry, recheck, reopen, FACTORY_SIDE };

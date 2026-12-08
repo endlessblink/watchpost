@@ -253,6 +253,21 @@ describe('dispatcher', () => {
         expect(recheck(store, { project: 'demo', repo, settings: s, run: ok })).toMatchObject({ run: ok });
     });
 
+    it('a joined task the release refused opens again only with Noam\'s approval, and the refusal is the lesson (8.12.2026)', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        const { reopen } = require('../../modules/factory/intake.js');
+        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'x', ownerApproved: 'cmsg_1' })).toThrow(/only a joined task/);
+        store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,head) VALUES('demo','TASK-1',1,'script','b','c','joined','2026-12-08T00:00:00Z','abc')").run();
+        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'ring check' })).toThrow(/approves/);
+        expect(() => reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: '', ownerApproved: 'cmsg_1' })).toThrow(/--why/);
+        const r = reopen(store, { project: 'demo', repo, settings: s, task: 'TASK-1', why: 'a tap on a closed ring did not open it', ownerApproved: 'cmsg_1' });
+        expect(r).toMatchObject({ task: 'TASK-1', attemptsAllowed: 4 });
+        d.plan.sync();
+        expect(d.pick()).toEqual(['TASK-1']);
+        expect(d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'))).toContain('after joining, the release refused it: a tap on a closed ring did not open it');
+    });
+
     it('the daily ceiling pauses the factory and says so', async () => {
         const s = setup({ spendPerDayUsd: 0.05 });
         contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
