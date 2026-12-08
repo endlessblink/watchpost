@@ -32,6 +32,15 @@ function usage() {
                                  with Noam's approval, also after a failed browser walk (never after a failed check)
   retry DIR TASK [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same spend and time limits
   status [DIR] [--json]          The board numbers and the open questions for Noam
+
+  Inbox (any agent, anywhere, hands work in over HTTP; see docs/factory-inbox.md):
+  key add NAME [--runner]        Make a key for an agent (or a runner); printed once, stored only as a hash
+  key list | key remove NAME     The keys there are (names only) / take one away
+  send PROJECT "WORDS" [--url U] [--key K]
+                                 Hand in work (key from --key or $WATCHPOST_FACTORY_KEY); prints the request id
+  ask REQ-N [--url U] [--key K]  Where a request stands
+  runner --project NAME=DIR [--project ...] [--release NAME=direct] [--url U] [--key K] [--once]
+                                 Take requests for these projects from the inbox and put each through the factory
   Every command takes --home H (factory state folder; default ~/.local/share/watchpost-factory).
   help                           This text`);
 }
@@ -173,6 +182,40 @@ async function main() {
                 return 0;
             } finally { f.close(); }
         } finally { store.close(); }
+    }
+    case 'key': {
+        const home = require('../modules/factory/store').factoryHome(option('--home'));
+        const inbox = require('../modules/factory/inbox');
+        const role = flag('--runner') ? 'runner' : 'agent';
+        const [sub, name] = rest;
+        if (sub === 'add') {
+            console.log(inbox.addKey(home, { name, role }));
+            console.error(`Key for "${name}" made. It is shown only now; give it to that ${role} only.`);
+            return 0;
+        }
+        if (sub === 'remove') { console.log(inbox.removeKey(home, name) ? `removed ${name}` : `no key named ${name}`); return 0; }
+        for (const k of inbox.readKeys(home)) console.log(`${k.name}\t${k.role}\t${k.created}`);
+        return 0;
+    }
+    case 'send': case 'ask': case 'runner': {
+        const url = option('--url') || process.env.WATCHPOST_FACTORY_URL || 'http://127.0.0.1:6010';
+        const key = option('--key') || process.env.WATCHPOST_FACTORY_KEY;
+        if (!key) throw new Error('a key is needed: --key K or $WATCHPOST_FACTORY_KEY');
+        const { InboxClient, runLoop } = require('../modules/factory/inbox-runner');
+        const client = new InboxClient({ url, key });
+        if (cmd === 'send') {
+            const r = await client.call('POST', '', { project: rest[0], words: rest[1] });
+            console.log(r.id);
+            return 0;
+        }
+        if (cmd === 'ask') { console.log(JSON.stringify(await client.call('GET', `/${rest[0]}`), null, 2)); return 0; }
+        const projects = {}, releases = {};
+        const once = flag('--once');
+        const home = option('--home') || undefined;
+        for (let v; (v = option('--project'));) { const [n, d] = v.split('='); projects[n] = path.resolve(d); }
+        for (let v; (v = option('--release'));) { const [n, m] = v.split('='); releases[n] = m; }
+        const out = await runLoop({ client, projects, releases, home, once });
+        return out.every(o => o.status !== 'failed') ? 0 : 1;
     }
     case undefined: case 'help': case '--help': usage(); return 0;
     default: console.error(`Unknown command: ${cmd}`); usage(); return 2;
