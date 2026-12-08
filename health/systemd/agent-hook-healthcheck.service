@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily agent-hook health check (can a remote/headless agent run a command on this PC?)
+
+[Service]
+Type=oneshot
+Nice=10
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=/usr/bin/env node /media/endlessblink/data/my-projects/ai-development/devops/watchpost/scripts/agent-hook-healthcheck.mjs
+TimeoutStartSec=900
+# exit 1 = hooks found stuck (alert already handled by the script); not a unit failure
+SuccessExitStatus=1

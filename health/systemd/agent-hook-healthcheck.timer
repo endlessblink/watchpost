@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the agent-hook health check daily at 07:30
+
+[Timer]
+OnCalendar=*-*-* 07:30:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
