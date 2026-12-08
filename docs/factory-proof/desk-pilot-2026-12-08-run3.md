@@ -32,3 +32,33 @@ on the Desk.
 2. The Desk's start line for a built copy must switch on the parts a scenario needs (voice).
 3. Then walk this same change again (it is saved on the branch `factory/task-3-a3`) and, if the walk and judge pass,
    join it to the private copy. Today's recheck rule refuses a failed walk on purpose, so this one needs Noam's OK.
+
+## Recheck and release with Noam's approval (2026-12-08 10:47–11:04)
+
+Noam approved it with the card "כן, לבדוק ולשחרר" ("Yes, recheck and release"), message
+`cmsg_01GHE3kwCp1ohcu7ngkCaRrgVSnUhu2WekCSkaHmGZ5dRd`. I ran `docs/factory-pilot/release-task-3.sh`, which stops at the first failure.
+
+| Step | Result | Why |
+|------|--------|-----|
+| Recheck allowed | yes | run 3 was set back to "built" with Noam's message id |
+| Hidden check, Desk checks | passed | as in attempt 3 |
+| Browser walk (new tester: real Desk, no fakes, voice on) | **rejected**, 0 of 3 runs | see below |
+| Judge, join, apply on top of live, Desk release | **not run** | the script stopped at the first failure |
+
+**Released: no.** The live Desk is still `releases/acc0d5a` and `desk.service` is active.
+
+**Why the walk failed. These failures are in the walk, not in the fix:**
+1. **The copy's assistants never answered.** The app log for the built copy shows "claude … did not answer, chatgpt … did not either" on every turn. The tester's own note says its Claude login had expired. The test required a real assistant reply after each message, which the task does not ask for, so each typed-message case ended on the Desk's "problem" mark.
+2. **Dictation returned no text.** The browser's fake microphone sends a tone, and the real transcriber turns a tone into "". Every dictated case failed at "the transcribed words are not empty".
+3. **Factory bug: the before-the-change copy of the test sits inside the test folder.** The run on the fixed code ran it too, so failures from the old code were counted against the fix.
+
+Because of items 1 and 2, the "must fail on today's code" check was also meaningless: today's code failed for the same outside reasons, not because of the duplicate bug.
+
+**Cost:** $0 and no new cost rows. The builder was not run again, and the tester (Codex) runs on subscription.
+
+**Next, factory side only:**
+- Keep the before-the-change test outside the folder the after run reads.
+- Tell the tester that a built copy has no signed-in assistant and no real speech, and that it may check only what the task changes: the message appears once after leaving and returning, and after a reload.
+- Have the walk count a failure on today's code only when it fails on the duplicate itself.
+
+The saved fix (`48cf769`, branch `factory/task-3-a3`) still applies cleanly on top of live. Rechecking it again would need a new OK from Noam.
