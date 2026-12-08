@@ -121,3 +121,34 @@ The coordinator asked for a new build attempt that also fixes "reload while the 
 - The release command is ready, not run: `docs/factory-pilot/release-task-3-a4.sh <Noam's approval id>`. It stops at the first failure and keeps the old release.
 
 **TASK-3 total by the CLIs' estimate:** $2.13 of the $5 cap (builder attempts 1, 3 and 4). The tester and judge are on Codex's subscription. No money was charged.
+
+## Release of attempt 4 with Noam's approval: stopped by a Desk check (2026-12-08 18:20–18:26 Israel time)
+
+Noam approved it with the card "כן, לתקן ולשחרר" ("Yes, fix and release"), message `cmsg_01GHE3kwCp1ohcu7ngkCaRrgEnNT9PWLTQ1JT5axfMtRBu`. I ran `docs/factory-pilot/release-task-3-a4.sh` with that id.
+
+| Step | Result |
+|------|--------|
+| Run 4 joined in the factory | yes |
+| Fix applied on top of live `acc0d5a` | clean; candidate `978a6f5` on branch `factory/task-3-a4-release` |
+| Hidden check on that candidate | passed |
+| Desk `scripts/release.sh`, all checks | **failed** at the check named "regular": `FAIL full phone light: a tap on a closed ring did not open it` |
+| Pointer swap, restart, push | **not done**: release.sh stops before the swap |
+
+**Released: no.** Live is still `releases/acc0d5a`, `desk.service` is active, and the live Desk answers (`/api/release` returns 200).
+
+**Flaky, or caused by the fix?** I reran that one check by itself, three times on each:
+
+| Code | Runs passed |
+|------|-------------|
+| The candidate | 2 of 3 (counting the release run, it failed 2 of 4) |
+| Live code `acc0d5a`, in a throwaway copy I then removed | 3 of 3 |
+
+So the fix most likely makes this check unstable. The likely cause is a line the fix adds to the page: while a sent message is still pending, it reloads the page's state every 1.5 seconds, and a reload can redraw a ring the check had just opened back to closed. The factory's own checks do not include this Desk check, which is why attempt 4 passed in the factory.
+
+**Not done:** checking live after a release, because there was none.
+
+**Next:**
+- A new build attempt that keeps the reload fix without the repeated reloading, for example by stopping the follow-up once the reply lands, or by not redrawing over an open ring.
+- That attempt should get this failing check as its lesson.
+- Then release again through the same path.
+- TASK-3 has used $2.13 of its $5 cap.
