@@ -8,7 +8,7 @@ const { spawnSync } = require('child_process');
 const SETTINGS = '.watchpost/factory.json';
 const CAPS = { builders: 3 };
 const DEFAULT_LIMITS = { builders: 3, minutesPerTask: 60, stallMinutes: 15, spendPerTaskUsd: 5, spendPerDayUsd: 25, attempts: 3 };
-const COMMAND_FIELDS = ['setup', 'check.quick', 'check.full', 'smoke', 'release', 'rollback', 'watch.command'];
+const COMMAND_FIELDS = ['setup', 'check.quick', 'check.full', 'smoke', 'release', 'rollback', 'watch.command', 'liveSha'];
 
 // A command is a shell line (run with bash in the project folder) or an argv list.
 function toArgv(command) {
@@ -69,6 +69,9 @@ function validate(s) {
         if (v !== undefined && v !== null && v !== '' && !commandOk(v)) p.push(`"${f}" must be a shell line or a list of words.`);
     }
     if (s.check !== undefined && (typeof s.check !== 'object' || Array.isArray(s.check))) p.push('"check" must be an object with "quick" and "full".');
+    // check.lock: the project's own lock, as words put before each heavy check command; it must exit 75 while busy.
+    if (s.check && s.check.lock !== undefined && !(Array.isArray(s.check.lock) && s.check.lock.length && s.check.lock.every(w => typeof w === 'string' && w && !w.includes('\0')))) p.push('"check.lock" must be a list of words put before each heavy check command (the project\'s own lock; it exits 75 while busy).');
+    if (s.check && s.check.lockWaitMinutes !== undefined && !(s.check.lockWaitMinutes > 0 && s.check.lockWaitMinutes <= 120)) p.push('"check.lockWaitMinutes" must be more than 0 and at most 120.');
     if (s.watch !== undefined && s.watch !== null) {
         if (typeof s.watch !== 'object') p.push('"watch" must be an object: { command, minutes, everySeconds }.');
         else {
