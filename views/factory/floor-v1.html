@@ -60,12 +60,12 @@ header{padding-bottom:12px}.station{padding:2px 4px}.station strong{font-size:10
  <clipPath id="railRepair"><rect x="187" y="227" width="49" height="49"/></clipPath>
  <filter id="soft" x="-40%" y="-100%" width="180%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
 </defs>
-<image href="/local/views/factory/approval-idle-v1.png" width="916" height="610"/>
+<image href="/views/factory/approval-idle-v1.png" width="916" height="610"/>
 <!-- Static arm silhouette sits behind the articulated replacement. The base and belt are the original plate. -->
 <path d="M88 255 86 211 102 187 124 179 136 164 159 163 177 178 188 190 207 199 218 210 225 225 223 263 207 271 190 265 181 225 171 218 155 207 149 217 142 249z" fill="url(#wall)"/>
 <path d="M86 226H228M90 251h138" fill="none" stroke="#8e7b68" stroke-width="3" opacity=".9"/>
 <path d="M119 226v25m59-25v25" stroke="#ac9279" stroke-width="3"/>
-<g clip-path="url(#railRepair)"><image href="/local/views/factory/floor-art-v1.png" x="-77" width="916" height="610"/></g>
+<g clip-path="url(#railRepair)"><image href="/views/factory/floor-art-v1.png" x="-77" width="916" height="610"/></g>
 <path d="M145 284h261m134 0h189" stroke="#f1cd83" stroke-width="2" opacity=".15"/>
 <path id="belt" d="M146 286h244m145 0h202" stroke="#e7c08b" stroke-width="6" stroke-dasharray="3 12" fill="none"/>
 <path id="return" d="M812 324Q850 407 761 417H705 M568 417H328" stroke="#88ded5" stroke-width="3" stroke-dasharray="3 13" opacity="0" fill="none"/>
@@ -137,8 +137,8 @@ function draw(t){
  $('s24').textContent=t<2.75?'בבנייה':t<4.05?'בדרך לבדיקה':t<5.65?'בבדיקה':t<7.63?'עברה בדיקה':t<9.21?'בפרסום':'פורסמה';
  $('s25').textContent=t<1.45?'בבדיקה':t<7.35?'חוזרת לתיקון':'בתיקון';
 }
-const statusNames={build:'בבנייה',verify:'בבדיקה',repair:'בתיקון',publish:'בפרסום','waiting-approval':'ממתין לאישור',published:'פורסם',recorded:'פרסום אחרון שנרשם',queued:'ממתין לבדיקה','needs-repair':'הבדיקה נכשלה · נדרש תיקון',unknown:'אין נתון מאומת'};
-const colorUsed={build:'#f6c677',verify:'#83d5cd',repair:'#e2aa72',publish:'#afd395','waiting-approval':'#d3addb',published:'#a2c58c',recorded:'#a2c58c',queued:'#a4b9cd','needs-repair':'#e2aa72',unknown:'#a0a1a4'};
+const statusNames={build:'בבנייה',verify:'בבדיקה',repair:'בתיקון',publish:'בפרסום','waiting-approval':'ממתין לאישור',published:'פורסם',recorded:'פרסום אחרון שנרשם',queued:'ממתין לבדיקה',inbox:'בתור למפעל','needs-repair':'הבדיקה נכשלה · נדרש תיקון',unknown:'אין נתון מאומת'};
+const colorUsed={build:'#f6c677',verify:'#83d5cd',repair:'#e2aa72',publish:'#afd395','waiting-approval':'#d3addb',published:'#a2c58c',recorded:'#a2c58c',queued:'#a4b9cd',inbox:'#a4b9cd','needs-repair':'#e2aa72',unknown:'#a0a1a4'};
 const stationCss={build:'build',verify:'test',repair:'fix',publish:'ship','waiting-approval':'approve'};
 let rows=[],history=[],online=false,hasRuntime=false, received=0, view='',started=performance.now();
 const timeFormat=new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
