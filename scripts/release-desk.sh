@@ -5,7 +5,7 @@
 #   1. the task's last run is "joined" in the factory (hidden check, Desk checks, walk, judge: all passed);
 #   2. every commit between the live release (or where the run's line left it) and that run's head is either the task's own (from its runs' base..head)
 #      or a factory settings commit (only .watchpost/ or .gitignore); anything else is an unknown change: STOP;
-#   3. the task's own commits apply, in order, on top of the release that is live now, in a new worktree;
+#   3. the task's whole checked change (settings left out) applies as one commit on top of the release that is live now;
 #   4. the task's hidden checks pass again on that exact candidate;
 #   5. the Desk's scripts/release.sh: every Desk check, then the pointer moves in one rename (the old release stays if
 #      anything fails; rollback line at the top of release.sh). It restarts desk.service and pushes to the Desk's main.
@@ -54,7 +54,11 @@ TAG="$(echo "$TASK" | tr 'A-Z' 'a-z')-${HEAD:0:7}"
 R="$DESK/.worktrees/factory-$TAG-release"
 git -C "$DESK" worktree add -q -b "factory/$TAG-release" "$R" "$LIVE"
 cd "$R"
-git cherry-pick "${PICK[@]}"
+# One commit with exactly the code the factory checked: the task's whole change from where its line left live, factory
+# settings left out. (8.12.2026: picking the task's commits one by one conflicted where the factory had joined them.)
+git -C "$P" diff --binary "$FORK" "$HEAD" -- . ':(exclude).watchpost' ':(exclude).gitignore' | git apply --3way --index
+git -c user.name="$(git -C "$P" log -1 --format=%an "$HEAD")" -c user.email="$(git -C "$P" log -1 --format=%ae "$HEAD")" \
+  commit -qm "$TASK: $(git -C "$P" log -1 --format=%s "$HEAD")" -m "Released from the factory's checked change ${HEAD:0:10}; its commits: ${PICK[*]}" -m "Approved by Noam's message $APPROVAL"
 
 # 4
 mapfile -t HIDDEN < <(node -e 'for (const f of require(process.argv[1]).hidden||[]) console.log(f)' "$C/contract.json")
