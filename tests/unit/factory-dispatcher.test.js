@@ -227,6 +227,12 @@ describe('dispatcher', () => {
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: walk })).toThrow(/not by the factory/);
         expect(recheck(store, { project: 'demo', repo, settings: s, run: walk, ownerApproved: 'cmsg_1' })).toMatchObject({ run: walk });
         expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL']), ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
+        // a full-check refusal: only with his approval AND a stated factory fix; the hidden checks never
+        const full = add(["full check failed (exit 1): check 'gate' failed"]);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full })).toThrow(/not by the factory/);
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1' })).toThrow(/not by the factory/);
+        expect(recheck(store, { project: 'demo', repo, settings: s, run: full, ownerApproved: 'cmsg_1', why: 'check copy lost git history; fixed in ccc73a4' })).toMatchObject({ run: full });
+        expect(() => recheck(store, { project: 'demo', repo, settings: s, run: add(['done check "x" failed (exit 1): FAIL', "full check failed (exit 1): y"]), ownerApproved: 'cmsg_1', why: 'w' })).toThrow(/not by the factory/);
     });
 
     it('a "tampering" rejection the check no longer finds may be checked again; real tampering never (8.12.2026)', () => {
