@@ -142,7 +142,7 @@ function ideaState({ dir, home, ideaId, tasks }) {
 
 // A request that comes back with Noam's answer: act on the answer instead of starting over.
 //   approve      -> the project's own release command (onApprove[project], run in the project folder, with
-//                   FACTORY_REQUEST and FACTORY_TASK set); none configured = ask again, plainly
+//                   FACTORY_REQUEST, FACTORY_TASK and FACTORY_APPROVAL set); none configured = ask again, plainly
 //   route:NAME   -> hand it to that agent in TermFleet (termfleet-team send NAME "...")
 //   retry / own  -> the whole factory line again, with his words added
 async function answerWork(req, opts) {
@@ -157,7 +157,10 @@ async function answerWork(req, opts) {
         const cmd = opts.onApprove?.[req.project];
         if (!cmd) return { status: 'needs-noam', result: 'Approved, but no release step is set for this project on the runner (--on-approve). Nothing released.', task: req.task, decision: { kind: 'question' } };
         await opts.note?.('releasing with Noam\'s approval', req.task);
-        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_TASK: req.task || '' });
+        // FACTORY_APPROVAL names Noam's answer itself (request, who, when, and the card id when TermFleet gave one),
+        // so a release script can record exactly which approval it acted on.
+        const approval = [req.id, a.by || 'noam', a.at || '', a.card || ''].filter(Boolean).join(':');
+        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_TASK: req.task || '', FACTORY_APPROVAL: approval });
         return r.code === 0 ? { status: 'done', result: `released with Noam's approval: ${tail(r.out, 300)}`, task: req.task }
             : { status: 'needs-noam', result: `release failed: ${tail(r.out)}`, task: req.task, decision: { kind: 'stuck' } };
     }
