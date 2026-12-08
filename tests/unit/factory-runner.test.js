@@ -68,4 +68,16 @@ describe('the whole line, idea to live', () => {
         expect(metrics(store, { project: 'demo' })).toMatchObject({ tasksFinished: 2, noTouchShare: 1, falseDoneRate: 0, releasesLive: 2 });
         expect(fs.readdirSync(path.join(repo, '.worktrees'))).toEqual([]);
     });
+    it('a joined change the project\'s release refused as busy leaves a question for the hub, never silence (9.12.2026)', async () => {
+        const ideaId = idea(store, { project: 'demo', repo, settings, words: 'One small thing' });
+        planTasks(store, { project: 'demo', repo, settings, ideaId, tasks: [
+            { key: 'a', title: 'First thing', touches: ['src/a.txt'], done: [{ name: 'a written', run: 'grep -q ok src/a.txt' }] },
+        ] });
+        const busy = { ...settings, release: `bash -c 'echo busy; exit 75'` };
+        const f = new Factory({ store, project: 'demo', repo, settings: busy, builder: BUILDER, checker: { name: 'codex' }, release: 'direct' });
+        const log = await f.drain({ everyMs: 100, maxMs: 60000 });
+        f.close();
+        expect(log.flatMap(s => s.released.map(r => r.result))).toEqual(['busy']);
+        expect(store.openQuestions('demo').map(q => [q.kind.split(':')[0], q.safety])).toEqual([['release-busy', 1]]);
+    });
 });

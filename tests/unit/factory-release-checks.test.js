@@ -13,7 +13,7 @@ function project(lines) {
     fs.writeFileSync(path.join(dir, 'scripts', 'release.sh'), ['#!/bin/bash', 'PY=python3', ...lines, 'echo released'].join('\n') + '\n');
     return dir;
 }
-const run = (dir, ...args) => spawnSync('bash', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3' } });
+const run = (dir, ...args) => spawnSync('bash', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { FACTORY_LOAD: '0', ...process.env, FACTORY_PY: 'python3' } });
 
 describe('the project release check list, run by the factory', () => {
     it('runs every check line, skips only the release-moment ones that name the live install, and passes', () => {
@@ -75,5 +75,15 @@ describe('the project release check list, run by the factory', () => {
             expect(r2.status).not.toBe(0);
             expect(r2.stdout).toMatch(/check 'bad' failed/);
         } finally { for (const d of [dir, other]) fs.rmSync(d, { recursive: true, force: true }); }
+    });
+    it('a busy machine runs at most 2 checks at once (9.12.2026)', () => {
+        const dir = project(['check one bash -c "echo 1 >> ran"', 'check two bash -c "echo 2 >> ran"', 'check three bash -c "echo 3 >> ran"']);
+        try {
+            const busy = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_LOAD: '999' } });
+            expect(busy.status).toBe(0);
+            expect(busy.stdout).toMatch(/2 checks at a time instead of 4/);
+            const calm = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_LOAD: '0' } });
+            expect(calm.stdout).not.toMatch(/at a time/);
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
 });

@@ -34,13 +34,13 @@ function usage() {
                                  with work contracts
   run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
                                  Run the factory on DIR: builders, independent checker, join, release
-  recheck DIR RUN [--why TEXT] [--owner-approved MSG-ID]
+  Every way to continue a stopped task takes --approval TOKEN: the one-time token the hub mints from Noam's own tap on
+  its card, bound to that task, action and attempt, used up here. Free text or a message id is never accepted.
+  recheck DIR RUN --approval T [--why TEXT]   Check a saved change again when only the factory side failed (no new build)
   limit DIR TASK stallMinutes N   One task's own stall limit (the project default stays)
-  limit DIR TASK spendOverDayUsd N --owner-approved MSG-ID   This task's next build may start over today's cap, up to $N over
-  reopen DIR TASK --why TEXT --owner-approved MSG-ID   A joined task the release refused: one more attempt from the joined line
-                                 Check a saved change again when only the factory's own tester failed (no new build);
-                                 with Noam's approval, also after a failed browser walk (never after a failed check)
-  retry DIR TASK [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same spend and time limits
+  limit DIR TASK spendOverDayUsd N --approval T   This task's next build may start over today's cap, up to $N over
+  reopen DIR TASK --why TEXT --approval T   A joined task the release refused: one more attempt from the joined line
+  retry DIR TASK --approval T [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same limits
   status [DIR] [--json]          The board numbers and the open questions for Noam
 
   Inbox (any agent, anywhere, hands work in over HTTP; see docs/factory-inbox.md):
@@ -57,6 +57,10 @@ function usage() {
   help                           This text`);
 }
 const option = name => { const i = rest.indexOf(name); if (i < 0) return null; const v = rest[i + 1]; rest.splice(i, 2); return v; };
+if (rest.includes('--owner-approved')) {
+    console.error('--owner-approved is gone: free text or a message id is never an approval. Pass --approval with the one-time token from Noam\'s card.');
+    process.exit(2);
+}
 function project(dir) {
     const { settings: s, problems } = settings.load(dir);
     if (!s || problems.length) throw new Error(`settings file not usable: ${problems.join(' ')}`);
@@ -157,12 +161,12 @@ async function main() {
     case 'recheck': {
         const home = option('--home');
         const why = option('--why') || '';
-        const ownerApproved = option('--owner-approved') || '';
+        const approval = option('--approval') || '';
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, ownerApproved }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, approval }))); return 0; }
         finally { store.close(); }
     }
     case 'limit': {
@@ -171,8 +175,8 @@ async function main() {
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        const ownerApproved = option('--owner-approved') || '';
-        try { console.log(JSON.stringify(require('../modules/factory/intake').setTaskLimit(store, { project: s.name, task: rest[1], key: rest[2], value: rest[3], ownerApproved }))); return 0; }
+        const approval = option('--approval') || '';
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').setTaskLimit(store, { project: s.name, task: rest[1], key: rest[2], value: rest[3], approval }))); return 0; }
         finally { store.close(); }
     }
     case 'reopen': {
@@ -181,17 +185,18 @@ async function main() {
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').reopen(store, { project: s.name, repo: dir, settings: s, task: rest[1], why: option('--why') || '', ownerApproved: option('--owner-approved') || '' }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').reopen(store, { project: s.name, repo: dir, settings: s, task: rest[1], why: option('--why') || '', approval: option('--approval') || '' }))); return 0; }
         finally { store.close(); }
     }
     case 'retry': {
         const home = option('--home');
         const note = option('--note') || '';
+        const approval = option('--approval') || '';
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note, approval }))); return 0; }
         finally { store.close(); }
     }
     case 'idea': case 'plan': case 'run': case 'status': {

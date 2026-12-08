@@ -88,3 +88,28 @@ Rules decide, AI does the creative and judgment work. `modules/factory/roles.js`
   (`modules/factory/signin.js`). Local models and scripts use no account.
 - Each run records its sign-in source; the board shows which accounts the agents ran on. Dollar figures are the
   CLIs' estimate of usage, not money charged.
+
+## Continuing, faults, heavy checks and the live base (9.12.2026)
+
+- **Continuing a stopped task** (`retry`, `recheck`, `reopen`, `limit … spendOverDayUsd`) always takes
+  `--approval TOKEN`: the one-time token the hub mints from Noam's own tap on the card, bound to that task, action
+  and attempt, used up on use (`modules/factory/approval-client.js`; fails closed). A message id or free text is
+  never accepted; `--owner-approved` is refused. Only a short fingerprint of the token is recorded.
+- **A fault of the factory itself is not an attempt** (`modules/factory/faults.js`): a builder lost when the factory
+  restarted, a setup that failed before the builder started, a check copy that could not be made or whose setup
+  failed, the factory's tester writing no test or not starting the app, checks that never got the project's lock.
+  Such a run is `factory-fault`. Up to 2 a day per project the factory tries again by itself (a lost build is
+  planned again, a check fault is checked again as it is); past that it stops building in the project and asks
+  Noam once. His retry grants no extra attempt and checks a built change again instead of rebuilding it.
+- **Heavy checks** (setup, quick, full, smoke, the check after a join) run one at a time per project under the
+  factory's lock, inside the project's own lock when `check.lock` names one (words put before the command; it
+  exits 75 while busy), under `nice -n 10` and `ionice -c3`. A lock still held after `check.lockWaitMinutes`
+  (default 30) is a factory fault, never the change's. A check that fails while the machine is overloaded runs
+  once more before it counts. A join that changed nothing (the main line had not moved) is not checked twice.
+  The release check list runs at most 2 at a time when the machine is busy.
+- **Build only from the live base**: with `liveSha` (a command that prints the live commit), a build whose start
+  line does not contain the live version, or when it cannot tell what is live, starts nothing and asks once for
+  the project. Building starts again by itself once the line contains what is live.
+- **Every stop leaves a question** for the hub to send: attempts, time, spend, daily cap, sign-in, faults past the
+  budget, live base, owner stops, a failed release, a joined change not released (busy or blocked) or not taken by
+  the build manager.
