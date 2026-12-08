@@ -75,7 +75,7 @@ describe('plan rules', () => {
         const store = new Store(path.join(root, 'home'));
         const s = normalize({ version: 1, name: 'p', plan: 'MASTER_PLAN.md', check: { quick: 'true', full: 'true' },
             planner: { name: 'never', argv: ['/bin/bash', '-c', 'touch "$FACTORY_PLAN_FILE.ran"; exit 1'] },
-            planJudge: { name: 'judge', argv: ['/bin/bash', '-c', 'echo PASS > "$FACTORY_ANSWER"'] } });
+            planJudge: { name: 'judge', argv: ['/bin/bash', '-c', 'printf %s "$FACTORY_BRIEF_TEXT" > "$FACTORY_ANSWER.prompt"; echo PASS > "$FACTORY_ANSWER"'] } });
         const earlier = path.join(root, 'earlier.json');
         fs.writeFileSync(earlier, JSON.stringify({ tasks: [task({ title: 'x'.repeat(30) + ' ' + 'y'.repeat(60) })] }));
         const r = makePlan(store, { project: 'p', repo, settings: s, ideaId: 'TASK-9', words: WORDS, fromPlan: earlier });
@@ -85,6 +85,11 @@ describe('plan rules', () => {
         const costs = store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='costs'").get();
         if (costs) expect(store.db.prepare("SELECT COUNT(*) n FROM costs WHERE role='planner'").get().n).toBe(0);
         expect(store.db.prepare("SELECT COUNT(*) n FROM events WHERE kind='plan-reused'").get().n).toBe(1);
+        // The judge sees how each check failed on today's code, so a crash is not taken for the bug (8.12.2026).
+        const seen = fs.readFileSync(path.join(dir, 'judge-1.txt.prompt'), 'utf8');
+        expect(seen).toMatch(/FAIL-FIRST/);
+        expect(seen).toMatch(/"exit": 1/);
+        expect(seen).toMatch(/fail for the right reason/);
         store.close();
     });
     it('a check the project refuses to run proves nothing; it is run again, and still refused is a reason (8.12.2026)', () => {
