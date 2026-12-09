@@ -14,7 +14,7 @@ let root, server, port;
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
 const save = (file, text, msg) => { fs.writeFileSync(path.join(root, file), text); git('add', '-A'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
 const rel = async (...args) => {
-    const env = { ...process.env, WATCHPOST_LIVE_DIR: root, WATCHPOST_LIVE_PORT: String(port), WATCHPOST_LIVE_RESTART: 'true' };
+    const env = { ...process.env, WATCHPOST_LIVE_DIR: root, WATCHPOST_LIVE_PORT: String(port), WATCHPOST_LIVE_RESTART: 'true', WATCHPOST_RELEASE_STATE: path.join(root, '.release-state') };
     try { const r = await run('bash', [script, ...args], { env }); return { exit: 0, out: r.stdout + r.stderr }; }
     catch (e) { return { exit: e.code, out: `${e.stdout}${e.stderr}` }; }
 };
