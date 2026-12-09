@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
-const { Inbox, addKey, whoIs, readKeys, removeKey } = require('../../modules/factory/inbox.js');
+const { Inbox, addKey, whoIs, readKeys, removeKey, codeVersion } = require('../../modules/factory/inbox.js');
 const { mountInboxRoutes, watchOnce, callBack } = require('../../modules/factory/inbox-api.js');
 const { InboxClient, handle, runLoop, syncDecisions, cardFor } = require('../../modules/factory/inbox-runner.js');
 
@@ -154,7 +154,7 @@ describe('factory inbox over HTTP', () => {
         await runLoop({ client: runner, projects: { desk: '/d' }, once: true, log: () => {},
             work: async () => ({ status: 'needs-noam', result: 'built and passed every check', task: 'TASK-1', decision: { kind: 'release' } }) });
         const r2 = await runner.claim(['desk']);
-        await runner.finish(r2.id, 'failed', 'tests red'); // attempt 1 of 3 -> back in the queue
+        await runner.finish(r2.id, 'failed', 'tests red', undefined, null, r2.lease); // attempt 1 of 3 -> back in the queue
         expect((await runner.waiting()).map(r => [r.id, r.decision.kind])).toEqual([['REQ-1', 'release']]);
         expect(cardFor((await runner.waiting())[0]).options.map(o => o.value)).toEqual(['approve', 'reject', 'route:desk']);
 
@@ -172,9 +172,9 @@ describe('factory inbox over HTTP', () => {
 
         // The runner releases through the project's own step, with the request and task in its environment.
         const out = path.join(root, 'released.txt');
-        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK" > ${out}` }, once: true, log: () => {} });
+        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK $FACTORY_LEASE" > ${out}` }, once: true, log: () => {} });
         expect(done).toMatchObject([{ status: 'done' }]);
-        expect(fs.readFileSync(out, 'utf8').trim()).toBe('REQ-1 TASK-1');
+        expect(fs.readFileSync(out, 'utf8').trim()).toMatch(/^REQ-1 TASK-1 [1-9]\d*$/);   // the release step gets the live lease
         expect((await (await call('GET', '/REQ-1', agentKey)).json()).status).toBe('done');
     });
 
@@ -207,16 +207,20 @@ describe('work an agent does itself', () => {
         let res = await call('POST', '', agentKey, { project: 'desk', words: 'fix the double message', doing: 'self', stall_minutes: 240 });
         const r = await res.json();
         expect(r).toMatchObject({ status: 'working', runner: 'phone-chat', attempts: 1, stall_minutes: 240 });
-        expect((await call('POST', '/claim', runnerKey, {})).status).toBe(200);
+        expect((await call('POST', '/claim', runnerKey, {})).status).toBe(409); // runner on unknown code takes no work
+        expect((await call('POST', '/claim', runnerKey, { version: 'old' })).status).toBe(409);
+        expect((await call('POST', '/claim', runnerKey, { version: codeVersion() })).status).toBe(200);
         expect((await call('GET', `/${r.id}`, agentKey)).status).toBe(200);
         expect((await call('POST', `/${r.id}/heartbeat`, otherKey, { note: 'x' })).status).toBe(403);
-        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', stall_minutes: 5 });
+        expect(r.lease).toBe(1);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', stall_minutes: 5, lease: 1 });
         expect(res.status).toBe(400);
-        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release' });
+        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'no lease' })).status).toBe(400);
+        res = await call('POST', `/${r.id}/heartbeat`, agentKey, { note: 'fix checked, waiting for release', lease: 1 });
         expect(await res.json()).toMatchObject({ status: 'working', note: 'fix checked, waiting for release' });
-        res = await call('POST', `/${r.id}/finish`, agentKey, { status: 'done', result: 'live as abc123' });
+        res = await call('POST', `/${r.id}/finish`, agentKey, { status: 'done', result: 'live as abc123', lease: 1 });
         expect(await res.json()).toMatchObject({ status: 'done', result: 'live as abc123' });
-        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, {})).status).toBe(409);
+        expect((await call('POST', `/${r.id}/heartbeat`, agentKey, { lease: 1 })).status).toBe(409);
 
         const inbox = new Inbox(store, { clock: () => clock.t, stallMinutes: 60 });
         const s = inbox.submit({ agent: 'laptop-codex', project: 'desk', words: 'build the loading screen', doing: 'self', stall_minutes: 180 });
@@ -227,5 +231,65 @@ describe('work an agent does itself', () => {
         expect(inbox.get(s.id)).toMatchObject({ status: 'queued', runner: '' });
         expect(inbox.claim({ runner: 'pc', projects: ['desk'] })).toMatchObject({ id: s.id, attempts: 2 });
         expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'later' })).toThrow(/doing/);
+    });
+});
+
+describe('review fixes 08.12', () => {
+    it('refuses a stale holder with the same name once the work was taken over', () => {
+        let t = Date.parse('2026-12-08T10:00:00Z');
+        const inbox = new Inbox(store, { clock: () => t, stallMinutes: 60 });
+        const r = inbox.submit({ agent: 'a', project: 'desk', words: 'x' });
+        const first = inbox.claim({ runner: 'pc' });
+        t += 61 * 60000; inbox.sweep();
+        const second = inbox.claim({ runner: 'pc' });
+        expect(second.lease).toBe(first.lease + 1);
+        expect(() => inbox.heartbeat(r.id, 'pc', { lease: first.lease })).toThrow(/lease .* is old/);
+        expect(inbox.heartbeat(r.id, 'pc', { lease: second.lease }).status).toBe('working');
+    });
+
+    it('takes who answered from the runner key and the card, never from the body', async () => {
+        const inbox = new Inbox(store);
+        const r = inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'x' });
+        inbox.claim({ runner: 'vps' }); inbox.finish(r.id, 'vps', { status: 'needs-noam', result: 'ok?', decision: { kind: 'release' } });
+        expect((await call('POST', `/${r.id}/answer`, runnerKey, { value: 'approve', by: 'noam' })).status).toBe(400);
+        const res = await call('POST', `/${r.id}/answer`, runnerKey, { value: 'approve', by: 'noam', card: 'REQ-1' });
+        expect((await res.json()).answer).toMatchObject({ value: 'approve', by: 'noam (card, via vps)', card: 'REQ-1' });
+    });
+
+    it('counts Noam as told only when the notify command succeeded', async () => {
+        const inbox = new Inbox(store);
+        const r = inbox.submit({ agent: 'a', project: 'desk', words: 'x' });
+        inbox.claim({ runner: 'vps' }); inbox.finish(r.id, 'vps', { status: 'done', result: 'ok' });
+        expect(watchOnce({ home: root, notify: 'cat >/dev/null; exit 3' })).toEqual([r.id]);
+        await new Promise(res => setTimeout(res, 300));
+        expect(new Inbox(store).unreported().map(x => x.id)).toEqual([r.id]);
+        const out = path.join(root, 'told2.txt');
+        watchOnce({ home: root, notify: `cat >> ${out}` });
+        for (let i = 0; i < 100 && new Inbox(store).unreported().length; i++) await new Promise(res => setTimeout(res, 50));
+        expect(new Inbox(store).unreported()).toEqual([]);
+    });
+});
+
+describe('work found in git that nobody registered', () => {
+    const sha = 'a'.repeat(40);
+    it('is kept as seen once per project and commit, and never handed to a runner', () => {
+        const inbox = new Inbox(store, { clock: () => clock.t });
+        const s = inbox.submit({ agent: 'github-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha: sha.toUpperCase(), branch: 'main' });
+        expect(s).toMatchObject({ status: 'seen', sha, branch: 'main' });
+        const again = inbox.submit({ agent: 'pc-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(again).toMatchObject({ id: s.id, duplicate: true });
+        expect(inbox.submit({ agent: 'github-watch', project: 'watchpost', words: 'x', doing: 'seen', sha }).id).not.toBe(s.id);
+        expect(inbox.claim({ runner: 'vps', projects: ['*'] })).toBeNull();
+        expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'seen', sha: 'abc' })).toThrow(/sha/);
+    });
+    it('can be handed in over HTTP with an agent key', async () => {
+        const r = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha, branch: 'feat/x' });
+        expect(r.status).toBeLessThan(300);
+        expect(await r.json()).toMatchObject({ status: 'seen', sha, branch: 'feat/x' });
+        const d = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(await d.json()).toMatchObject({ duplicate: true });
+        const pc = await call('POST', '', runnerKey, { project: 'desk', words: 'From the PC', doing: 'seen', sha: 'c'.repeat(40), branch: 'main' });
+        expect(await pc.json()).toMatchObject({ status: 'seen', agent: 'vps' });
+        expect((await call('POST', '', runnerKey, { project: 'desk', words: 'do it' })).status).toBe(403);
     });
 });

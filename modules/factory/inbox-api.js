@@ -6,11 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { Store, factoryHome } = require('./store');
-const { Inbox, InboxError, whoIs } = require('./inbox');
+const { Inbox, InboxError, whoIs, codeVersion } = require('./inbox');
 
 const HOW = path.resolve(__dirname, '../../docs/factory-inbox.md');
 
-function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
+function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOST_OWNER_LOGINS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean), tapSecret = () => process.env.WATCHPOST_TERMFLEET_TAP_SECRET || '', hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
     const dir = factoryHome(home);
     const withInbox = fn => (req, res) => {
         const who = whoIs(dir, String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim());
@@ -30,6 +30,12 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
         const r = inbox.get(id);
         if (!r || r.agent !== who.name || r.runner !== who.name) throw new InboxError(403, 'only a runner key, or your own key on work you hold');
     };
+    // Every heartbeat/finish over HTTP names the lease its claim gave (a stale holder is refused).
+    const leaseOf = req => {
+        const v = req.body?.lease;
+        if (!Number.isInteger(v) || v < 1) throw new InboxError(400, 'lease: the lease number your claim (or doing:self) returned');
+        return v;
+    };
     const mine = (r, who) => {
         if (!r) throw new InboxError(404, 'no such request');
         if (who.role !== 'runner' && r.agent !== who.name) throw new InboxError(404, 'no such request');
@@ -38,9 +44,10 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
 
     app.get('/api/factory/inbox/how', (_req, res) => res.type('text/markdown; charset=utf-8').send(fs.readFileSync(HOW, 'utf8')));
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
-        if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
         const b = req.body || {};
-        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes });
+        // A runner key may report work it found in git ("seen"), but never hand in work for itself to do.
+        if (who.role !== 'agent' && !(who.role === 'runner' && b.doing === 'seen')) throw new InboxError(403, 'use an agent key to hand in work (a runner key may only report "seen" work)');
+        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes, sha: b.sha, branch: b.branch });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
         const all = inbox.list({ status: req.query.status, project: req.query.project, limit: req.query.limit });
@@ -49,25 +56,86 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
     app.post('/api/factory/inbox/claim', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
         const projects = Array.isArray(req.body?.projects) && req.body.projects.length ? req.body.projects.map(String) : ['*'];
-        return { request: inbox.claim({ runner: who.name, projects }) };
+        // A runner on other code than the hub takes no work (review 08.12): update it first.
+        const hub = hubVersion(), theirs = String(req.body?.version || '');
+        if (hub && theirs !== hub) throw new InboxError(409, `runner code ${theirs.slice(0, 7) || 'unknown'} differs from the hub ${hub.slice(0, 7)}: update the runner to ${hub}`);
+        return { request: inbox.claim({ runner: who.name, projects }), version: hub };
     }));
-    app.get('/api/factory/inbox/:id', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
+    app.get('/api/factory/inbox/:id(REQ-\\d+)', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
     app.post('/api/factory/inbox/:id/heartbeat', express_json, withInbox((inbox, who, req) => {
         holder(inbox, who, req.params.id);
-        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes });
+        return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes, lease: leaseOf(req) });
     }));
     app.post('/api/factory/inbox/:id/finish', express_json, withInbox((inbox, who, req) => {
         holder(inbox, who, req.params.id);
-        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision });
+        return inbox.finish(req.params.id, who.name, { status: req.body?.status, result: req.body?.result, task: req.body?.task, decision: req.body?.decision, lease: leaseOf(req) });
     }));
     // Noam's answer, brought by the runner on his PC from his TermFleet card (runner key only).
     app.post('/api/factory/inbox/:id/answer', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
-        return inbox.answer(req.params.id, { value: req.body?.value, label: req.body?.label }, req.body?.by || 'noam');
+        // Who answered is never taken from the body (review 08.12): it is Noam's card, brought by this runner, and the
+        // card id must come with it. One-time approval tokens minted by the hub replace this when TermFleet has them.
+        const card = String(req.body?.card || '').trim();
+        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(card)) throw new InboxError(400, 'card: the id of the TermFleet card Noam answered');
+        return inbox.answer(req.params.id, { value: req.body?.value, label: req.body?.label, card }, `noam (card, via ${who.name})`);
     }));
     app.post('/api/factory/inbox/:id/cancel', express_json, withInbox((inbox, who, req) => {
         mine(inbox.get(req.params.id), who);
         return inbox.cancel(req.params.id, `cancelled by ${who.name}${req.body?.why ? ': ' + req.body.why : ''}`);
+    }));
+
+    // Noam's one-time approvals (approvals.js). mint: a TermFleet-signed tap, relayed by the runner; consume: the factory
+    // uses one, once. Secret for the tap signature: $WATCHPOST_TERMFLEET_TAP_SECRET (unset = approvals off, all refused).
+    const { Approvals } = require('./approvals');
+    const approvalsRoute = fn => withInbox((inbox, who, req) => { runnerOnly(who); return fn(new Approvals(inbox.store), who, req); });
+    app.post('/api/factory/approvals/mint', express_json, approvalsRoute((ap, _who, req) => {
+        try { return ap.mint(tapSecret(), req.body || {}); } catch (e) { throw new InboxError(e.code || 500, e.message); }
+    }));
+    app.post('/api/factory/approvals/consume', express_json, approvalsRoute((ap, who, req) => {
+        const out = ap.consume(req.body || {}, who.name);
+        if (!out.ok) throw new InboxError(409, out.reason);
+        return out;
+    }));
+
+    // Telling Noam goes through his PC (the VPS cannot reach TermFleet): the PC relay pulls what is not yet told and
+    // acks each one only after the phone push went through (scripts/factory/relay-to-noam.mjs).
+    app.get('/api/factory/inbox/untold', withInbox((inbox, who) => { runnerOnly(who); return { requests: inbox.unreported() }; }));
+    app.post('/api/factory/inbox/:id(REQ-\\d+)/told', express_json, withInbox((inbox, who, req) => {
+        runnerOnly(who);
+        const r = inbox.get(req.params.id);
+        if (!r) throw new InboxError(404, 'no such request');
+        inbox.markReported(r.id);
+        inbox.store.event(r.project, r.id, 'told', `Noam told by ${who.name}${req.body?.via ? ' via ' + String(req.body.via).slice(0, 40) : ''}`);
+        return { id: r.id, told: true };
+    }));
+
+    // The factory switch per project (modes.js). Read: agent/runner key here (public door), or the open read below on
+    // Tailscale. Change: Noam on the floor over Tailscale (his tailnet login, which Serve sets and strips if forged),
+    // or a reconnect card's one-time approval token (action "reconnect", task = project) -> enforce.
+    const { Modes } = require('./modes');
+    app.get('/api/factory/inbox/mode', withInbox((inbox, _who, req) => {
+        const m = new Modes(inbox.store);
+        return req.query.project ? m.get(String(req.query.project)) : { projects: m.all() };
+    }));
+    app.post('/api/factory/inbox/mode', express_json, withInbox((inbox, who, req) => {
+        runnerOnly(who);
+        const project = String(req.body?.project || '');
+        const out = new Approvals(inbox.store).consume({ token: req.body?.token, task: project, action: 'reconnect', attempt: null }, who.name);
+        if (!out.ok) throw new InboxError(409, `not reconnected: ${out.reason}`);
+        return new Modes(inbox.store).set(project, 'enforce', `noam (reconnect card ${out.card})`, 'reconnected from his card');
+    }));
+    const local = fn => (req, res) => {
+        const store = new Store(home);
+        try { res.set('Cache-Control', 'no-store').json(fn(new Modes(store), req)); }
+        catch (e) { res.status(e.code || 500).json({ error: e.message }); } finally { store.close(); }
+    };
+    app.get('/api/factory/mode', local((m, req) => req.query.project ? m.get(String(req.query.project)) : { projects: m.all(), changes: m.changes(null, 10) }));
+    app.post('/api/factory/mode', express_json, local((m, req) => {
+        const owners = ownerLogins();
+        const login = String(req.get('tailscale-user-login') || '').toLowerCase();
+        if (!owners.length) throw Object.assign(new Error('the switch is off: no owner login set on the hub (WATCHPOST_OWNER_LOGINS)'), { code: 503 });
+        if (!login || !owners.includes(login)) throw Object.assign(new Error('only Noam, from his own devices on Tailscale, can flip the switch'), { code: 403 });
+        return m.set(String(req.body?.project || ''), String(req.body?.mode || ''), `noam (${login}, floor)`, String(req.body?.why || ''));
     }));
 
     if (watch) {
@@ -84,6 +152,13 @@ function mountInboxRoutes(app, { home, inbox: inboxOptions = {}, watch = false, 
 }
 
 // One watchdog pass: take requests back from quiet runners, then tell Noam about finished ones (one line each).
+const telling = new Set();
+// The one line Noam gets for a finished request.
+function lineFor(r) {
+    return r.status === 'done' ? `✅ ${r.project}: ${r.result || 'done'} (${r.id}, from ${r.agent})`
+        : r.status === 'needs-noam' ? `❓ ${r.project} needs you: ${r.result} (${r.id}, from ${r.agent})`
+            : `❌ ${r.project}: ${r.result} (${r.id}, from ${r.agent})`;
+}
 function watchOnce({ home, inboxOptions = {}, notify = '' }) {
     const store = new Store(home);
     try {
@@ -92,14 +167,21 @@ function watchOnce({ home, inboxOptions = {}, notify = '' }) {
         if (!notify) return [];
         const sent = [];
         for (const r of inbox.unreported()) {
-            const line = r.status === 'done' ? `✅ ${r.project}: ${r.result || 'done'} (${r.id}, from ${r.agent})`
-                : r.status === 'needs-noam' ? `❓ ${r.project} needs you: ${r.result} (${r.id}, from ${r.agent})`
-                    : `❌ ${r.project}: ${r.result} (${r.id}, from ${r.agent})`;
-            const child = spawn('sh', ['-c', notify], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
-            child.on('error', () => {});
+            const line = lineFor(r);
+            // Counted as told only when the notify command exits 0; otherwise it is tried again next pass (review 08.12).
+            if (telling.has(r.id)) continue;
+            telling.add(r.id);
+            const child = spawn('sh', ['-c', notify], { stdio: ['pipe', 'ignore', 'ignore'] });
+            const done = ok => {
+                telling.delete(r.id);
+                if (!ok) { console.error(`[factory inbox] could not tell Noam about ${r.id}; will try again`); return; }
+                const s2 = new Store(home);
+                try { new Inbox(s2, inboxOptions).markReported(r.id); } finally { s2.close(); }
+            };
+            child.on('error', () => done(false));
+            child.on('close', code => done(code === 0));
+            child.stdin.on('error', () => {});
             child.stdin.end(line);
-            child.unref();
-            inbox.markReported(r.id);
             sent.push(r.id);
         }
         return sent;
@@ -138,4 +220,4 @@ function express_json(req, res, next) {
     });
 }
 
-module.exports = { mountInboxRoutes, watchOnce, callBack };
+module.exports = { lineFor, mountInboxRoutes, watchOnce, callBack };

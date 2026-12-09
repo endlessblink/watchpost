@@ -21,11 +21,21 @@ const git = (cwd, ...args) => {
 };
 const overlaps = (a, b) => a.some(x => b.some(y => covers(x, y) || covers(y, x)));
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+// The newest edit time of any file the builder changed or added in its copy (0 when none or no copy).
+function editedAt(copy) {
+    if (!copy || !fs.existsSync(copy)) return 0;
+    const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: copy, encoding: 'utf8' });
+    let newest = 0;
+    for (const line of (r.stdout || '').split('\n').filter(Boolean)) {
+        try { newest = Math.max(newest, fs.statSync(path.join(copy, line.slice(3).split(' -> ').pop())).mtimeMs); } catch { /* deleted */ }
+    }
+    return newest;
+}
 const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
 class Dispatcher {
-    constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000 }) {
-        Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs });
+    constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000, maxWaitMinutes = null }) {
+        Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs, maxWaitMinutes });
         this.limits = settings.limits;
         this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
         this.children = new Map();
@@ -49,17 +59,44 @@ class Dispatcher {
             if (require('./roles').designState(this.store, this.project, t.id, loadContract(this.store, this.project, t.id)) === 'waiting') return false;
             const runs = this.runs(t.id);
             if (runs.some(r => ['built', 'checked', 'joined', 'judge-stuck'].includes(r.status))) return false;
-            if (runs.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
+            // A fault of the factory itself is not an attempt (faults.js); the task tries again without waiting.
+            const tried = runs.filter(r => r.status !== 'factory-fault');
+            if (tried.length >= this.limits.attempts + this.store.retries(this.project, t.id)) return false;
             const last = runs[runs.length - 1];
-            if (last && last.ended_at && !ignoreBackoff) {
-                const wait = this.backoffSeconds * 2 ** (runs.length - 1) * 1000;
+            // Noam's own retry after the last attempt ended starts it now: the doubling back-off had grown to 4 h by attempt 9.
+            const retried = last && last.ended_at && this.db().prepare("SELECT 1 FROM events WHERE project=? AND task=? AND kind='retry' AND at>? LIMIT 1").get(this.project, t.id, last.ended_at);
+            if (last && last.ended_at && !ignoreBackoff && !retried && last.status !== 'factory-fault') {
+                const wait = this.backoffSeconds * 2 ** (tried.length - 1) * 1000;
                 if (Date.parse(last.ended_at) + wait > this.clock()) return false;
             }
             return true;
         });
     }
     pick() {
-        if (this.spentToday() >= this.limits.spendPerDayUsd) {
+        // Never on a missing folder or a repo someone else owns (guard.js).
+        if (require('./guard').blocked(this.store, { project: this.project, repo: this.repo })) return [];
+        // The factory failed on its own side too often today: no new build here until Noam answers (faults.js).
+        if (require('./faults').paused(this.store, this.project)) return [];
+        // Held until the project's line contains what is live again (liveBase); looked at again at most once a minute.
+        const held = this.db().prepare("SELECT id FROM questions WHERE project=? AND kind='live-base' AND status='open'").get(this.project);
+        if (held) {
+            if (this.clock() - (this.liveLookedAt || 0) < 60 * 1000) return [];
+            this.liveLookedAt = this.clock();
+            if (!this.liveBase(git(this.repo, 'rev-parse', 'HEAD')).ok) return [];
+            this.store.answer(held.id, 'resolved: the project line contains what is live again');
+        }
+        const today = this.spentToday();
+        // Over the daily cap, only a task Noam allowed to go over it (once, by a set amount) may start (9.12.2026 Desk).
+        const over = today >= this.limits.spendPerDayUsd
+            ? this.candidates().map(t => t.id).filter(id => today < this.limits.spendPerDayUsd + (this.store.taskLimit(this.project, id, 'spendOverDayUsd') || 0))
+            : null;
+        if (over && over.length) {
+            const id = over[0];
+            if (this.running().length) return [];
+            this.store.event(this.project, id, 'limit', JSON.stringify({ key: 'spendOverDayUsd', value: 0, used: true, today: Number(today.toFixed(2)) }));
+            return [id];
+        }
+        if (over) {
             this.store.ask(this.project, '', 'daily-ceiling', `Daily usage limit reached for ${this.project} (about $${this.spentToday().toFixed(2)} of $${this.limits.spendPerDayUsd} by the CLIs' own estimate). The factory is paused until tomorrow or until you raise the limit.`, { safety: true });
             return [];
         }
@@ -78,7 +115,7 @@ class Dispatcher {
         }
         return chosen;
     }
-    brief(task, contract) {
+    brief(task, contract, runDir = null) {
         return [
             `You are a builder in the Watchpost AI Work Factory, working on ${this.project}, task ${task}.`,
             `Work only on this task, in this folder (a private copy on its own branch). Save (git commit) your work when done.`,
@@ -86,7 +123,8 @@ class Dispatcher {
             `When you are done, the factory runs these checks on a fresh copy (you cannot see or change them): ${contract.done.map(d => d.name).join(', ')}.`,
             `Never edit these paths, or the task is rejected: ${contract.protected.join(', ')}.`,
             `Expected to change: ${contract.touches.join(', ') || '(not stated)'}.`,
-            `Record progress in the JSON file named by FACTORY_PROGRESS: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Record progress in the JSON file named by FACTORY_PROGRESS${runDir ? ` (${path.join(runDir, 'progress.json')})` : ''}: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
+            `Update that progress note at least every 5 minutes while you work: a builder with no progress note, no saved file and no commit for ${this.stallMinutes(task)} minutes is stopped as stalled.`,
             'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
             ...this.lessons(task),
         ].join('\n');
@@ -94,7 +132,7 @@ class Dispatcher {
     // A retry learns from the attempts before it: why each was stopped or rejected (failure messages only; the
     // hidden checks themselves stay hidden).
     lessons(task) {
-        const earlier = this.runs(task).filter(r => r.error);
+        const earlier = this.runs(task).filter(r => r.error && r.status !== 'factory-fault');
         if (!earlier.length) return [];
         // Noam's note with a retry (e.g. what the last check really said) is part of the lesson.
         const notes = this.db().prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='retry' AND detail<>'' ORDER BY id").all(this.project, task).map(e => `- note with the retry: ${e.detail.slice(0, 1200)}`);
@@ -107,6 +145,18 @@ class Dispatcher {
             ...earlier.map(r => `- attempt ${r.attempt}: ${r.error.slice(0, 600)}`), ...notes,
             ...(walk ? ['', `The browser walk that rejected attempt ${last.attempt} (the factory runs it again on your change, in a real browser against the real app; it must pass every case):`, '```js', walk, '```'] : []),
             'Fix exactly these problems.'];
+    }
+    // Build only on top of what is live (9.12.2026 Desk: a line that did not contain the live release would have taken live
+    // fixes away when it went out). settings.liveSha prints the live commit; a start line without it starts nothing.
+    liveBase(startFrom) {
+        if (!this.settings.liveSha) return { ok: true };
+        const argv = toArgv(this.settings.liveSha);
+        const r = spawnSync(argv[0], argv.slice(1), { cwd: this.repo, encoding: 'utf8', timeout: 30 * 1000 });
+        const sha = (r.stdout || '').trim().split('\n').pop().trim();
+        if (r.status !== 0 || !/^[0-9a-f]{7,40}$/.test(sha)) return { ok: false, why: `it cannot tell what is live (liveSha exit ${r.status}: ${(r.stderr || sha || '').trim().slice(-200)})` };
+        const known = spawnSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: this.repo }).status === 0;
+        if (known && spawnSync('git', ['merge-base', '--is-ancestor', sha, startFrom], { cwd: this.repo }).status === 0) return { ok: true, sha };
+        return { ok: false, why: `the live version ${sha.slice(0, 10)} is not in the line a build would start from (${startFrom.slice(0, 10)})` };
     }
     start(task) {
         const contract = loadContract(this.store, this.project, task);
@@ -127,13 +177,22 @@ class Dispatcher {
         // above all). Found in the bigger real-agent trial: a dependent task started from the plan-time version and
         // its first attempt could not find what its dependencies had built.
         const tip = git(this.repo, 'rev-parse', 'HEAD');
-        const startFrom = spawnSync('git', ['merge-base', '--is-ancestor', contract.base, tip], { cwd: this.repo }).status === 0 ? tip : contract.base;
+        // Only a tip that is behind the contract (an ancestor of its base) starts from the contract's base. A project line the
+        // owner moved elsewhere (9.12.2026 Desk: the copy moved onto the live release's line) starts from where it is now.
+        const behind = tip !== contract.base && spawnSync('git', ['merge-base', '--is-ancestor', tip, contract.base], { cwd: this.repo }).status === 0;
+        const startFrom = behind ? contract.base : tip;
+        const live = this.liveBase(startFrom);
+        if (!live.ok) {
+            this.store.ask(this.project, '', 'live-base', `No build starts in ${this.project}: ${live.why}. Builds start again by themselves once the project's line contains what is live.`, { safety: true });
+            this.store.event(this.project, task, 'live-base-refused', live.why);
+            return null;
+        }
         git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
         const runDir = path.join(this.store.projectDir(this.project), 'runs', String(id));
         fs.mkdirSync(runDir, { recursive: true });
-        const brief = this.brief(task, contract);
+        const brief = this.brief(task, contract, runDir);
         fs.writeFileSync(path.join(runDir, 'brief.md'), brief);
         fs.writeFileSync(path.join(runDir, 'progress.json'), '{}');
         // A clean environment: the agents never inherit the session that started the factory (agent-env.js).
@@ -143,7 +202,7 @@ class Dispatcher {
         if (this.settings.setup) {
             const s = toArgv(this.settings.setup);
             const r = spawnSync(s[0], s.slice(1), { cwd: copy, env, encoding: 'utf8', timeout: 10 * 60 * 1000 });
-            if (r.status !== 0) { this.finish(id, 'failed', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
+            if (r.status !== 0) { this.finish(id, 'factory-fault', `setup failed (exit ${r.status}): ${(r.stderr || '').trim().slice(-300)}`); return id; }
         }
         const argv = toArgv(this.builder.argv).map(a => a.replace('{brief}', brief).replace('{task}', task).replace('{copy}', copy).replace('{runDir}', runDir));
         const log = fs.openSync(path.join(runDir, 'builder.log'), 'a');
@@ -174,7 +233,7 @@ class Dispatcher {
         try { head = git(run.copy, 'rev-parse', 'HEAD'); } catch { /* copy gone */ }
         this.db().prepare('UPDATE runs SET status=?, error=?, ended_at=?, seconds=?, head=? WHERE id=?')
             .run(status, error, new Date(this.clock()).toISOString(), seconds, head, id);
-        this.store.event(this.project, run.task, status, error);
+        if (status !== 'factory-fault') this.store.event(this.project, run.task, status, error); // faults.js logs its own
         // Real cost: what the builder itself reported (claude -p --output-format json prints total_cost_usd).
         const roles = require('./roles');
         let reported = 0, tokens = 0;
@@ -187,7 +246,13 @@ class Dispatcher {
             this.plan.setStatus(run.task, 'review');
             return;
         }
-        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck'].includes(r.status)).length;
+        if (status === 'factory-fault') {
+            const again = require('./faults').recordFault(this.store, { project: this.project, task: run.task, run: id, what: error, now: this.clock() });
+            this.plan.setStatus(run.task, again ? 'planned' : 'paused');
+            require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
+            return;
+        }
+        const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck', 'factory-fault'].includes(r.status)).length;
         const safety = status === 'over-time' || status === 'over-spend';
         if (safety || failures >= this.limits.attempts + this.store.retries(this.project, run.task)) {
             const why = safety ? error : `${failures} failed attempts; last: ${error}`;
@@ -196,11 +261,13 @@ class Dispatcher {
         } else {
             this.plan.setStatus(run.task, 'planned');
         }
+        require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
     }
     stop(run, status, why) {
         this.kill(run);
         this.finish(run.id, status, why);
     }
+    stallMinutes(task) { return this.store.taskLimit(this.project, task, 'stallMinutes') || this.limits.stallMinutes; }
     // One watchdog pass over every running builder.
     tick() {
         const t = this.clock();
@@ -213,7 +280,9 @@ class Dispatcher {
             let alive = entry ? entry.exit === undefined : false;
             if (!entry && run.pid) { try { process.kill(run.pid, 0); alive = true; } catch { alive = false; } }
             if (!alive) {
-                const exit = entry ? entry.exit : 'lost (factory restarted while it ran)';
+                // A builder the factory lost track of (it restarted while the builder ran) is the factory's fault.
+                if (!entry) { this.finish(run.id, 'factory-fault', 'builder lost: the factory restarted while it ran'); continue; }
+                const exit = entry.exit;
                 if (exit === 0 && progress.done) this.finish(run.id, 'built');
                 else this.finish(run.id, 'failed', exit === 0 ? 'builder ended without saying done' : `builder ended: exit ${exit}`);
                 continue;
@@ -223,16 +292,45 @@ class Dispatcher {
             if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
             let lastCommit = 0;
             try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
-            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit);
-            if (t - last > this.limits.stallMinutes * 60 * 1000) {
-                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${this.limits.stallMinutes} min)`);
+            // A file the builder edited in its copy is progress too (8.12.2026 Desk attempt 5: a builder whose log stays empty
+            // until it ends was stopped as stalled while it may have been editing).
+            const last = Math.max(Date.parse(run.started_at), mtime(path.join(dir, 'progress.json')), mtime(path.join(dir, 'builder.log')), lastCommit, editedAt(run.copy));
+            const stall = this.stallMinutes(run.task);
+            if (t - last > stall * 60 * 1000) {
+                this.stop(run, 'stalled', `no progress for ${Math.round((t - last) / 1000)}s (limit ${stall} min)`);
             }
         }
     }
     // One step: watchdogs, then start what may start. Returns the ids of runs started.
     step() {
         this.tick();
-        return this.pick().map(task => this.start(task)).filter(id => id !== null);
+        const chosen = this.pick();
+        this.queueWait(chosen);
+        return chosen.map(task => this.start(task)).filter(id => id !== null);
+    }
+    // How long each ready task waits for the factory (Noam 09.12: many projects must not hold each other up). Recorded per
+    // task ('waited' event, minutes) when it starts. As a gate (maxWaitMinutes set), a task that waited longer goes back
+    // to its agent to build alone: a "factory wait timeout", counted against the factory, never the agent.
+    queueWait(chosen) {
+        const db = this.db();
+        db.exec('CREATE TABLE IF NOT EXISTS queue (project TEXT NOT NULL, task TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY(project, task))');
+        const t = this.clock();
+        const ready = new Set(this.candidates({ ignoreBackoff: true }).map(c => c.id));
+        for (const id of ready) db.prepare('INSERT OR IGNORE INTO queue(project,task,since) VALUES(?,?,?)').run(this.project, id, new Date(t).toISOString());
+        for (const q of db.prepare('SELECT * FROM queue WHERE project=?').all(this.project)) {
+            const minutes = Math.round((t - Date.parse(q.since)) / 6000) / 10;
+            if (chosen.includes(q.task)) {
+                this.store.event(this.project, q.task, 'waited', JSON.stringify({ minutes }));
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+            } else if (!ready.has(q.task)) {
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+            } else if (this.maxWaitMinutes && minutes > this.maxWaitMinutes) {
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+                this.plan.setStatus(q.task, 'paused');
+                this.store.event(this.project, q.task, 'factory-wait-timeout', JSON.stringify({ minutes, limit: this.maxWaitMinutes }));
+                this.store.ask(this.project, q.task, 'handed-back', `${q.task} waited ${Math.round(minutes)} minutes for the factory (limit ${this.maxWaitMinutes}); it goes back to its agent to build alone. Counted against the factory.`);
+            }
+        }
     }
     async drain({ everyMs = 1000, maxMs = 30 * 60 * 1000 } = {}) {
         const until = Date.now() + maxMs;

@@ -13,16 +13,30 @@ const { Checker } = require('./checker');
 const { releaseAndWatch } = require('./release');
 
 class Factory {
-    constructor({ store, project, repo, settings, builder, checker, release = 'none', buildManagerUrl = 'http://127.0.0.1:6010', backoffSeconds }) {
+    // mode: the project's switch (mode.js): a fixed 'off' | 'shadow' | 'enforce', or a function of the project; read from
+    // the hub by default before every step. Only enforce plans, builds, checks, joins or releases anything.
+    constructor({ store, project, repo, settings, builder, checker, release = 'none', buildManagerUrl = 'http://127.0.0.1:6010', backoffSeconds, mode }) {
         require('./review-gate').requireManualReview({ project, repo, settings });
-        Object.assign(this, { store, project, repo: path.resolve(repo), settings, release, buildManagerUrl });
-        this.dispatcher = new Dispatcher({ store, project, repo, settings, ...(builder ? { builder } : {}), ...(backoffSeconds !== undefined ? { backoffSeconds } : {}) });
+        Object.assign(this, { store, project, repo: path.resolve(repo), settings, release, buildManagerUrl, mode });
+        // As a gate, a task that waits longer than limits.maxWaitMinutes (default 30) for the factory goes back to its agent.
+        this.dispatcher = new Dispatcher({ store, project, repo, settings, ...(builder ? { builder } : {}), ...(backoffSeconds !== undefined ? { backoffSeconds } : {}),
+            maxWaitMinutes: settings.limits?.maxWaitMinutes || 30 });
         this.checker = new Checker({ store, project, repo, settings, ...(checker ? { checker } : {}) });
         this.pending = [];
         this.checker.onJoined = ({ run, sha }) => this.pending.push({ run, sha });
     }
     db() { return this.store.db; }
+    async readMode() {
+        if (typeof this.mode === 'string') return { mode: this.mode, source: 'given' };
+        return (this.mode || (p => require('./mode').readMode(p)))(this.project);
+    }
     async step() {
+        // Shadow or off (Noam 09.12): agents build and release themselves; the factory touches nothing of this project.
+        const m = await this.readMode();
+        if (m.mode !== 'enforce') return { started: [], decided: [], released: [], idle: `${m.mode} (${m.source})` };
+        // Never on a missing folder or a repo someone else owns (guard.js): nothing is planned, built, checked or joined.
+        const stop = require('./guard').blocked(this.store, { project: this.project, repo: this.repo });
+        if (stop) return { started: [], decided: [], released: [], blocked: stop.why };
         // Design step: ready screen tasks get mockups, then wait for Noam's pick (the dispatcher holds them).
         const roles = require('./roles');
         const { loadContract } = require('./contract');
@@ -50,11 +64,17 @@ class Factory {
             const { sha } = this.pending.shift();
             const newest = this.pending.length ? null : sha; // only the newest joined change needs releasing
             if (!newest) continue;
-            if (this.release === 'direct') released.push({ sha, ...(await releaseAndWatch({ store: this.store, project: this.project, repo: this.repo, settings: this.settings, sha })) });
+            if (this.release === 'direct') {
+                const r = await releaseAndWatch({ store: this.store, project: this.project, repo: this.repo, settings: this.settings, sha });
+                released.push({ sha, ...r });
+                // Not released and nothing will try again by itself: a question for the hub, never silence (9.12.2026).
+                if (r.result === 'busy' || r.result === 'blocked') this.store.ask(this.project, '', `release-${r.result}:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} was not released (${r.result}: ${String(r.detail).slice(0, 200)}). Release it again?`, { safety: true });
+            }
             else if (this.release === 'build-manager') {
                 const r = await fetch(`${this.buildManagerUrl}/api/builds`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ project: this.project, sha, agent: 'watchpost-factory', title: 'factory change' }) });
                 released.push({ sha, result: r.ok ? 'submitted' : `submit failed (${r.status})` });
+                if (!r.ok) this.store.ask(this.project, '', `release-submit:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} could not be handed to the build manager (${r.status}). Submit it again?`, { safety: true });
                 this.store.event(this.project, '', 'submitted', `${sha.slice(0, 10)} to the build manager: ${r.status}`);
             }
         }
@@ -80,6 +100,7 @@ class Factory {
         const log = [];
         for (;;) {
             log.push(await this.step());
+            if (log[log.length - 1].blocked || log[log.length - 1].idle) return log;
             if (!this.busy() && !this.db().prepare("SELECT 1 FROM runs WHERE project=? AND status='built'").get(this.project)) return log;
             if (Date.now() > until) throw new Error('the factory did not finish in time');
             await new Promise(r => setTimeout(r, everyMs));

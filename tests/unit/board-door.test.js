@@ -48,6 +48,16 @@ describe('keys', () => {
         expect(whoIs(root, again).project).toBe('research');
         expect(readKeys(root).filter(k => k.project === 'research')).toHaveLength(1);
     });
+    it('gives one agent its own key on a project, revoked without touching the project key', () => {
+        const dot = addKey(root, { project: 'research', name: 'dot' });
+        expect(whoIs(root, dot)).toEqual({ name: 'dot', role: 'project', project: 'research' });
+        expect(whoIs(root, research).project).toBe('research');
+        expect(() => addKey(root, { project: 'desk', name: 'dot' })).toThrow(/already exists/);
+        expect(whoIs(root, dot).project).toBe('research');
+        removeKey(root, 'dot');
+        expect(whoIs(root, dot)).toBeNull();
+        expect(whoIs(root, research).project).toBe('research');
+    });
     it('refuses a project name that is not plain', () => {
         expect(() => addKey(root, { project: '../etc' })).toThrow();
         expect(() => addKey(root, { project: '' })).toThrow();

@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { now } = require('./store');
 
-const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled'];
+const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled', 'seen'];
 const FINISHED = ['done', 'needs-noam', 'failed', 'cancelled'];
 const DEFAULTS = { stallMinutes: 60, attempts: 3 };
 
@@ -38,6 +38,15 @@ function ensureTables(db) {
     if (!cols.includes('callback_tries')) db.exec('ALTER TABLE requests ADD COLUMN callback_tries INTEGER NOT NULL DEFAULT 0');
     // Work an agent registers and does itself ("doing": "self"), with its own quiet limit (added 08.12.2026).
     if (!cols.includes('stall_minutes')) db.exec('ALTER TABLE requests ADD COLUMN stall_minutes INTEGER');
+    // Lease number: a new one on every claim, so a stale holder with the same name is refused (review 08.12).
+    if (!cols.includes('lease')) {
+        db.exec('ALTER TABLE requests ADD COLUMN lease INTEGER NOT NULL DEFAULT 0');
+        db.exec("UPDATE requests SET lease=1 WHERE status='working'"); // work held before leases existed: lease 1
+    }
+    // Work found in git that nobody registered ("doing": "seen"), one row per project + commit (added 09.12.2026).
+    if (!cols.includes('sha')) db.exec("ALTER TABLE requests ADD COLUMN sha TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('branch')) db.exec("ALTER TABLE requests ADD COLUMN branch TEXT NOT NULL DEFAULT ''");
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_seen_sha ON requests(project, sha) WHERE sha != ''");
 }
 const MAX_STALL = 1440;
 function stallOk(v) {
@@ -64,7 +73,7 @@ function view(r) {
     const { n, decision, answer, ...rest } = r;
     return { id: rid(n), ...rest, decision: json(decision), answer: json(answer) };
 }
-const DECISION_KINDS = ['release', 'question', 'stuck'];
+const DECISION_KINDS = ['release', 'question', 'stuck', 'symptom', 'owner', 'handed-back', 'reconnect'];
 
 class Inbox {
     constructor(store, { stallMinutes = DEFAULTS.stallMinutes, attempts = DEFAULTS.attempts, clock = () => Date.now() } = {}) {
@@ -84,7 +93,9 @@ class Inbox {
 
     // doing: "self" registers work the agent does itself: it starts as working with the agent as its runner, the agent
     // sends heartbeats and finishes it with its own key. If it goes quiet past its limit, the factory takes it over.
-    submit({ agent, project, words, callback = '', doing = '', stall_minutes = null }) {
+    // doing: "seen" records work found in git that nobody registered (sha = the commit). Never claimed by a runner;
+    // the same commit seen again (from the PC or the VPS) returns the first record with duplicate: true.
+    submit({ agent, project, words, callback = '', doing = '', stall_minutes = null, sha = '', branch = '' }) {
         callback = String(callback || '').trim();
         if (!callbackOk(callback) || callback.length > 2000) throw new InboxError(400, 'callback: an https address the result is sent to when the request ends');
         project = String(project || '').trim();
@@ -92,13 +103,24 @@ class Inbox {
         if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project: the factory name of a project (letters, digits, . _ -)');
         if (!words) throw new InboxError(400, 'words: what should be built or fixed, in plain words');
         if (words.length > 20000) throw new InboxError(400, 'words: at most 20000 characters');
-        if (doing && doing !== 'self' && doing !== 'factory') throw new InboxError(400, 'doing: "self" (you do it and report) or "factory" (default)');
+        if (doing && !['self', 'factory', 'seen'].includes(doing)) throw new InboxError(400, 'doing: "self" (you do it and report), "seen" (work found in git) or "factory" (default)');
+        if (doing === 'seen') {
+            sha = String(sha || '').trim().toLowerCase();
+            if (!/^[0-9a-f]{40}$/.test(sha)) throw new InboxError(400, 'sha: the full 40-character commit id');
+            branch = String(branch || '').slice(0, 200);
+            const had = this.db.prepare('SELECT n FROM requests WHERE project=? AND sha=?').get(project, sha);
+            if (had) return { ...this.get(rid(had.n)), duplicate: true };
+            const t = this.at();
+            const n = this.db.prepare("INSERT INTO requests(project,words,agent,callback,created_at,status,sha,branch,finished_at) VALUES(?,?,?,?,?,'seen',?,?,?)").run(project, words, agent, '', t, sha, branch, t).lastInsertRowid;
+            this.store.event(project, rid(n), 'unregistered', `${agent} saw ${sha.slice(0, 9)}${branch ? ' on ' + branch : ''}: ${words.replace(/\s+/g, ' ').slice(0, 200)}`);
+            return this.get(rid(n));
+        }
         const stall = stallOk(stall_minutes);
         const n = this.db.prepare('INSERT INTO requests(project,words,agent,callback,created_at,stall_minutes) VALUES(?,?,?,?,?,?)').run(project, words, agent, callback, this.at(), stall).lastInsertRowid;
         this.store.event(project, rid(n), 'request', `${agent}: ${words.replace(/\s+/g, ' ').slice(0, 300)}`);
         if (doing === 'self') {
             const t = this.at();
-            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=1, claimed_at=?, heartbeat_at=? WHERE n=?").run(agent, t, t, n);
+            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=1, claimed_at=?, heartbeat_at=?, lease=lease+1 WHERE n=?").run(agent, t, t, n);
             this.store.event(project, rid(n), 'claimed', `${agent} does it itself`);
         }
         return this.get(rid(n));
@@ -114,7 +136,7 @@ class Inbox {
                 : this.db.prepare(`SELECT * FROM requests WHERE status='queued' AND project IN (${projects.map(() => '?').join(',')}) ORDER BY n LIMIT 1`).get(...projects);
             if (!r) return null;
             const t = this.at();
-            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=attempts+1, claimed_at=?, heartbeat_at=? WHERE n=? AND status='queued'").run(runner, t, t, r.n);
+            this.db.prepare("UPDATE requests SET status='working', runner=?, attempts=attempts+1, claimed_at=?, heartbeat_at=?, lease=lease+1 WHERE n=? AND status='queued'").run(runner, t, t, r.n);
             return r.n;
         });
         const n = take();
@@ -124,22 +146,24 @@ class Inbox {
         return view(r);
     }
 
-    owned(id, runner) {
+    // lease: the number the claim gave. When given (always over HTTP) it must be the current one.
+    owned(id, runner, lease = null) {
         const r = this.row(id);
         if (!r) throw new InboxError(404, 'no such request');
         if (r.status !== 'working' || r.runner !== runner) throw new InboxError(409, `${rid(r.n)} is ${r.status}${r.runner ? ' with ' + r.runner : ''}, not working with ${runner}`);
+        if (lease !== null && Number(lease) !== r.lease) throw new InboxError(409, `${rid(r.n)}: lease ${lease} is old (current ${r.lease}); this work was taken over`);
         return r;
     }
-    heartbeat(id, runner, { note = '', task = '', stall_minutes = null } = {}) {
-        const r = this.owned(id, runner);
+    heartbeat(id, runner, { note = '', task = '', stall_minutes = null, lease = null } = {}) {
+        const r = this.owned(id, runner, lease);
         const stall = stallOk(stall_minutes);
         this.db.prepare('UPDATE requests SET heartbeat_at=?, note=?, task=?, stall_minutes=COALESCE(?, stall_minutes) WHERE n=?').run(this.at(), String(note).slice(0, 2000) || r.note, String(task || r.task).slice(0, 64), stall, r.n);
         if (note && note !== r.note) this.store.event(r.project, rid(r.n), 'progress', String(note).slice(0, 500));
         return this.get(id);
     }
-    finish(id, runner, { status, result = '', task = '', decision = null }) {
+    finish(id, runner, { status, result = '', task = '', decision = null, lease = null }) {
         if (!['done', 'needs-noam', 'failed', 'queued'].includes(status)) throw new InboxError(400, 'status: done, needs-noam, failed, or queued (give it back)');
-        const r = this.owned(id, runner);
+        const r = this.owned(id, runner, lease);
         if (status === 'queued') return this.release(r, `${runner} gave it back: ${result}`);
         if (status === 'failed' && r.attempts < this.attempts) return this.release(r, `attempt ${r.attempts} failed: ${result}`);
         if (status === 'failed') { this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts: ${result}`, task, { kind: 'stuck' }); return this.get(id); }
@@ -153,13 +177,13 @@ class Inbox {
     }
     // Noam's answer to a request that waits for him. Reject or drop closes it; anything else puts it back in the
     // queue with his answer, for the runner to act on (release, send to an agent, try again with his words).
-    answer(id, { value, label = '' } = {}, by = 'noam') {
+    answer(id, { value, label = '', card = '' } = {}, by = 'noam') {
         const r = this.row(id);
         if (!r) throw new InboxError(404, 'no such request');
         if (r.status !== 'needs-noam') throw new InboxError(409, `${rid(r.n)} is ${r.status}, not waiting for Noam`);
         value = String(value || '').trim();
         if (!/^(approve|reject|retry|drop|own|route:[A-Za-z0-9._-]{1,64})$/.test(value)) throw new InboxError(400, 'value: approve, reject, retry, drop, own, or route:NAME');
-        const a = { value, label: String(label || value).slice(0, 2000), by, at: this.at() };
+        const a = { value, label: String(label || value).slice(0, 2000), by, at: this.at(), ...(card ? { card: String(card).slice(0, 128) } : {}) };
         this.db.prepare('UPDATE requests SET answer=?, reported_at=COALESCE(reported_at, ?) WHERE n=?').run(JSON.stringify(a), this.at(), r.n);
         this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE project=? AND task=? AND kind='request' AND status='open'").run(a.label, this.at(), r.project, rid(r.n));
         this.store.event(r.project, rid(r.n), 'answered', `${by}: ${value}${a.label !== value ? ' — ' + a.label.slice(0, 300) : ''}`);
@@ -209,6 +233,17 @@ class Inbox {
     markReported(id) { this.db.prepare('UPDATE requests SET reported_at=? WHERE n=?').run(this.at(), num(id)); }
 }
 
+// The code version a hub or runner runs (git commit of its folder), so a runner on other code refuses to work.
+const versions = new Map();
+function codeVersion(dir = path.resolve(__dirname, '../..')) {
+    if (!versions.has(dir)) {
+        let v = '';
+        try { v = require('child_process').execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { v = ''; }
+        versions.set(dir, v);
+    }
+    return versions.get(dir);
+}
+
 class InboxError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
 // Keys: one per agent or runner, stored only as a SHA-256 hash in <factory home>/inbox-keys.json.
@@ -241,4 +276,4 @@ function whoIs(home, key) {
     return k ? { name: k.name, role: k.role } : null;
 }
 
-module.exports = { Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, callbackOk, addKey, removeKey, readKeys, whoIs, rid, num };
+module.exports = { codeVersion, Inbox, InboxError, STATUSES, FINISHED, DEFAULTS, callbackOk, addKey, removeKey, readKeys, whoIs, rid, num };

@@ -111,3 +111,68 @@ describe('plan rules', () => {
         store.close();
     });
 });
+
+describe('a bug: what Noam sees, in plain Hebrew, tied to his words (9.12.2026)', () => {
+    const BUG = 'הודעה כפולה';
+    const SEEN = 'אחרי ששולחים הודעה, הטקסט נשאר תקוע בתיבת הכתיבה';
+    const bugTask = () => task({ serves: 'F1', done: [{ name: 'text left in the box', run: 'node --test tests/plan/add.test.js', symptom: true }] });
+    const findings = [{ id: 'F1', cause: 'the box is not cleared after sending', evidence: ["Noam's report"] }];
+    it('refuses a bug plan with no symptom', () => {
+        const r = vetShape({ findings, tasks: [bugTask()] }, { words: BUG, symptom: 'my text stays in the box after sending' });
+        expect(r.join()).toMatch(/a bug plan needs "symptom"/);
+    });
+    it('refuses a symptom that is not in Hebrew or does not quote his words', () => {
+        const r = vetShape({ findings, symptom: { seen: 'the text stays in the box', quote: 'message sent twice' }, tasks: [bugTask()] }, { words: BUG, symptom: 'x' });
+        expect(r.join()).toMatch(/plain Hebrew/);
+        expect(r.join()).toMatch(/his exact words/);
+    });
+    it('a bug plan with the symptom passes the shape rules', () => {
+        expect(vetShape({ findings, symptom: { seen: SEEN, quote: BUG }, tasks: [bugTask()] }, { words: BUG, symptom: 'my text stays in the box after sending' })).toEqual([]);
+    });
+    it('an unclear bug must ask one closed question with 2-4 readings', () => {
+        expect(vetShape({ unclear: 'two readings' }, { words: BUG, bug: true }).join()).toMatch(/question.*readings|readings/);
+        expect(vetShape({ unclear: 'x', question: 'מה קורה?', readings: ['רק אחת'] }, { words: BUG, bug: true }).join()).toMatch(/2-4/);
+        expect(vetShape({ unclear: 'x', question: 'מה קורה?', readings: ['ההודעה נשלחת פעמיים', 'הטקסט נשאר בתיבה'] }, { words: BUG, bug: true })).toEqual([]);
+        expect(vetShape({ unclear: 'x' }, { words: WORDS })).toEqual([]); // not a bug: unchanged
+    });
+    it('ambiguous bug words go to "unclear": the idea pauses and Noam gets one closed question with the readings', async () => {
+        const { idea, confirmSymptom } = require('../../modules/factory/intake.js');
+        const store = new Store(path.join(root, 'home'));
+        const unclear = { unclear: 'his words can mean two things', question: 'מה אתה רואה אחרי ששלחת?', readings: ['ההודעה מופיעה פעמיים', 'הטקסט נשאר בתיבה'] };
+        const s = normalize({ version: 1, name: 'p', plan: 'MASTER_PLAN.md', check: { quick: 'true', full: 'true' },
+            planner: { name: 'planner', argv: ['/bin/bash', '-c', `printf %s "$FACTORY_BRIEF_TEXT" > "$FACTORY_PLAN_FILE.prompt"; cat > "$FACTORY_PLAN_FILE" <<'J'\n${JSON.stringify(unclear)}\nJ`] },
+            planJudge: { name: 'judge', argv: ['/bin/bash', '-c', 'touch "$FACTORY_ANSWER.ran"; echo PASS > "$FACTORY_ANSWER"'] } });
+        const id = idea(store, { project: 'p', repo, settings: s, words: BUG, bug: true });
+        await confirmSymptom(store, { project: 'p', repo, settings: s, ideaId: id, symptom: 'something happens after I send', approval: 't', consume: async () => ({ ok: true }) });
+        const r = makePlan(store, { project: 'p', repo, settings: s, ideaId: id, words: BUG });
+        expect(r.result).toBe('unclear');
+        expect(r.readings).toEqual(unclear.readings);
+        const q = store.openQuestions('p').filter(x => x.kind === 'unclear');
+        expect(q).toHaveLength(1);
+        expect(q[0].question).toContain('מה אתה רואה אחרי ששלחת?');
+        expect(q[0].question).toContain('1. ההודעה מופיעה פעמיים');
+        expect(q[0].question).toContain('2. הטקסט נשאר בתיבה');
+        const dir = path.join(store.projectDir('p'), 'plan', id);
+        expect(fs.readFileSync(path.join(dir, 'plan-1.json.prompt'), 'utf8')).toMatch(/more than one way/);
+        expect(fs.existsSync(path.join(dir, 'judge-1.txt.ran'))).toBe(false);
+        store.close();
+    });
+    it('the plan judge is told to FAIL a plan whose fail-first check does not show exactly that symptom', async () => {
+        const { idea, confirmSymptom } = require('../../modules/factory/intake.js');
+        const store = new Store(path.join(root, 'home'));
+        const plan = { findings, symptom: { seen: SEEN, quote: BUG }, tasks: [bugTask()] };
+        const earlier = path.join(root, 'bug-plan.json');
+        fs.writeFileSync(earlier, JSON.stringify(plan));
+        const s = normalize({ version: 1, name: 'p', plan: 'MASTER_PLAN.md', check: { quick: 'true', full: 'true' },
+            planner: { name: 'never', argv: ['/bin/bash', '-c', 'exit 1'] },
+            planJudge: { name: 'judge', argv: ['/bin/bash', '-c', 'printf %s "$FACTORY_BRIEF_TEXT" > "$FACTORY_ANSWER.prompt"; echo PASS > "$FACTORY_ANSWER"'] } });
+        const id = idea(store, { project: 'p', repo, settings: s, words: BUG, bug: true });
+        await confirmSymptom(store, { project: 'p', repo, settings: s, ideaId: id, symptom: 'my text stays in the box after sending', approval: 't', consume: async () => ({ ok: true }) });
+        const r = makePlan(store, { project: 'p', repo, settings: s, ideaId: id, words: BUG, fromPlan: earlier, attempts: 1 });
+        expect(r.result).toBe('planned');
+        const seen = fs.readFileSync(path.join(store.projectDir('p'), 'plan', id, 'judge-1.txt.prompt'), 'utf8');
+        expect(seen).toMatch(/does not show exactly that symptom/);
+        expect(seen).toContain(SEEN);
+        store.close();
+    });
+});

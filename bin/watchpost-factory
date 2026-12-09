@@ -34,11 +34,29 @@ function usage() {
                                  with work contracts
   run DIR [--once] [--release direct|build-manager|none] [--builder B.json] [--checker C.json]
                                  Run the factory on DIR: builders, independent checker, join, release
-  recheck DIR RUN [--why TEXT] [--owner-approved MSG-ID]
-  reopen DIR TASK --why TEXT --owner-approved MSG-ID   A joined task the release refused: one more attempt from the joined line
-                                 Check a saved change again when only the factory's own tester failed (no new build);
-                                 with Noam's approval, also after a failed browser walk (never after a failed check)
-  retry DIR TASK [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same spend and time limits
+  Every way to continue a stopped task takes --approval TOKEN: the one-time token the hub mints from Noam's own tap on
+  its card, bound to that task, action and attempt, used up here. Free text or a message id is never accepted.
+  recheck DIR RUN --approval T [--why TEXT]   Check a saved change again when only the factory side failed (no new build)
+  limit DIR TASK stallMinutes N   One task's own stall limit (the project default stays)
+  limit DIR TASK spendOverDayUsd N --approval T   This task's next build may start over today's cap, up to $N over
+  reopen DIR TASK --why TEXT --approval T   A joined task the release refused: one more attempt from the joined line
+  retry DIR TASK --approval T [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same limits
+  idea DIR "words" --bug          a bug report in the reporter's words: nothing is planned until he confirms the symptom
+  symptom DIR IDEA --symptom TEXT --approval T   the symptom the reporter confirmed he sees (the fix is checked against it)
+  allow-owner DIR --approval T    let the factory work on a repo that names another owner
+  mode PROJECT                    the project's switch on the hub: off, shadow or enforce (unreachable = shadow)
+  shadow-tick                     one shadow pass (the timer runs it): new changes, one private replay, outcomes, lines
+  shadow-report [PROJECT]         streak, the 7 numbers, value this month, queue waits, unregistered work, live (JSON, for the board)
+  ledger record PROJECT SHA --how HOW [--who W] [--req REQ-n] [--lease N]
+                                  record one release in the release ledger (the release scripts call it)
+  ledger live PROJECT             the commit live now (prints it); ledger list [PROJECT]: the ledger (JSON)
+  lease-ok REQ-n N                exit 0 only if the hub says lease N of REQ-n is still valid (asked right before a release)
+  backup [--keep 14]              online copy of the factory's databases (SQLite backup), checked; keeps 14 days
+  restore-drill                   restore the newest backup into a temp folder and check it
+  watch                           one pass: new commits on every branch with no task id go to the hub as unregistered
+                                  work; what is live, if nothing accounts for it, is one line to Noam (shadow-tick runs it)
+  shadow-reconnect PROJECT --approval T | --decline   Noam's answer to a reconnect card
+  drills                          run the 6 failure drills and keep their results
   status [DIR] [--json]          The board numbers and the open questions for Noam
 
   Inbox (any agent, anywhere, hands work in over HTTP; see docs/factory-inbox.md):
@@ -55,6 +73,10 @@ function usage() {
   help                           This text`);
 }
 const option = name => { const i = rest.indexOf(name); if (i < 0) return null; const v = rest[i + 1]; rest.splice(i, 2); return v; };
+if (rest.includes('--owner-approved')) {
+    console.error('--owner-approved is gone: free text or a message id is never an approval. Pass --approval with the one-time token from Noam\'s card.');
+    process.exit(2);
+}
 function project(dir) {
     const { settings: s, problems } = settings.load(dir);
     if (!s || problems.length) throw new Error(`settings file not usable: ${problems.join(' ')}`);
@@ -155,12 +177,22 @@ async function main() {
     case 'recheck': {
         const home = option('--home');
         const why = option('--why') || '';
-        const ownerApproved = option('--owner-approved') || '';
+        const approval = option('--approval') || '';
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, ownerApproved }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').recheck(store, { project: s.name, repo: dir, settings: s, run: rest[1], why, approval }))); return 0; }
+        finally { store.close(); }
+    }
+    case 'limit': {
+        const home = option('--home');
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(home);
+        const approval = option('--approval') || '';
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').setTaskLimit(store, { project: s.name, task: rest[1], key: rest[2], value: rest[3], approval }))); return 0; }
         finally { store.close(); }
     }
     case 'reopen': {
@@ -169,18 +201,103 @@ async function main() {
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').reopen(store, { project: s.name, repo: dir, settings: s, task: rest[1], why: option('--why') || '', ownerApproved: option('--owner-approved') || '' }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').reopen(store, { project: s.name, repo: dir, settings: s, task: rest[1], why: option('--why') || '', approval: option('--approval') || '' }))); return 0; }
         finally { store.close(); }
     }
     case 'retry': {
         const home = option('--home');
         const note = option('--note') || '';
+        const approval = option('--approval') || '';
         const dir = path.resolve(rest[0] || '.');
         const s = project(dir);
         const { Store } = require('../modules/factory/store');
         const store = new Store(home);
-        try { console.log(JSON.stringify(require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note }))); return 0; }
+        try { console.log(JSON.stringify(await require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note, approval }))); return 0; }
         finally { store.close(); }
+    }
+    case 'mode': {
+        console.log(JSON.stringify(await require('../modules/factory/mode').readMode(rest[0] || ''))); return 0;
+    }
+    case 'shadow-tick': case 'shadow-report': case 'shadow-reconnect': case 'drills': case 'watch': {
+        const { Store } = require('../modules/factory/store');
+        const shadow = require('../modules/factory/shadow');
+        const home = option('--home');
+        if (cmd === 'shadow-tick' && !process.env.FACTORY_SHADOW_LOCKED) {
+            // First the watch pass (unregistered work, what is live) under its own lock: quick, and never held up by a
+            // long replay. Then one replay pass at a time on the machine, under the shadow lock (skipped when held).
+            const st = new Store(home); const lock = path.join(st.home, 'shadow.lock'); const wlock = path.join(st.home, 'watch.lock'); st.close();
+            // (The watch pass has its own 10-minute timer; it runs here too only when asked: FACTORY_WATCH_IN_TICK=1.)
+            if (process.env.FACTORY_WATCH_IN_TICK === '1') {
+                const w = require('child_process').spawnSync('flock', ['-n', wlock, process.execPath, __filename, 'watch', ...(home ? ['--home', home] : [])],
+                    { stdio: 'inherit', env: { ...process.env, FACTORY_SHADOW_LOCKED: '1' } });
+                if (w.status === 1) console.log('another watch pass is running');
+            }
+            const r = require('child_process').spawnSync('flock', ['-n', lock, process.execPath, __filename, cmd, ...(home ? ['--home', home] : [])],
+                { stdio: 'inherit', env: { ...process.env, FACTORY_SHADOW_LOCKED: '1' } });
+            if (r.status === 1) console.log('another shadow pass is running');
+            return r.status === 1 ? 0 : r.status;
+        }
+        const store = new Store(home);
+        try {
+            if (cmd === 'shadow-tick') console.log(JSON.stringify(await shadow.tick(store, { held: true, drills: true })));
+            else if (cmd === 'watch') console.log(JSON.stringify(await shadow.watchPass(store)));
+            else if (cmd === 'shadow-report') {
+                const names = rest[0] ? [rest[0]] : Object.keys(shadow.config(store).projects);
+                console.log(JSON.stringify(Object.fromEntries(names.map(n => [n, shadow.report(store, n)])), null, 2));
+            } else if (cmd === 'shadow-reconnect') console.log(JSON.stringify(await shadow.answerReconnect(store, rest[0] || '', { token: option('--approval') || '', decline: flag('--decline') })));
+            else console.log(JSON.stringify(shadow.runDrills(store)));
+            return 0;
+        } finally { store.close(); }
+    }
+    case 'ledger': {
+        const { Store } = require('../modules/factory/store');
+        const ledger = require('../modules/factory/ledger');
+        const store = new Store(option('--home'));
+        try {
+            const [sub, proj, sha] = rest;
+            if (sub === 'record') {
+                const r = ledger.record(store, { project: proj, sha, how: option('--how') || '', who: option('--who') || '', req: option('--req') || '',
+                    lease: option('--lease') ? Number(option('--lease')) : null, source: 'recorded by the release' });
+                console.log(JSON.stringify(r)); return 0;
+            }
+            const cfg = require('../modules/factory/shadow').config(store).projects;
+            if (sub === 'live') {
+                if (!cfg[proj]) { console.error(`no live settings for ${proj} (shadow.json)`); return 2; }
+                const r = require('../modules/factory/watch').liveSha(cfg[proj]);
+                if (!r.sha) { console.error(r.why); return 1; }
+                console.log(r.sha); return 0;
+            }
+            if (sub === 'list') {
+                for (const [n, p] of Object.entries(cfg)) if (!proj || n === proj) ledger.sync(store, n, p);
+                ledger.ensure(store);
+                console.log(JSON.stringify(store.db.prepare(`SELECT project,sha,who,at,how,req,lease FROM release_ledger ${proj ? 'WHERE project=?' : ''} ORDER BY at`).all(...(proj ? [proj] : [])), null, 2));
+                return 0;
+            }
+            console.error('ledger record | live | list'); return 2;
+        } finally { store.close(); }
+    }
+    case 'lease-ok': {
+        const r = await require('../modules/factory/lease').checkLease(rest[0], rest[1]);
+        console.log(r.why);
+        return r.ok ? 0 : 1;
+    }
+    case 'backup': case 'restore-drill': {
+        const backup = require('../modules/factory/backup');
+        const r = cmd === 'backup' ? await backup.backup({ home: option('--home') || undefined, keepDays: Number(option('--keep')) || 14 }) : await backup.restoreDrill({ home: option('--home') || undefined });
+        console.log(JSON.stringify(r));
+        return r.ok ? 0 : 1;
+    }
+    case 'symptom': case 'allow-owner': {
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(option('--home'));
+        try {
+            const r = cmd === 'symptom'
+                ? await require('../modules/factory/intake').confirmSymptom(store, { project: s.name, repo: dir, settings: s, ideaId: rest[1], symptom: option('--symptom') || '', approval: option('--approval') || '' })
+                : await require('../modules/factory/guard').allowOwner(store, { project: s.name, repo: dir, approval: option('--approval') || '' });
+            console.log(JSON.stringify(r)); return 0;
+        } finally { store.close(); }
     }
     case 'idea': case 'plan': case 'run': case 'status': {
         const fs = require('fs');
@@ -205,7 +322,7 @@ async function main() {
             gate.requireManualReview({ repo: dir, settings: s });
             if (cmd === 'idea') {
                 const ledger = option('--ledger') || '';
-                console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger }));
+                console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger, bug: flag('--bug') }));
                 return 0;
             }
             if (cmd === 'plan') {

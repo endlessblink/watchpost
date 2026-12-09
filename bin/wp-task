@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+'use strict';
+// wp-task — the only way agents write project tasks to Watchpost. Never blocks: see lib/task-sync.js.
+//
+//   wp-task add    --project <repo path> --key <stable-key> --title "<≤80 chars>" [--status in-progress] [--priority High|Medium|Low] [--lane x] [--type TASK|BUG|FEATURE] [--why "..."]
+//   wp-task status --project <repo path> --key <stable-key> --to todo|in-progress|review|paused|blocked|done
+//   wp-task flush     [--deadline <sec>]      send anything waiting in the queue
+//   wp-task reconcile [--flag-project <path>] daily drift check; writes a report and flags drift on the board
+//   wp-task queue                              show what is waiting or was refused
+//
+// Exit codes: 0 = sent or safely queued, 2 = bad arguments (fix the call), 1 = reconcile found drift.
+
+const path = require('path');
+const sync = require('../lib/task-sync');
+
+function parseArgs(argv) {
+    const out = { _: [] };
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a.startsWith('--')) {
+            const k = a.slice(2);
+            const next = argv[i + 1];
+            if (next === undefined || next.startsWith('--')) out[k] = true;
+            else { out[k] = next; i++; }
+        } else out._.push(a);
+    }
+    return out;
+}
+
+function projectPath(p) {
+    if (!p || p === true) return null;
+    return path.resolve(String(p));
+}
+
+async function main() {
+    const args = parseArgs(process.argv.slice(2));
+    const cmd = args._[0];
+    const cfg = sync.config();
+    const quiet = !!args.quiet;
+    const say = m => { if (!quiet) console.log(m); };
+    const deadlineMs = Math.max(500, Number(args.deadline || 4) * 1000);
+
+    if (cmd === 'add' || cmd === 'status') {
+        const op = cmd === 'add'
+            ? { kind: 'add', project: projectPath(args.project), key: args.key, title: args.title, status: args.status,
+                priority: args.priority, lane: args.lane, type: args.type, why: args.why }
+            : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to };
+        for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
+        let r;
+        try {
+            r = await sync.submit(cfg, op, { deadlineMs });
+        } catch (e) {
+            if (e instanceof sync.PermanentError) { console.error(`wp-task: ${e.message}`); return 2; }
+            throw e;
+        }
+        if (r.refused) {
+            const why = (sync.deadFiles(cfg).map(f => { try { return JSON.parse(require('fs').readFileSync(path.join(cfg.deadDir, f), 'utf8')); } catch { return {}; } })
+                .filter(x => x.key === op.key).pop() || {}).error || 'unknown reason';
+            console.error(`wp-task: refused (${why}). Kept in the dead-letter folder; the daily check flags it.`);
+            return 0;
+        }
+        if (r.result) say(`wp-task: ${cmd === 'add' ? (r.result.existed ? 'already there' : 'added') : 'updated'} ${r.result.id} (${op.key})`);
+        else say(`wp-task: queued, will be sent automatically (${r.error || (r.busy ? 'another sync is running' : 'waiting behind earlier changes')})`);
+        return 0;
+    }
+    if (cmd === 'flush') {
+        const r = await sync.flush(cfg, { deadlineMs });
+        say(`wp-task: sent ${r.sent}, refused ${r.dead}, waiting ${r.pending}${r.error ? ` (${r.error})` : ''}`);
+        return 0;
+    }
+    if (cmd === 'reconcile') {
+        const r = await sync.reconcile(cfg, { flagProject: projectPath(args['flag-project']) });
+        say(r.report);
+        return r.issues.length ? 1 : 0;
+    }
+    if (cmd === 'queue') {
+        say(`waiting: ${sync.queueFiles(cfg).join(', ') || 'none'}\nrefused: ${sync.deadFiles(cfg).join(', ') || 'none'}\nfolder: ${cfg.home}`);
+        return 0;
+    }
+    console.error('usage: wp-task add|status|flush|reconcile|queue  (see the header of this file)');
+    return 2;
+}
+
+main().then(code => process.exit(code), e => {
+    // Unexpected bug: log it, never break the caller's work.
+    try { require('fs').appendFileSync(require('path').join(sync.config().home, 'log.jsonl'), JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: `crash: ${e && e.stack}` }) + '\n'); } catch { /* ignore */ }
+    console.error(`wp-task: internal error logged (${e && e.message})`);
+    process.exit(0);
+});

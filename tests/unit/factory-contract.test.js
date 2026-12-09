@@ -54,6 +54,21 @@ describe('work contract', () => {
         expect(contract.runDone(store, c, copy).every(r => r.ok)).toBe(true);
     });
 
+    it('a hidden check the project refused beside its own release waits for it and runs again; a real failure stays (8.12.2026)', () => {
+        const busy = path.join(root, 'running'); fs.writeFileSync(busy, 'x');
+        const c = contract.createContract(store, { project: 'demo', repo, settings, task: 'TASK-5', base: 'HEAD',
+            done: [{ name: 'busy then fine', run: 'bash hidden/busy.sh' }, { name: 'real', run: 'bash hidden/real.sh' }],
+            hidden: [{ path: 'hidden/busy.sh', content: `if [ ! -e seen ]; then touch seen; (sleep 1; rm -f "${busy}") & echo "REFUSED: the release of abc1234 runs since 21:14:28; nothing heavy beside it (wait for ${busy} to go)"; exit 1; fi; exit 0\n` },
+                { path: 'hidden/real.sh', content: 'echo nope; exit 1\n' }] });
+        const copy = path.join(root, 'copy5'); execFileSync('git', ['clone', '-q', repo, copy]);
+        process.env.FACTORY_BUSY_POLL_SECONDS = '0.2';
+        try {
+            const [b, r] = contract.runDone(store, c, copy);
+            expect(b.ok).toBe(true);
+            expect(r.ok).toBe(false);
+        } finally { delete process.env.FACTORY_BUSY_POLL_SECONDS; }
+    });
+
     it('deleting, editing or adding a protected file is named', () => {
         const c = make();
         fs.rmSync(path.join(repo, 'tests/app.test.js'));

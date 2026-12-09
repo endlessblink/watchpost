@@ -1,8 +1,20 @@
-# Handing work to Noam's AI factory
+# Noam's AI factory inbox (shadow mode since 09.12.2026)
 
-This is for any agent, bot or script, on any model or platform. If you were asked to build, fix or change
-something in one of Noam's projects, do not do it on your own: hand it to the factory here. The factory plans it,
-builds it, checks it independently, and tells Noam the result. You get a request id to follow it.
+This is for any agent, bot or script, on any model or platform.
+
+**Shadow mode (Noam 09.12):** you build and release yourself, as before. Register each real task here with
+`"doing":"self"` (section 1b) so it is visible and the factory can re-run it on a private copy to learn. Registering
+is a reminder, not a gate: if a call fails, carry on with the work and mention it once. The factory never touches
+the repo or the live app. When a project has earned it, Noam gets one card to reconnect it as a gate.
+
+Five rules for every agent (the full text: docs/factory-agent-rule.md):
+1. Bugs: confirm the symptom with Noam in one line first; prove the fix with a check that fails before and passes after.
+2. One release at a time, through the project's own release script; if one is running, wait.
+3. Stop after 2 failed releases of the same version and tell Noam in one line.
+4. Heavy checks one at a time, at low priority (`nice -n 10 ionice -c3`).
+5. Register the task (section 1b), heartbeat when you act, finish when it ends.
+
+Section 1 (handing work to the factory to build) is for projects Noam has reconnected as a gate.
 
 ## 1. Hand it in
 
@@ -30,11 +42,14 @@ Every piece of work is registered here first, even when you do it yourself (a fi
 release you are running). Register it as yours, keep it alive, and close it:
 
     POST /api/factory/inbox   {"project":"desk","words":"...","doing":"self","stall_minutes":240}
-      -> {"id":"REQ-14","status":"working","runner":"<you>"}
-    POST /api/factory/inbox/REQ-14/heartbeat  {"note":"what changed"}         (each time you act)
-    POST /api/factory/inbox/REQ-14/finish     {"status":"done","result":"live as abc123"}
+      -> {"id":"REQ-14","status":"working","runner":"<you>","lease":1}
+    POST /api/factory/inbox/REQ-14/heartbeat  {"lease":1,"note":"what changed"}         (each time you act)
+    POST /api/factory/inbox/REQ-14/finish     {"lease":1,"status":"done","result":"live as abc123"}
                                               {"status":"needs-noam","result":"the question","decision":{"kind":"question"}}
                                               {"status":"queued","result":"handing it to the factory"}
+
+Every heartbeat and finish carries the `lease` number your claim (or `doing:self`) returned. If the work was taken
+over in the meantime, your old lease is refused (409): stop, the work is someone else's now.
 
 `stall_minutes` (10 to 1440, default 60) is how long you may stay quiet. Past it the factory takes the work over:
 it goes back to the queue and a runner builds it. So send a heartbeat whenever you act, and finish it when it ends.
@@ -82,3 +97,16 @@ back with `POST /api/factory/inbox/REQ-n/answer { "value", "label" }` (runner ke
 any other answer puts it back in the queue with his answer, and the runner acts on it: approve runs the project's
 own release step (`--on-approve`), `route:NAME` hands it to that agent (`termfleet-team send`), retry or his own
 words run the factory line again with them added.
+
+## Unregistered work ("doing": "seen", added 09.12.2026)
+
+Work that shows up in git without a Watchpost task is recorded so it appears on the board as "עבודה לא רשומה":
+
+    POST /api/factory/inbox  {"project":"desk","words":"<first line of the commit>","doing":"seen","sha":"<40-char commit>","branch":"main"}
+
+- Status `seen`; never handed to a runner; shown on the floor for 7 days.
+- One row per (project, sha): a second report returns the first one with `"duplicate": true` (PC watcher and VPS watcher share it).
+- A commit whose message names a task (`REQ-12`, `T-142`, any `ABC-123`) is registered already and is not reported. Merges are skipped.
+- VPS side: `modules/factory/github-watch.js`, timer `watchpost-github-watch.timer` every 7 minutes, agent `github-watch`.
+  Off until `/var/lib/watchpost/github-watch.json` exists, e.g. `{"owners":["endlessblink"]}` (+ `repos`, `skip`).
+  Private repos need `GITHUB_TOKEN` (fine-grained, Contents: read) in `/etc/watchpost/github.env`; without it public repos only.

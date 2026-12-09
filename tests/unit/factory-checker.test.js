@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -182,5 +182,80 @@ describe('independent checker', () => {
         expect(q.safety).toBe(1);
         store.answer(q.id, 'yes');
         expect(checker.join(id)).toMatch(/^[0-9a-f]{40}$/);
+    });
+});
+
+describe('the check copy keeps the real history (8.12.2026)', () => {
+    it('is at the commit, holds only committed files, keeps each file\'s real commit date, and has no way back', () => {
+        const { freshCopy } = require('../../modules/factory/checker.js');
+        const top = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-copy-'));
+        const src = path.join(top, 'src'); fs.mkdirSync(src);
+        const g = (env, ...a) => execFileSync('git', a, { cwd: src, encoding: 'utf8', env: { ...process.env, ...env } }).trim();
+        g({}, 'init', '-q');
+        fs.writeFileSync(path.join(src, 'old.json'), '1');
+        g({}, 'add', '-A');
+        g({ GIT_COMMITTER_DATE: '2026-11-27T10:00:00Z', GIT_AUTHOR_DATE: '2026-11-27T10:00:00Z' }, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'old');
+        fs.writeFileSync(path.join(src, 'new.json'), '2');
+        g({}, 'add', '-A');
+        g({ GIT_COMMITTER_DATE: '2026-12-08T10:00:00Z', GIT_AUTHOR_DATE: '2026-12-08T10:00:00Z' }, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'new');
+        const sha = g({}, 'rev-parse', 'HEAD');
+        fs.writeFileSync(path.join(src, 'untracked.txt'), 'x');
+        const copy = freshCopy(src, sha, path.join(top, 'copy'));
+        const c = (...a) => execFileSync('git', a, { cwd: copy, encoding: 'utf8' }).trim();
+        expect(c('rev-parse', 'HEAD')).toBe(sha);
+        expect(c('log', '-1', '--format=%cs', '--', 'old.json')).toBe('2026-11-27');
+        expect(c('log', '-1', '--format=%cs', '--', 'new.json')).toBe('2026-12-08');
+        expect(fs.existsSync(path.join(copy, 'untracked.txt'))).toBe(false);
+        expect(c('status', '--porcelain')).toBe('');
+        expect(c('remote')).toBe('');
+        fs.rmSync(top, { recursive: true, force: true });
+    });
+    it('a check that fails only on the factory side is no attempt: checked again as it is; past 2 a day Noam is asked (9.12.2026)', async () => {
+        const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        checker.settings.setup = 'false';
+        for (let n = 1; n <= 2; n++) {
+            expect(checker.check(id).result).toBe('factory-fault');
+            expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('built');
+        }
+        expect(checker.check(id).result).toBe('factory-fault');
+        expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('factory-fault');
+        expect(store.openQuestions('demo').map(q => q.kind)).toEqual(['factory-fault']);
+        expect(store.db.prepare("SELECT COUNT(*) n FROM verdicts WHERE result='rejected'").get().n).toBe(0);
+        // Noam's retry after the factory side is fixed checks the same change again, not a new build
+        checker.settings.setup = '';
+        const r = await require('../../modules/factory/intake.js').retry(store, { project: 'demo', repo, settings, task: 'TASK-1', approval: 't', consume: async () => ({ ok: true }) });
+        expect(r.recheck).toBe(id);
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+    });
+    it('heavy checks run at low priority under the project lock; a join that changed nothing is not checked twice (9.12.2026)', () => {
+        const count = path.join(root, 'full-runs');
+        const runs = () => fs.readFileSync(count, 'utf8').trim().split('\n').length;
+        checker.settings.check.full = `test "$(nice)" -ge 10 && echo x >> ${count} && bash tests/check.sh`;
+        const a = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        const b = built('TASK-2', { 'src/TASK-2.txt': 'TASK-2 works' });
+        expect(checker.check(a)).toEqual({ result: 'passed', reasons: [] });
+        expect(checker.check(b)).toEqual({ result: 'passed', reasons: [] });
+        expect(runs()).toBe(2);
+        checker.join(a); // the main line had not moved: the joined files are exactly the checked ones
+        expect(runs()).toBe(2);
+        checker.join(b); // on top of TASK-1: checked again
+        expect(runs()).toBe(3);
+    });
+
+    it('a check that finds the project busy the whole wait did not run: the factory\'s side, never the change\'s (9.12.2026)', async () => {
+        checker.settings.check.lockWaitMinutes = 0.02;
+        const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
+        const hold = spawn('flock', [path.join(store.home, 'heavy.lock'), 'sleep', '30'], { detached: true, stdio: 'ignore' });
+        await new Promise(r => setTimeout(r, 300));
+        try {
+            expect(checker.check(id)).toMatchObject({ result: 'factory-fault', reasons: [expect.stringMatching(/^checks not run: the project was busy/)] });
+            expect(store.db.prepare('SELECT status FROM runs WHERE id=?').get(id).status).toBe('built');
+        } finally { process.kill(-hold.pid, 'SIGKILL'); }
+        // the project's own lock (check.lock) says busy with exit 75
+        checker.settings.check.lock = ['bash', '-c', 'exit 75', '_'];
+        expect(checker.check(id).result).toBe('factory-fault');
+        checker.settings.check.lock = ['env'];
+        expect(checker.check(id)).toEqual({ result: 'passed', reasons: [] });
+        expect(store.db.prepare("SELECT COUNT(*) n FROM verdicts WHERE result='rejected'").get().n).toBe(0);
     });
 });

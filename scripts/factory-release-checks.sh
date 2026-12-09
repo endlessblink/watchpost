@@ -20,6 +20,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$SCRIPT" ] || { echo "no release script at $SCRIPT" >&2; exit 2; }
+# A busy machine runs at most 2 checks at once (9.12.2026: factory checks and a release at once starved the machine).
+LOAD="${FACTORY_LOAD:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)}"
+if awk -v l="$LOAD" -v n="$(nproc 2>/dev/null || echo 1)" 'BEGIN { exit !(l > n / 2) }' && (( JOBS > 2 )); then
+  echo "the machine is busy (load $LOAD): 2 checks at a time instead of $JOBS"; JOBS=2
+fi
 ROOT="$(pwd)"
 PY="${FACTORY_PY:-$ROOT/.venv/bin/python}"
 [ -x "$PY" ] || PY="$(command -v python3)"

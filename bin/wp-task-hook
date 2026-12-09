@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Non-blocking hook entry for wp-task. Always returns at once with exit 0; the work runs detached
+# with a hard time limit, so a slow or missing Watchpost can never stall a session or a commit.
+#
+#   wp-task-hook flush                 send anything waiting in the queue (Claude Code SessionStart / Stop)
+#   wp-task-hook commit <repo>         read "Task: <key> <status>" lines from the last commit message (git post-commit)
+#
+# Example commit message line:   Task: coach-bug-audit done
+set -u
+DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+CLI="$DIR/wp-task"
+LOG="${WP_TASK_HOME:-$HOME/.local/state/wp-task}/hook.log"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+[ -t 0 ] || timeout 1 cat >/dev/null 2>&1 || true   # drain hook JSON on stdin (never waits on a terminal)
+
+run_detached() {
+  ( timeout 20 "$@" >>"$LOG" 2>&1 || echo "$(date -Is) hook step failed or timed out: $*" >>"$LOG" ) </dev/null >/dev/null 2>&1 &
+  disown 2>/dev/null || true
+}
+
+case "${1:-}" in
+  flush)
+    run_detached node "$CLI" flush --quiet --deadline 10
+    ;;
+  commit)
+    repo="${2:-$PWD}"
+    msg="$(git -C "$repo" log -1 --format=%B 2>/dev/null || true)"
+    while IFS= read -r line; do
+      if [[ "$line" =~ ^Task:[[:space:]]*([a-z0-9][a-z0-9._-]+)[[:space:]]+(todo|in-progress|review|paused|blocked|done)[[:space:]]*$ ]]; then
+        run_detached node "$CLI" status --project "$repo" --key "${BASH_REMATCH[1]}" --to "${BASH_REMATCH[2]}" --deadline 10
+      fi
+    done <<<"$msg"
+    ;;
+esac
+exit 0

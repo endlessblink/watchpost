@@ -8,18 +8,33 @@ the same way alone; the Desk's own runner stops at the first failure, which hid 
 usage: factory-release-checks-run.py QUEUE LOGS JOBS"""
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+# The Desk refuses heavy checks while one of its own releases runs ("REFUSED: the release of X runs since T; nothing heavy
+# beside it (wait for FILE to go)"). That says nothing about the change: wait for FILE to go and run the check again.
+# (8.12.2026: a release started by another session mid-check refused four checks of attempt 6.)
+BUSY = re.compile(r"REFUSED: the release of \S+ runs since .*\(wait for (\S+) to go\)")
+BUSY_WAIT_SECONDS = int(os.environ.get("FACTORY_BUSY_WAIT_SECONDS", str(3 * 3600)))
+
+
 def run(entry, logs, suffix=""):
     log = logs / f"factory-{entry['name']}{suffix}.log"
-    with log.open("wb") as out:
-        rc = subprocess.call(entry["cmd"], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             start_new_session=True, preexec_fn=lambda: os.nice(10))
-    return entry, rc, log
+    deadline = time.monotonic() + BUSY_WAIT_SECONDS
+    while True:
+        with log.open("wb") as out:
+            rc = subprocess.call(entry["cmd"], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True, preexec_fn=lambda: os.nice(10))
+        busy = BUSY.search(log.read_text(errors="replace")) if rc else None
+        if not busy or time.monotonic() > deadline:
+            return entry, rc, log
+        while Path(busy.group(1)).exists() and time.monotonic() < deadline:
+            time.sleep(float(os.environ.get("FACTORY_BUSY_POLL_SECONDS", "20")))
 
 
 def tail(log, n=5):

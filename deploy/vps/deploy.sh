@@ -6,6 +6,8 @@
 set -euo pipefail
 ROOT=/opt/watchpost; REPO=https://github.com/endlessblink/watchpost.git
 mkdir -p "$ROOT/releases" /var/lib/watchpost/factory /etc/watchpost
+# One deploy at a time (agent rule 2); a second one waits up to 10 minutes, then gives up.
+exec 9>"$ROOT/.deploy.lock"; flock -w 600 9 || { echo "another deploy is running; not starting a second one"; exit 1; }
 chown -R endlessblink:endlessblink /var/lib/watchpost; chmod 700 /var/lib/watchpost /var/lib/watchpost/factory /etc/watchpost
 
 # The hub runs on its own Node 24 (LTS) in /opt/watchpost/node; the system Node (20, past support) is left alone.
@@ -32,30 +34,36 @@ fi
 
 REF=${1:?usage: deploy.sh REF | --rollback}
 tmp=$(mktemp -d "$ROOT/releases/.new-XXXX")
-git clone -q --depth 1 --branch "$REF" "$REPO" "$tmp"
+# REF may be a branch or a commit: fetch it by name, then check it out.
+git -C "$tmp" init -q && git -C "$tmp" remote add origin "$REPO" && git -C "$tmp" fetch -q --depth 1 origin "$REF" && git -C "$tmp" checkout -q FETCH_HEAD
 sha=$(git -C "$tmp" rev-parse --short=12 HEAD); dir="$ROOT/releases/$sha"
+# Stop after 2 failed deploys of the same version (agent rule 3): a third needs Noam.
+fails="$ROOT/.failed-$sha"; if [ "$(cat "$fails" 2>/dev/null || echo 0)" -ge 2 ]; then rm -rf "$tmp"; echo "$sha failed twice already; not trying a third time (tell Noam; rm $fails to allow it)"; exit 1; fi
+failed() { echo $(( $(cat "$fails" 2>/dev/null || echo 0) + 1 )) > "$fails"; }
 if [ -d "$dir" ]; then rm -rf "$tmp"; else mv "$tmp" "$dir"; fi
 chmod 755 "$dir"   # mktemp made it 700; the hub runs as endlessblink and must read it
 cd "$dir"
 npm ci --no-audit --no-fund --silent
 chmod -R a+rX "$dir"
 # The inbox's own tests must pass on this machine before it goes live.
-node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/unit/board-door.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
-  || { echo "inbox or board-door tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
-install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer /etc/systemd/system/
+node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/unit/board-door.test.js tests/unit/factory-approvals.test.js tests/unit/factory-modes.test.js tests/unit/factory-floor.test.js tests/unit/factory-github-watch.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
+  || { failed; echo "inbox or board-door tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
+install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer deploy/vps/watchpost-github-watch.service deploy/vps/watchpost-github-watch.timer /etc/systemd/system/
 chmod +x deploy/vps/*.sh
 systemctl daemon-reload
 prev=""; [ -L "$ROOT/current" ] && prev=$(readlink -f "$ROOT/current")   # empty on a first install
 switch_to "$dir"
 systemctl enable -q watchpost-hub watchpost-hub-check.timer watchpost-hub-backup.timer
 systemctl start watchpost-hub-check.timer watchpost-hub-backup.timer
+# The GitHub watcher runs only once its config exists (Noam turns it on; the unit checks the file again each run).
+[ -f /var/lib/watchpost/github-watch.json ] && systemctl enable -q --now watchpost-github-watch.timer
 if healthy; then
   [ -n "$prev" ] && [ "$prev" != "$dir" ] && echo "$prev" > "$ROOT/previous"
   for old in $(ls -1dt "$ROOT"/releases/*/ | tail -n +6); do   # keep the 5 newest releases, never live or previous
     old=${old%/}; [ "$old" = "$dir" ] || [ "$old" = "$(cat "$ROOT/previous" 2>/dev/null)" ] || rm -rf "$old"; done
-  echo "live: $sha"
+  rm -f "$fails"; echo "live: $sha"
 else
-  echo "new release $sha is not healthy"; journalctl -u watchpost-hub -n 30 --no-pager || true
+  failed; echo "new release $sha is not healthy"; journalctl -u watchpost-hub -n 30 --no-pager || true
   if [ -n "$prev" ]; then switch_to "$prev"; echo "went back to $prev"; fi
   exit 1
 fi

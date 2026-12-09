@@ -152,3 +152,68 @@ So the fix most likely makes this check unstable. The likely cause is a line the
 - That attempt should get this failing check as its lesson.
 - Then release again through the same path.
 - TASK-3 has used $2.13 of its $5 cap.
+
+## Release checks inside the factory, then attempt 5: stalled, nothing released (2026-12-08 18:45–19:45 Israel time)
+
+**Closing the gap. Factory code is pushed to watchpost main, up to cf8aece; the Desk settings are `f81f8c3` on the pilot branch.**
+- The Desk's full check in the factory is now its whole release list: every `check` line of `scripts/release.sh`, 109 runs, run inside the built copy with a throwaway logs folder and the Desk's own guard that his folders are unchanged.
+  - The ring check runs 3 times, alone, after the others, and all 3 runs must pass.
+  - Any other failed check gets one lone rerun before it counts.
+  - The one check that needs the live install ("store", the trial of his store's move) is left to the release itself.
+- Why it works this way: on unchanged live code, the ring check and the calm-return check timed out among four parallel jobs. In that setting, a failure said nothing about the change.
+- With these rules, live code `acc0d5a` passed all 109 runs. One check, "share", needed its lone rerun.
+- On the old attempt-4 fix, the runner also failed the ring check, and once the "keep" check ("the words did not survive a reload after the failed send").
+- `reopen`: a joined task that the release refused opens again only with Noam's approval id, and the refusal becomes the next builder's lesson.
+
+**Attempt 5:**
+- Reopened with the ring-check lesson: no periodic refresh, use a targeted update, keep the keep check passing.
+- The builder (Claude) started at 19:30 and saved nothing and wrote no progress. The factory's 15-minute stall watchdog stopped it at 19:45.
+- No change was made, there is nothing to check, and no cost was recorded: a stopped Claude run does not report one.
+
+**Released: no.** As the coordinator's rule says, a failure stops the work here, with no further attempt. Live is still `releases/acc0d5a`.
+TASK-3 spend recorded so far: $2.13 of the $5 cap (attempt 5 recorded none).
+
+**What a next try would need,** if Noam wants one:
+- a longer stall limit for this task, or a builder that writes its progress note;
+- the same lesson.
+
+## Attempt 6 (8.12.2026, 20:17–20:49 Israel time): rejected at the full check; stopped for good; nothing released
+
+- Factory change first (commit 68aaf22): one task may have its own stall limit (`watchpost-factory limit DIR TASK stallMinutes N`, 1–120; the global default is unchanged). Files the builder edits in its copy now count as progress. The brief names the progress file and says to update it at least every 5 minutes. Factory unit tests: 127 pass; one unrelated failure in the Factory page test comes from other people's uncommitted page edits.
+- TASK-3 stall limit set to 30 minutes, for this task only. One more attempt was approved with the same ring lesson. The builder ran on the subscription.
+- The builder finished in 10 minutes (commit 51ce8bd on `factory/task-3-a6`, only `web/app.js`, +25/−1): a reload while a reply is pending now follows only the last exchange, with no periodic refresh.
+- The full check (the whole Desk release list, the ring check 3 times alone):
+  - **ring check (`regular`) passed 3 of 3**;
+  - `zones` and `talk-stays` failed once among the parallel jobs and passed alone;
+  - **`gate` failed, alone as well**: "this change touches what the model is given on 7 cases (A1 A2 A3 A4 D1 D2 D3): they need a live run on chatgpt/gpt-6.1-sol … The release waits for it."
+- My reading: the change touches only the page script, which the model is never given. The real release run of attempt 4 (on Noam's own home) printed "no case is touched by this change". So the gate's refusal most likely comes from the factory's sandboxed home: a different model or different given text is seen there. It does not come from this fix. It still counts as a failed check. As instructed, I stopped here: no recheck, no further attempt, no live model run.
+- Live Desk is unchanged: `releases/acc0d5a`, `desk.service` active. Logs: `/media/endlessblink/data/.dev-tmp/endlessblink/tmp.OoOf3InPDb`.
+- To release this fix later, two things are needed:
+  - the factory must run the gate against Noam's real model setting (or the gate is run on the release path only, as release.sh already does);
+  - a fresh approval to try again.
+
+## Evening 8.12: gate quirk fixed, checks extended after Noam hit the bug live, attempt 7 passed everything, release blocked by the line it was built on
+
+- **Gate refusal (attempt 6) was a factory copy problem.** The Desk gate picks 12 rotated cases by the git date each recording was last committed. The factory's check copy was a one-commit archive, so every recording looked new and non-measurement cases were picked. Fixed: the check copy is now a local clone with real history (ccc73a4). On the fixed copy the gate says "no case is touched" (reproduced both ways).
+- **Recheck rule** (157aac1): with Noam's approval and a stated factory fix, a full-check refusal may be rechecked; every check runs again.
+- **Another session's Desk release (f25be60) ran 4 times, 21:14–21:39, and refused heavy checks beside it.** The factory now waits it out, both in the release-check runner (cc63028) and in the hidden checks (9b3e1c7). That release never went live: its keep check failed twice and two checks timed out.
+- **Noam, live (19:35Z):** a message stood twice, was answered twice, and earlier sent words were back in the box. The TASK-3 hidden check now also covers four cases:
+  - D: the answer to a send is lost;
+  - E: the same send arrives twice;
+  - F: send is pressed twice;
+  - G: two devices.
+- **Fail-first on attempt 6:** D refills the box; E keeps the message 2 times; G refills the other device's box.
+- **Attempt 7** (3bdb0e4 on f97a30e): every send has its own id, the Desk keeps and answers an id once, the page asks before putting words back, and another device drops sent words. The factory recorded:
+  - the hidden check passed (all cases A–G);
+  - the full Desk release list passed, with the ring check 3 times;
+  - the browser walk failed on the base and passed 3 of 3;
+  - the tester and the judge said yes;
+  - the change was joined as 06d7cfc.
+- **Release refused before anything changed (live stays acc0d5a).** The pilot line forks from 656613f, not from the live acc0d5a: live is on a separate branch with 20 newer commits. Putting the change on live conflicts in web/app.js. Releasing code that the factory never checked on live's line would be wrong, so I stopped.
+- **Prepared, not built:**
+  - the pilot copy is now on `factory/pilot-live` = acc0d5a + the factory settings commits only;
+  - TASK-3 is reopened with the lesson to port attempt 7 onto that line, resolving the web/app.js conflicts, and to run every check again.
+- **Blocker:** today's Desk factory spend is $6.45 by the CLIs' estimate, over the $5 daily cap; TASK-3 total is $3.81 of $5. Attempt 8 needs Noam's OK to go over today's cap, or it can wait for the next day.
+- `release-desk.sh` (84814e0, 143ec4f) releases any joined task as one commit on live, after its hidden checks pass again: `FACTORY_TASK=TASK-3 bash scripts/release-desk.sh <approval id>`.
+- `factory/desk-onboarding`: commit 9c4db12 (settings as on the pilot); `watchpost-factory check` says READY.
+- I did not create `wip/projects-20261208-2114`. It was made at 21:14:22 by the session that released f25be60, and holds 4a4b023 (the projects part).

@@ -107,5 +107,7 @@ describe('release, watch, undo', () => {
         const r = await releaseAndWatch({ store, project: 'demo', repo, settings: s, sha: git('rev-parse', 'HEAD') });
         expect(r.result).toBe('failed');
         expect(r.detail).toMatch(/release step failed \(exit 9\)/);
+        // a stop always leaves a question for the hub (9.12.2026)
+        expect(store.openQuestions('demo').map(q => [q.kind.split(':')[0], q.safety])).toEqual([['release-failed', 1]]);
     });
 });

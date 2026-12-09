@@ -4,6 +4,7 @@
 //
 // On the hub (VPS), as the hub's user, with WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory:
 //   wp-board key add <project>            make (or rotate) the key of one project; printed once, stored only as a hash
+//     [--name <agent>]                    a separate key for one agent on that project (revoked on its own)
 //   wp-board key add-sync                 make the PC's sync key
 //   wp-board key list                     names, projects, dates (never the keys)
 //   wp-board key revoke <name>            the key stops working at once
@@ -120,7 +121,7 @@ async function projectAdd(name) {
 
 async function main() {
     if (cmd === 'key') {
-        if (sub === 'add') { const key = door.addKey(home(), { project: rest[0] || die('which project?') }); console.log(key); return; }
+        if (sub === 'add') { const key = door.addKey(home(), { project: rest[0] || die('which project?'), name: flag('name') }); console.log(key); return; }
         if (sub === 'add-sync') { console.log(door.addKey(home(), { role: 'sync' })); return; }
         if (sub === 'list') { for (const k of door.readKeys(home())) console.log(`${k.name}\t${k.role}\t${k.project || '-'}\t${k.created}`); return; }
         if (sub === 'revoke') { const n = door.removeKey(home(), rest[0] || die('which key name?')); console.log(n ? `revoked ${rest[0]}` : `no key named ${rest[0]}`); return; }

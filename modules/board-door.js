@@ -54,6 +54,8 @@ function addKey(home, { project, role = 'project', name } = {}) {
     const proj = role === 'project' ? normProject(project) : null;
     name = name || (role === 'sync' ? 'pc-sync' : proj);
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(name)) throw new Error('key name: letters, digits, . _ - (up to 48)');
+    const old = readKeys(home).find(k => k.name === name);
+    if (old && (old.role !== role || old.project !== proj)) throw new Error(`a key named "${name}" already exists for ${old.project || 'the PC sync'}; pick another name or revoke it first`);
     const key = `wpb_${crypto.randomBytes(32).toString('base64url')}`;
     const keys = readKeys(home).filter(k => k.name !== name);   // adding again replaces (rotates) that key
     keys.push({ name, role, project: proj, hash: hash(key), created: now() });

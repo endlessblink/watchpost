@@ -13,7 +13,7 @@ const CLI = path.resolve(__dirname, '../../bin/watchpost-factory');
 const HEARTBEAT_MS = 10 * 60 * 1000;
 
 class InboxClient {
-    constructor({ url, key, fetchImpl = fetch }) { Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, fetchImpl }); }
+    constructor({ url, key, fetchImpl = fetch, version = require('./inbox').codeVersion() }) { Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, fetchImpl, version }); }
     async call(method, route, body) {
         const r = await this.fetchImpl(`${this.url}/api/factory/inbox${route}`, {
             method, headers: { Authorization: `Bearer ${this.key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -23,11 +23,11 @@ class InboxClient {
         if (!r.ok) throw new Error(`${method} ${route}: ${r.status} ${data.error || ''}`.trim());
         return data;
     }
-    claim(projects) { return this.call('POST', '/claim', { projects }).then(d => d.request); }
-    heartbeat(id, note, task) { return this.call('POST', `/${id}/heartbeat`, { note, task }); }
-    finish(id, status, result, task, decision) { return this.call('POST', `/${id}/finish`, { status, result, task, ...(decision ? { decision } : {}) }); }
+    claim(projects) { return this.call('POST', '/claim', { projects, version: this.version }).then(d => d.request); }
+    heartbeat(id, note, task, lease) { return this.call('POST', `/${id}/heartbeat`, { note, task, lease }); }
+    finish(id, status, result, task, decision, lease) { return this.call('POST', `/${id}/finish`, { status, result, task, lease, ...(decision ? { decision } : {}) }); }
     waiting() { return this.call('GET', '?status=needs-noam&limit=100').then(d => d.requests || []); }
-    answer(id, value, label) { return this.call('POST', `/${id}/answer`, { value, label }); }
+    answer(id, value, label, card) { return this.call('POST', `/${id}/answer`, { value, label, card }); }
 }
 
 // The phone side: TermFleet's decision cards (termcontrol bridge, localhost only, factory key).
@@ -49,10 +49,14 @@ class TermFleetCards {
 function cardFor(req) {
     const kind = req.decision?.kind || 'question';
     const route = { value: `route:${req.project}`, label: 'העבר לסוכן של הפרויקט' };
-    const options = kind === 'release'
-        ? [{ value: 'approve', label: 'שחרר לאוויר' }, { value: 'reject', label: 'לא עכשיו' }, route]
+    const yesNo = (yes, no) => [{ value: 'approve', label: yes }, { value: 'reject', label: no }];
+    const options = kind === 'release' ? [...yesNo('שחרר לאוויר', 'לא עכשיו'), route]
+        : kind === 'symptom' ? [...yesNo('כן, זה מה שאני רואה', 'לא, זה משהו אחר'), route]
+        : kind === 'owner' ? [...yesNo('כן, שזה יהיה שלו', 'לא'), route]
+        : kind === 'reconnect' ? yesNo('כן, לחבר כשער', 'עוד לא')
+        : kind === 'handed-back' ? [route, { value: 'drop', label: 'בטל' }]
         : [{ value: 'retry', label: 'נסה שוב' }, route, { value: 'drop', label: 'בטל' }];
-    const head = kind === 'release' ? 'מוכן לשחרור' : kind === 'stuck' ? 'נתקע' : 'צריך החלטה';
+    const head = { release: 'מוכן לשחרור', stuck: 'נתקע', symptom: 'זה מה שאתה רואה?', owner: 'מי אחראי?', 'handed-back': 'הוחזר אליך', reconnect: 'לחבר את המפעל כשער?' }[kind] || 'צריך החלטה';
     return {
         id: req.id, title: `${req.project}: ${head} (${req.id})`.slice(0, 80),
         text: `${String(req.words).slice(0, 500)}\n\n${String(req.result).slice(0, 650)}`.slice(0, 1200),
@@ -70,7 +74,7 @@ async function syncDecisions({ client, cards, log = () => {} }) {
             const c = await cards.get(req.id);
             if (c.state === 'answered' && c.answer) {
                 const value = c.answer.value === 'own' ? 'own' : c.answer.value;
-                await client.answer(req.id, value, c.answer.label);
+                await client.answer(req.id, value, c.answer.label, c.id || req.id);
                 answered.push(req.id);
                 log(`${req.id}: Noam answered ${value}`);
             }
@@ -96,6 +100,8 @@ const tail = (s, n = 600) => { s = String(s || '').trim(); return s.length > n ?
 
 // The default work for one request: the whole factory line on the project folder. Returns { status, result, task }.
 async function factoryWork(req, { dir, release = 'none', home, cli = CLI, note = async () => {} }) {
+    // The release step asks the hub right before going live whether this lease still holds (stage 1, 09.12).
+    const releaseEnv = { ...process.env, FACTORY_REQUEST: req.id, FACTORY_LEASE: String(req.lease || '') };
     const idea = await runCli(['idea', dir, req.words, '--ledger', req.id], { cli, home });
     if (idea.code !== 0) return { status: 'failed', result: `could not record the idea: ${tail(idea.out)}` };
     const ideaId = idea.out.trim().split('\n').pop().trim();
@@ -109,7 +115,7 @@ async function factoryWork(req, { dir, release = 'none', home, cli = CLI, note =
     const tasks = Object.values(plan.ids || {});
     await note(`planned ${tasks.length} task(s): ${tasks.join(', ')}; building`, ideaId);
 
-    const run = await runCli(['run', dir, '--release', release], { cli, home });
+    const run = await runCli(['run', dir, '--release', release], { cli, home, env: releaseEnv });
     const state = ideaState({ dir, home, ideaId, tasks });
     if (state.questions.length) return { status: 'needs-noam', result: state.questions.map(q => q.question).join(' | ').slice(0, 2000), task: ideaId };
     if (state.done) {
@@ -142,7 +148,7 @@ function ideaState({ dir, home, ideaId, tasks }) {
 
 // A request that comes back with Noam's answer: act on the answer instead of starting over.
 //   approve      -> the project's own release command (onApprove[project], run in the project folder, with
-//                   FACTORY_REQUEST and FACTORY_TASK set); none configured = ask again, plainly
+//                   FACTORY_REQUEST, FACTORY_LEASE, FACTORY_TASK and FACTORY_APPROVAL set); none configured = ask again, plainly
 //   route:NAME   -> hand it to that agent in TermFleet (termfleet-team send NAME "...")
 //   retry / own  -> the whole factory line again, with his words added
 async function answerWork(req, opts) {
@@ -157,7 +163,10 @@ async function answerWork(req, opts) {
         const cmd = opts.onApprove?.[req.project];
         if (!cmd) return { status: 'needs-noam', result: 'Approved, but no release step is set for this project on the runner (--on-approve). Nothing released.', task: req.task, decision: { kind: 'question' } };
         await opts.note?.('releasing with Noam\'s approval', req.task);
-        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_TASK: req.task || '' });
+        // FACTORY_APPROVAL names Noam's answer itself (request, who, when, and the card id when TermFleet gave one),
+        // so a release script can record exactly which approval it acted on.
+        const approval = [req.id, a.by || 'noam', a.at || '', a.card || ''].filter(Boolean).join(':');
+        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_LEASE: String(req.lease || ''), FACTORY_TASK: req.task || '', FACTORY_APPROVAL: approval });
         return r.code === 0 ? { status: 'done', result: `released with Noam's approval: ${tail(r.out, 300)}`, task: req.task }
             : { status: 'needs-noam', result: `release failed: ${tail(r.out)}`, task: req.task, decision: { kind: 'stuck' } };
     }
@@ -176,19 +185,19 @@ async function answerWork(req, opts) {
 async function handle(client, req, { projects, releases = {}, onApprove = {}, teamCli, home, work = factoryWork, heartbeatMs = HEARTBEAT_MS, log = () => {} }) {
     const dir = projects[req.project];
     let last = `started on ${req.project}`, task = '';
-    const beat = () => client.heartbeat(req.id, last, task).catch(e => log(`heartbeat ${req.id}: ${e.message}`));
+    const beat = () => client.heartbeat(req.id, last, task, req.lease).catch(e => log(`heartbeat ${req.id}: ${e.message}`));
     const timer = setInterval(beat, heartbeatMs);
     timer.unref?.();
     try {
         await beat();
         const opts = { dir, release: releases[req.project] || 'none', home, onApprove, teamCli, work, note: async (n, t) => { last = n; task = t || task; await beat(); } };
         const out = req.answer ? await answerWork(req, opts) : await work(req, opts);
-        await client.finish(req.id, out.status, out.result, out.task || task, out.decision);
+        await client.finish(req.id, out.status, out.result, out.task || task, out.decision, req.lease);
         log(`${req.id} ${req.project}: ${out.status} — ${out.result}`);
         return out;
     } catch (e) {
         log(`${req.id}: ${e.message}`);
-        await client.finish(req.id, 'failed', `runner error: ${e.message}`, task).catch(() => {});
+        await client.finish(req.id, 'failed', `runner error: ${e.message}`, task, null, req.lease).catch(() => {});
         return { status: 'failed', result: e.message };
     } finally { clearInterval(timer); }
 }

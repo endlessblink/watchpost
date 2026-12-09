@@ -50,18 +50,47 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
     return { ok: r.status === 0, exit: r.status, seconds: Math.round((Date.now() - t0) / 100) / 10, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-200).join('\n'),
         stdout: (r.stdout || '').trim() };
 }
+// Heavy checks (9.12.2026: factory checks and a Desk release ran their full lists at the same time and starved the
+// machine): one at a time on the whole machine under the factory's own lock (Noam: one machine lock and one queue), inside the project's own lock when its settings
+// name one (check.lock: words put before the command, which must exit 75 when the project is busy), at low CPU and disk
+// priority. A lock still held after the wait means the checks did not run: the factory's side (faults.js), never the
+// change's. A check that fails while the machine is overloaded runs once more before it counts.
+const BUSY = 75;
+const have = {};
+const installed = p => (have[p] ??= spawnSync('/bin/bash', ['-c', 'command -v -- "$1"', '_', p]).status === 0);
+function heavyArgv(command, { lockFile, waitSeconds, projectLock = [] }) {
+    const lock = installed('flock') ? ['flock', '-w', String(waitSeconds), '-E', String(BUSY), lockFile] : [];
+    const low = [...(installed('nice') ? ['nice', '-n', '10'] : []), ...(installed('ionice') ? ['ionice', '-c3'] : [])];
+    return [...lock, ...projectLock, ...low, ...toArgv(command)];
+}
+// The machine's heavy slots (Noam 09.12: no single global queue; only heavy checks on the same machine wait for each
+// other). FACTORY_HEAVY_SLOTS (default 1) lock files; a heavy check takes the first free one, else waits on the first.
+// Light steps (plan, judge, small checks) take none.
+function heavyLock(home, slots = Number(process.env.FACTORY_HEAVY_SLOTS) || 1) {
+    if (slots <= 1 || !installed('flock')) return path.join(home, 'heavy.lock');
+    for (let i = 0; i < slots; i++) {
+        const f = path.join(home, i ? `heavy.lock.${i}` : 'heavy.lock');
+        if (spawnSync('flock', ['-n', f, 'true']).status === 0) return f;
+    }
+    return path.join(home, 'heavy.lock');
+}
+const overloaded = () => require('os').loadavg()[0] > require('os').cpus().length;
 // A fresh copy of exactly one saved change, outside the builder's folder.
 function freshCopy(repo, sha, dir) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    const archive = spawnSync('git', ['archive', '--format=tar', sha], { cwd: repo, maxBuffer: 1024 * 1024 * 1024 });
-    if (archive.status !== 0) throw new Error(`cannot copy ${sha}: ${archive.stderr}`);
-    const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
-    if (untar.status !== 0) throw new Error(`cannot unpack ${sha}`);
-    // Some project checks need git (e.g. listing files): a one-commit history of the same content.
-    spawnSync('git', ['init', '-q'], { cwd: dir });
-    spawnSync('git', ['add', '-A'], { cwd: dir });
-    spawnSync('git', ['-c', 'user.name=checker', '-c', 'user.email=checker@factory', 'commit', '-qm', `copy of ${sha}`], { cwd: dir });
+    // A local clone at exactly that commit, with its real history: some project checks read git history (8.12.2026: the Desk
+    // gate picks cases by the date each recording was last committed; a one-commit copy made every recording look new
+    // and the gate refused a change that touched nothing it reads). Only committed files; no remote, so nothing goes back.
+    const clone = spawnSync('git', ['clone', '-q', '--no-checkout', repo, dir], { encoding: 'utf8' });
+    if (clone.status !== 0) throw new Error(`cannot copy ${sha}: ${clone.stderr}`);
+    if (spawnSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: dir }).status !== 0) {
+        const fetch = spawnSync('git', ['fetch', '-q', repo, sha], { cwd: dir, encoding: 'utf8' });
+        if (fetch.status !== 0) throw new Error(`cannot copy ${sha}: ${fetch.stderr}`);
+    }
+    const co = spawnSync('git', ['checkout', '-q', '--detach', sha], { cwd: dir, encoding: 'utf8' });
+    if (co.status !== 0) throw new Error(`cannot check out ${sha}: ${co.stderr}`);
+    spawnSync('git', ['remote', 'remove', 'origin'], { cwd: dir });
     return dir;
 }
 
@@ -76,6 +105,20 @@ class Checker {
     verdict(run, result, reasons) {
         this.db().prepare('INSERT INTO verdicts(run,checker,result,reasons,at) VALUES(?,?,?,?,?)').run(run.id, this.checker.name, result, JSON.stringify(reasons), now());
     }
+    // One heavy command for this project (see heavyArgv). Returns runCommand's result; busy: the locks were not free.
+    heavy(command, cwd, run, minutes) {
+        const waitSeconds = 60 * (this.settings.check?.lockWaitMinutes || 30);
+        const argv = heavyArgv(command, { lockFile: heavyLock(this.store.home), waitSeconds, projectLock: this.settings.check?.lock || [] });
+        const go = () => runCommand(argv, cwd, this.env(run), waitSeconds + 60 * minutes);
+        let r = go();
+        if (r.exit === BUSY) return { ...r, ok: false, busy: true };
+        if (!r.ok && overloaded()) {
+            this.store.event(this.project, run.task, 'check-again', `a check failed while the machine was overloaded (load ${require('os').loadavg()[0].toFixed(1)}); it runs once more`);
+            r = go();
+            if (r.exit === BUSY) return { ...r, ok: false, busy: true };
+        }
+        return r;
+    }
     env(run) {
         return { FACTORY_TASK: run.task, FACTORY_SOURCE_REPO: this.repo, FACTORY_PROJECT: this.project };
     }
@@ -87,14 +130,24 @@ class Checker {
         let contract = loadContract(this.store, this.project, run.task);
         const reasons = [];
         const reject = () => {
+            // Only the factory's own side failed (faults.js): not an attempt. Checked again as it is, or Noam is asked.
+            const faults = require('./faults');
+            if (faults.isFactorySide(reasons)) {
+                const what = reasons.join('; ').slice(0, 2000);
+                const again = faults.recordFault(this.store, { project: this.project, task: run.task, run: run.id, what });
+                this.db().prepare('UPDATE runs SET status=?, error=? WHERE id=?').run(again ? 'built' : 'factory-fault', again ? '' : what, run.id);
+                if (!again) this.plan.setStatus(run.task, 'paused');
+                return { result: 'factory-fault', reasons };
+            }
             this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run(reasons.join('; ').slice(0, 2000), run.id);
             this.verdict(run, 'rejected', reasons);
             this.store.event(this.project, run.task, 'rejected', reasons.join('; '));
-            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck')").get(this.project, run.task).n;
+            const failures = this.db().prepare("SELECT COUNT(*) n FROM runs WHERE project=? AND task=? AND status NOT IN ('building','built','checked','joined','judge-stuck','factory-fault')").get(this.project, run.task).n;
             if (failures >= this.settings.limits.attempts + this.store.retries(this.project, run.task)) {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
             } else this.plan.setStatus(run.task, 'planned');
+            require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
             return { result: 'rejected', reasons };
         };
         const runBase = run.base || contract.base;
@@ -112,9 +165,12 @@ class Checker {
             }
         }
 
-        const copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id)));
+        let copy;
+        try { copy = freshCopy(this.repo, run.head, path.join(this.store.projectDir(this.project), 'check', String(run.id))); }
+        catch (e) { reasons.push(`the check copy could not be made: ${String(e.message).slice(0, 300)}`); return reject(); }
         if (this.settings.setup) {
-            const s = runCommand(this.settings.setup, copy, this.env(run), 600);
+            const s = this.heavy(this.settings.setup, copy, run, 10);
+            if (s.busy) { fs.rmSync(copy, { recursive: true, force: true }); reasons.push('checks not run: the project was busy the whole wait (its lock was held)'); return reject(); }
             if (!s.ok) { reasons.push(`setup failed: ${s.tail.slice(-300)}`); return reject(); }
         }
         for (const r of runDone(this.store, contract, copy, { env: this.env(run) })) {
@@ -125,7 +181,8 @@ class Checker {
         for (const [name, command] of [['quick check', this.settings.check?.quick], ['full check', this.settings.check?.full], ['smoke check', this.settings.smoke]]) {
             if (!command) continue;
             // A project's full check may be its whole release list (8.12.2026 Desk: about 17 minutes): "check.minutes" sets the limit.
-            const r = runCommand(command, copy, this.env(run), 60 * (this.settings.check?.minutes || 30));
+            const r = this.heavy(command, copy, run, this.settings.check?.minutes || 30);
+            if (r.busy) { reasons.push(`checks not run: the project was busy the whole wait (its lock was held) at the ${name}`); break; }
             if (!r.ok) reasons.push(`${name} failed (exit ${r.exit}): ${gist(r.tail)}`);
         }
         // Stage 12, layer 1: every saved outside page must still give its expected records.
@@ -224,11 +281,14 @@ class Checker {
                     return null;
                 }
                 const joined = git(joinDir, 'rev-parse', 'HEAD');
-                if (joined !== run.head) {
-                    // Checked again on top of what joined before.
+                // Checked again on top of what joined before, unless joining changed nothing: the joined files are exactly
+                // the checked change's (the main line had not moved), so a second full run would check the same thing.
+                if (git(joinDir, 'rev-parse', 'HEAD^{tree}') !== git(this.repo, 'rev-parse', `${run.head}^{tree}`)) {
                     const copy = freshCopy(this.repo, joined, path.join(this.store.projectDir(this.project), 'check', `join-${run.id}`));
-                    const again = [this.settings.setup, this.settings.check?.full].filter(Boolean).map(c => runCommand(c, copy, this.env(run), 60 * (this.settings.check?.minutes || 30)));
+                    const again = [this.settings.setup, this.settings.check?.full].filter(Boolean).map(c => this.heavy(c, copy, run, this.settings.check?.minutes || 30));
                     fs.rmSync(copy, { recursive: true, force: true });
+                    // The project was busy: nothing was checked, the change waits checked and joins on a later step.
+                    if (again.some(r => r.busy)) { this.store.event(this.project, run.task, 'join-waits', 'the project was busy; the joined result is checked on a later step'); return null; }
                     if (again.some(r => !r.ok)) {
                         this.db().prepare("UPDATE runs SET status='rejected', error=? WHERE id=?").run('red once joined with newer changes', run.id);
                         this.store.event(this.project, run.task, 'join-red', again.map(r => r.tail).join('\n').slice(-500));
@@ -244,6 +304,7 @@ class Checker {
                 this.store.event(this.project, run.task, 'joined', joined);
                 this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
                 if (!this.settings.release) this.store.event(this.project, run.task, 'finished', joined);
+                require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
                 if (this.onJoined) this.onJoined({ run, sha: joined });
                 return joined;
             } finally {
@@ -261,4 +322,4 @@ class Checker {
     close() { this.plan.close(); }
 }
 
-module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict };
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict, heavyArgv, heavyLock, runCommand, BUSY };

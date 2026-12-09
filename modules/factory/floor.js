@@ -1,7 +1,7 @@
 'use strict';
 // Factory floor feed (views/factory/floor-v1.html reads GET /api/factory/floor). One snapshot of what is really on the
-// floor: the inbox requests (every agent's registered work) plus the factory's own runs. Motion (animation) only for
-// work with a fresh sign of life; nothing is guessed. Unknown request states are left out, never an error.
+// floor: the inbox requests (every agent's registered work) plus the factory's own runs. Every task in the build station
+// moves (Noam 09.12); whether its last sign of life is recent is a separate field (fresh), for labels only. Unknown request states are left out, never an error.
 const path = require('path');
 const { Store } = require('./store');
 const { Inbox } = require('./inbox');
@@ -21,7 +21,8 @@ function stationOf(r, now) {
     const t = Date.parse(r.finished_at || r.heartbeat_at || r.created_at) || 0;
     switch (r.status) {
         case 'queued': return { station: 'inbox', motion: false };
-        case 'working': return { station: 'build', motion: now - (Date.parse(r.heartbeat_at) || 0) <= FRESH_MS };
+        case 'seen': return now - t <= 7 * DAY_MS ? { station: 'unregistered', motion: false } : null;
+        case 'working': return { station: 'build', motion: true, fresh: now - (Date.parse(r.heartbeat_at) || 0) <= FRESH_MS };
         case 'needs-noam': return { station: 'waiting-approval', motion: false };
         case 'failed': return now - t <= DAY_MS ? { station: 'needs-repair', motion: false } : null;
         case 'done': return now - t <= DAY_MS ? { station: 'published', motion: false } : null;
@@ -36,7 +37,8 @@ function floorData(store, { now = Date.now() } = {}) {
     for (const r of requests) {
         const s = stationOf(r, now);
         if (!s || !TASK.test(r.id) || !/^[A-Za-z0-9._-]{1,64}$/.test(r.project)) continue;
-        runs.push({ name: r.project, task: r.id, ...s, title: titleOf(r.words), owner: r.runner || null, note: short(r.note) });
+        runs.push({ name: r.project, task: r.id, ...s, title: titleOf(r.words), owner: r.runner || null, note: short(r.note),
+            ...(r.sha ? { sha: r.sha.slice(0, 9), branch: r.branch, agent: r.agent } : {}) });
     }
     const board = boardData(store, { now });
     for (const p of board.projects) {
