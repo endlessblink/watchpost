@@ -314,9 +314,11 @@ function lowValue(v) {
 // Without a notify command the line waits in shadow_lines for the hub to pick up; it is never dropped.
 function tell(store, kind, project, line, { notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
     ensure(store);
-    const r = store.db.prepare('INSERT OR IGNORE INTO shadow_lines(kind,project,line,at) VALUES(?,?,?,?)').run(kind, project, line, now());
-    if (!r.changes) return false;
-    if (!notify) return false;
+    store.db.prepare('INSERT OR IGNORE INTO shadow_lines(kind,project,line,at) VALUES(?,?,?,?)').run(kind, project, line, now());
+    // Told once; a line not told yet (no notify command then, or it failed) is tried again on the next pass.
+    const row = store.db.prepare('SELECT line, told_at FROM shadow_lines WHERE kind=? AND project=?').get(kind, project);
+    if (row.told_at || !notify) return false;
+    line = row.line;
     const sent = spawnSync('sh', ['-c', notify], { input: line, encoding: 'utf8', timeout: 30000 });
     if (sent.status === 0) store.db.prepare('UPDATE shadow_lines SET told_at=? WHERE kind=? AND project=?').run(now(), kind, project);
     return sent.status === 0;
@@ -325,12 +327,14 @@ function tell(store, kind, project, line, { notify = process.env.WATCHPOST_FACTO
 function dailyLine(store, projects, { day = new Date().toISOString().slice(0, 10), ...opts } = {}) {
     const parts = projects.map(p => {
         const since = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString();
-        const rows = store.db.prepare("SELECT status FROM shadow_tasks WHERE project=? AND finished_at>=?").all(p, since);
+        // The day before, whole: the line goes out on the first pass of each day.
+        const rows = store.db.prepare("SELECT status FROM shadow_tasks WHERE project=? AND finished_at>=? AND finished_at<?").all(p, since, `${day}T00:00:00Z`);
         const all = store.db.prepare("SELECT status, outcome FROM shadow_tasks WHERE project=? AND status IN ('passed','failed') AND outcome IS NOT NULL").all(p);
         const ag = all.length ? `${Math.round(100 * all.filter(r => (r.status === 'passed') === (r.outcome === 'fine')).length / all.length)}%` : 'n/a';
         return `${p} ${rows.filter(r => r.status === 'fault').length} faults, agreement ${ag}`;
     });
-    return tell(store, `daily:${day}`, '', `Factory shadow ${day}: ${parts.join('; ')}.`, opts);
+    const yesterday = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    return tell(store, `daily:${day}`, '', `Factory shadow ${yesterday}: ${parts.join('; ')}.`, opts);
 }
 function weeklyLine(store, projects, { week = isoWeek(new Date()), ...opts } = {}) {
     const parts = projects.map(p => `${p} ${streak(store, p)}/${STREAK_TO_ASK} clean, ${daysAllMet(store, p)}/${DAYS_ALL_MET} days all met`);
