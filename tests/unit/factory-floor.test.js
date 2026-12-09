@@ -14,7 +14,7 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-floor-'
 afterEach(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe('factory floor feed', () => {
-    it('puts every registered request on its station and animates only work with a fresh sign of life', () => {
+    it('puts every registered request on its station and animates every task in build and marks whether its sign of life is fresh', () => {
         let t = Date.parse('2026-12-08T20:00:00Z');
         const inbox = new Inbox(store, { clock: () => t });
         const q = inbox.submit({ agent: 'claude-code', project: 'desk', words: 'Four swipeable screens on the phone. More detail.' });
@@ -30,8 +30,8 @@ describe('factory floor feed', () => {
         expect(f).toMatchObject({ schema: 'factory-floor.v1', at: t });
         const by = Object.fromEntries(f.runs.filter(r => r.task).map(r => [r.task, r]));
         expect(by[q.id]).toMatchObject({ name: 'desk', station: 'inbox', motion: false, title: 'Four swipeable screens on the phone.' });
-        expect(by[w.id]).toMatchObject({ station: 'build', motion: true, note: 'checking' });
-        expect(by[old.id]).toMatchObject({ station: 'build', motion: false });
+        expect(by[w.id]).toMatchObject({ station: 'build', motion: true, fresh: true, note: 'checking' });
+        expect(by[old.id]).toMatchObject({ station: 'build', motion: true, fresh: false });
         expect(by[n.id]).toMatchObject({ station: 'waiting-approval' });
         expect(by[d.id]).toMatchObject({ station: 'published' });
         t += 2 * 86400000;
