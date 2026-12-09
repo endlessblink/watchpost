@@ -505,6 +505,15 @@ mountBuildManagerRoutes(app, buildManager);
 require('./modules/factory/board').mountFactoryRoutes(app);
 // Factory floor (/factory/floor): the illustrated view, fed by the inbox + the factory's own runs.
 require('./modules/factory/floor').mountFloorRoutes(app);
+// TermFleet's Watchpost plugin: today feed, one decisions list, task comments, project tasks, status list.
+require('./modules/termfleet-api').mountTermfleetRoutes(app, {
+    listProjects: () => readProjects().projects,
+    engineForProject: name => {
+        const project = readProjects().projects.find(p => p.name === name);
+        if (!project) return undefined;
+        return getEngineForPlan(planPathForProject(project), project)?.engine || null;
+    },
+});
 // Factory inbox: the one door any agent uses to hand in work (per-agent keys; docs/factory-inbox.md). The watchdog
 // takes work back from runners that went quiet and tells Noam about finished requests ($WATCHPOST_FACTORY_NOTIFY).
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
