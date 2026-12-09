@@ -1,8 +1,20 @@
-# Handing work to Noam's AI factory
+# Noam's AI factory inbox (shadow mode since 09.12.2026)
 
-This is for any agent, bot or script, on any model or platform. If you were asked to build, fix or change
-something in one of Noam's projects, do not do it on your own: hand it to the factory here. The factory plans it,
-builds it, checks it independently, and tells Noam the result. You get a request id to follow it.
+This is for any agent, bot or script, on any model or platform.
+
+**Shadow mode (Noam 09.12):** you build and release yourself, as before. Register each real task here with
+`"doing":"self"` (section 1b) so it is visible and the factory can re-run it on a private copy to learn. Registering
+is a reminder, not a gate: if a call fails, carry on with the work and mention it once. The factory never touches
+the repo or the live app. When a project has earned it, Noam gets one card to reconnect it as a gate.
+
+Five rules for every agent (the full text: docs/factory-agent-rule.md):
+1. Bugs: confirm the symptom with Noam in one line first; prove the fix with a check that fails before and passes after.
+2. One release at a time, through the project's own release script; if one is running, wait.
+3. Stop after 2 failed releases of the same version and tell Noam in one line.
+4. Heavy checks one at a time, at low priority (`nice -n 10 ionice -c3`).
+5. Register the task (section 1b), heartbeat when you act, finish when it ends.
+
+Section 1 (handing work to the factory to build) is for projects Noam has reconnected as a gate.
 
 ## 1. Hand it in
 
