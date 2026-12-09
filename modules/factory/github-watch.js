@@ -4,7 +4,7 @@
 //
 // Config (/var/lib/watchpost/github-watch.json; the watcher is off until this file exists):
 //   { "owners": ["endlessblink"],                 every repo of these accounts (project name = repo name)
-//     "repos": [{ "project": "desk", "repo": "endlessblink/freelance-desk" }],   extra or renamed ones
+//     "repos": [{ "project": "site", "repo": "endlessblink/my-site-repo" }],   extra or renamed ones
 //     "skip": ["endlessblink/some-archive"] }      repos to leave out
 // Token (optional, /etc/watchpost/github.env GITHUB_TOKEN=...): a fine-grained token with Contents: read.
 // Without it only public repos are seen, at GitHub's 60 calls an hour.
