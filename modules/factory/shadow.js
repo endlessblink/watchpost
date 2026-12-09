@@ -375,7 +375,7 @@ async function answerReconnect(store, project, { token, decline = false, modeImp
 
 // One pass, run by the timer: look for new changes, replay at most one, learn outcomes, snapshots, lines, cards.
 // held: the caller holds shadow.lock for the whole pass (the CLI runs itself under flock), so one replay at a time.
-async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new Date().toISOString().slice(0, 10), notify, held = false, drills = false } = {}) {
+async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new Date().toISOString().slice(0, 10), notify, held = false, drills = false, loadLimit } = {}) {
     ensure(store);
     const cfg = config(store);
     const names = Object.keys(cfg.projects);
@@ -407,7 +407,7 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
             const p = cfg.projects[name];
             const row = store.db.prepare("SELECT * FROM shadow_tasks WHERE project=? AND status='queued' ORDER BY id LIMIT 1").get(name);
             if (!row) continue;
-            const q = quiet(p);
+            const q = quiet(p, loadLimit === undefined ? {} : { loadLimit });
             if (!q.ok) { out.skipped.push(`${name}: ${q.why}`); continue; }
             out.replayed = replay(store, name, p, row, checkerMod ? { checkerMod } : {});
             break;
