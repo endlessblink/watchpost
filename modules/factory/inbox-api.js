@@ -96,6 +96,18 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
         return out;
     }));
 
+    // Telling Noam goes through his PC (the VPS cannot reach TermFleet): the PC relay pulls what is not yet told and
+    // acks each one only after the phone push went through (scripts/factory/relay-to-noam.mjs).
+    app.get('/api/factory/inbox/untold', withInbox((inbox, who) => { runnerOnly(who); return { requests: inbox.unreported() }; }));
+    app.post('/api/factory/inbox/:id(REQ-\\d+)/told', express_json, withInbox((inbox, who, req) => {
+        runnerOnly(who);
+        const r = inbox.get(req.params.id);
+        if (!r) throw new InboxError(404, 'no such request');
+        inbox.markReported(r.id);
+        inbox.store.event(r.project, r.id, 'told', `Noam told by ${who.name}${req.body?.via ? ' via ' + String(req.body.via).slice(0, 40) : ''}`);
+        return { id: r.id, told: true };
+    }));
+
     // The factory switch per project (modes.js). Read: agent/runner key here (public door), or the open read below on
     // Tailscale. Change: Noam on the floor over Tailscale (his tailnet login, which Serve sets and strips if forged),
     // or a reconnect card's one-time approval token (action "reconnect", task = project) -> enforce.
@@ -140,6 +152,12 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
 
 // One watchdog pass: take requests back from quiet runners, then tell Noam about finished ones (one line each).
 const telling = new Set();
+// The one line Noam gets for a finished request.
+function lineFor(r) {
+    return r.status === 'done' ? `✅ ${r.project}: ${r.result || 'done'} (${r.id}, from ${r.agent})`
+        : r.status === 'needs-noam' ? `❓ ${r.project} needs you: ${r.result} (${r.id}, from ${r.agent})`
+            : `❌ ${r.project}: ${r.result} (${r.id}, from ${r.agent})`;
+}
 function watchOnce({ home, inboxOptions = {}, notify = '' }) {
     const store = new Store(home);
     try {
@@ -148,9 +166,7 @@ function watchOnce({ home, inboxOptions = {}, notify = '' }) {
         if (!notify) return [];
         const sent = [];
         for (const r of inbox.unreported()) {
-            const line = r.status === 'done' ? `✅ ${r.project}: ${r.result || 'done'} (${r.id}, from ${r.agent})`
-                : r.status === 'needs-noam' ? `❓ ${r.project} needs you: ${r.result} (${r.id}, from ${r.agent})`
-                    : `❌ ${r.project}: ${r.result} (${r.id}, from ${r.agent})`;
+            const line = lineFor(r);
             // Counted as told only when the notify command exits 0; otherwise it is tried again next pass (review 08.12).
             if (telling.has(r.id)) continue;
             telling.add(r.id);
@@ -203,4 +219,4 @@ function express_json(req, res, next) {
     });
 }
 
-module.exports = { mountInboxRoutes, watchOnce, callBack };
+module.exports = { lineFor, mountInboxRoutes, watchOnce, callBack };

@@ -69,7 +69,7 @@ function view(r) {
     const { n, decision, answer, ...rest } = r;
     return { id: rid(n), ...rest, decision: json(decision), answer: json(answer) };
 }
-const DECISION_KINDS = ['release', 'question', 'stuck'];
+const DECISION_KINDS = ['release', 'question', 'stuck', 'symptom', 'owner', 'handed-back', 'reconnect'];
 
 class Inbox {
     constructor(store, { stallMinutes = DEFAULTS.stallMinutes, attempts = DEFAULTS.attempts, clock = () => Date.now() } = {}) {

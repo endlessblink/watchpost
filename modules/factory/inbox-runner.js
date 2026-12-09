@@ -49,10 +49,14 @@ class TermFleetCards {
 function cardFor(req) {
     const kind = req.decision?.kind || 'question';
     const route = { value: `route:${req.project}`, label: 'העבר לסוכן של הפרויקט' };
-    const options = kind === 'release'
-        ? [{ value: 'approve', label: 'שחרר לאוויר' }, { value: 'reject', label: 'לא עכשיו' }, route]
+    const yesNo = (yes, no) => [{ value: 'approve', label: yes }, { value: 'reject', label: no }];
+    const options = kind === 'release' ? [...yesNo('שחרר לאוויר', 'לא עכשיו'), route]
+        : kind === 'symptom' ? [...yesNo('כן, זה מה שאני רואה', 'לא, זה משהו אחר'), route]
+        : kind === 'owner' ? [...yesNo('כן, שזה יהיה שלו', 'לא'), route]
+        : kind === 'reconnect' ? yesNo('כן, לחבר כשער', 'עוד לא')
+        : kind === 'handed-back' ? [route, { value: 'drop', label: 'בטל' }]
         : [{ value: 'retry', label: 'נסה שוב' }, route, { value: 'drop', label: 'בטל' }];
-    const head = kind === 'release' ? 'מוכן לשחרור' : kind === 'stuck' ? 'נתקע' : 'צריך החלטה';
+    const head = { release: 'מוכן לשחרור', stuck: 'נתקע', symptom: 'זה מה שאתה רואה?', owner: 'מי אחראי?', 'handed-back': 'הוחזר אליך', reconnect: 'לחבר את המפעל כשער?' }[kind] || 'צריך החלטה';
     return {
         id: req.id, title: `${req.project}: ${head} (${req.id})`.slice(0, 80),
         text: `${String(req.words).slice(0, 500)}\n\n${String(req.result).slice(0, 650)}`.slice(0, 1200),
