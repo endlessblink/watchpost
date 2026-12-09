@@ -62,7 +62,9 @@ describe('active agent tracks regression coverage', () => {
 
     it('renders untagged live agents as assignable per-agent rows instead of a bucket', () => {
         expect(flowSource).toContain('function renderUnassignedAgentFlowRow(track, taskById)');
-        expect(flowSource).toContain('unassignedSessions.map(track => renderUnassignedAgentFlowRow(track, taskById))');
+        // Since 8.11.2026 (8f02f10) untagged agents are one folded "Idle sessions" list, still one assignable row each.
+        expect(flowSource).toContain('renderIdleSessions(unassignedSessions, taskById)');
+        expect(flowSource).toMatch(/function renderIdleSessions\(tracks, taskById\)[\s\S]*?tracks\.map\(track =>[\s\S]*?data-action="assign-session-task"/);
         expect(flowSource).toContain('data-action="assign-session-task"');
         expect(flowSource).toContain('async function assignSessionTask(sid, taskId)');
     });
