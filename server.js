@@ -552,6 +552,12 @@ const writeProjects = (data) => {
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
 
+// Optional plugins (plugins/<name>/plugin.js, off unless turned on in ~/.config/watchpost/plugins.json).
+require('./lib/plugins').loadPlugins(app, { services: require('./lib/plugins/services').createServices({
+    baseUrl: `http://${['0.0.0.0', '::', ''].includes(String(HOST)) ? '127.0.0.1' : (String(HOST).includes(':') ? `[${HOST}]` : HOST)}:${PORT}`,
+    readProjects, planPathForProject, getEngineForPlan, dbFirstRoot: typeof dbFirstRoot === "function" ? dbFirstRoot : () => null,
+}) });
+
 // GET /api/projects - List all registered projects
 app.get('/api/projects', (req, res) => {
     const data = readProjects();
