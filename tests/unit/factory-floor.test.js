@@ -43,3 +43,15 @@ describe('factory floor feed', () => {
         expect(floorData(store).runs).toEqual([]);
     });
 });
+
+describe('unregistered work on the floor', () => {
+    it('shows commits nobody registered for a week, with branch and commit', () => {
+        let t = Date.parse('2026-12-09T10:00:00Z');
+        const inbox = new Inbox(store, { clock: () => t });
+        const s = inbox.submit({ agent: 'github-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha: 'b'.repeat(40), branch: 'main' });
+        const run = floorData(store, { now: t }).runs.find(r => r.task === s.id);
+        expect(run).toMatchObject({ station: 'unregistered', motion: false, branch: 'main', sha: 'bbbbbbbbb', agent: 'github-watch' });
+        t += 8 * 86400000;
+        expect(floorData(store, { now: t }).runs.some(r => r.task === s.id)).toBe(false);
+    });
+});

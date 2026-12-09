@@ -46,7 +46,7 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
         if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
         const b = req.body || {};
-        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes });
+        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes, sha: b.sha, branch: b.branch });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
         const all = inbox.list({ status: req.query.status, project: req.query.project, limit: req.query.limit });

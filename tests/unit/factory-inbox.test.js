@@ -269,3 +269,24 @@ describe('review fixes 08.12', () => {
         expect(new Inbox(store).unreported()).toEqual([]);
     });
 });
+
+describe('work found in git that nobody registered', () => {
+    const sha = 'a'.repeat(40);
+    it('is kept as seen once per project and commit, and never handed to a runner', () => {
+        const inbox = new Inbox(store, { clock: () => clock.t });
+        const s = inbox.submit({ agent: 'github-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha: sha.toUpperCase(), branch: 'main' });
+        expect(s).toMatchObject({ status: 'seen', sha, branch: 'main' });
+        const again = inbox.submit({ agent: 'pc-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(again).toMatchObject({ id: s.id, duplicate: true });
+        expect(inbox.submit({ agent: 'github-watch', project: 'watchpost', words: 'x', doing: 'seen', sha }).id).not.toBe(s.id);
+        expect(inbox.claim({ runner: 'vps', projects: ['*'] })).toBeNull();
+        expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'seen', sha: 'abc' })).toThrow(/sha/);
+    });
+    it('can be handed in over HTTP with an agent key', async () => {
+        const r = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha, branch: 'feat/x' });
+        expect(r.status).toBeLessThan(300);
+        expect(await r.json()).toMatchObject({ status: 'seen', sha, branch: 'feat/x' });
+        const d = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(await d.json()).toMatchObject({ duplicate: true });
+    });
+});

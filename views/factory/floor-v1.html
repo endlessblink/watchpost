@@ -193,8 +193,8 @@ function draw(t){
  $('s24').textContent=t<2.75?'בבנייה':t<4.05?'בדרך לבדיקה':t<5.65?'בבדיקה':t<7.63?'עברה בדיקה':t<9.21?'בפרסום':'פורסמה';
  $('s25').textContent=t<1.45?'בבדיקה':t<7.35?'חוזרת לתיקון':'בתיקון';
 }
-const statusNames={build:'בבנייה',verify:'בבדיקה',repair:'בתיקון',publish:'בפרסום','waiting-approval':'ממתין לאישור',published:'פורסם',recorded:'פרסום אחרון שנרשם',queued:'ממתין לבדיקה',inbox:'בתור למפעל','needs-repair':'הבדיקה נכשלה · נדרש תיקון',unknown:'אין נתון מאומת'};
-const colorUsed={build:'#f6c677',verify:'#83d5cd',repair:'#e2aa72',publish:'#afd395','waiting-approval':'#d3addb',published:'#a2c58c',recorded:'#a2c58c',queued:'#a4b9cd',inbox:'#a4b9cd','needs-repair':'#e2aa72',unknown:'#a0a1a4'};
+const statusNames={build:'בבנייה',verify:'בבדיקה',repair:'בתיקון',publish:'בפרסום','waiting-approval':'ממתין לאישור',published:'פורסם',recorded:'פרסום אחרון שנרשם',queued:'ממתין לבדיקה',inbox:'בתור למפעל',unregistered:'עבודה לא רשומה','needs-repair':'הבדיקה נכשלה · נדרש תיקון',unknown:'אין נתון מאומת'};
+const colorUsed={build:'#f6c677',verify:'#83d5cd',repair:'#e2aa72',publish:'#afd395','waiting-approval':'#d3addb',published:'#a2c58c',recorded:'#a2c58c',queued:'#a4b9cd',inbox:'#a4b9cd',unregistered:'#d9a35f','needs-repair':'#e2aa72',unknown:'#a0a1a4'};
 const stationCss={build:'build',verify:'test',repair:'fix',publish:'ship','waiting-approval':'approve'};
 let rows=[],history=[],online=false,hasRuntime=false, received=0, view='',started=performance.now();
 const timeFormat=new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -245,7 +245,7 @@ function paintStatus(){
  if(!rows.length&&!lastText){const li=document.createElement('li');li.textContent=online?'אין עבודות להצגה כרגע':'מנסה להתחבר';list.append(li)}
  // Grouped by station, short: what needs Noam first and open, the rest collapsed with a count (Noam 08.12: the
  // flat list was far too long on the phone).
- const order=['waiting-approval','needs-repair','build','verify','repair','publish','inbox','queued','published','recorded'];
+ const order=['waiting-approval','needs-repair','unregistered','build','verify','repair','publish','inbox','queued','published','recorded'];
  const needsYou=new Set(['waiting-approval','needs-repair']);
  const groups=new Map();for(const x of rows){if(!groups.has(x.station))groups.set(x.station,[]);groups.get(x.station).push(x)}
  const keys=[...groups.keys()].sort((a,b)=>(order.indexOf(a)+99*(order.indexOf(a)<0))-(order.indexOf(b)+99*(order.indexOf(b)<0)));
@@ -259,7 +259,7 @@ function paintStatus(){
    const ul=document.createElement('ul');
    for(const x of items.slice(0,30)){
      const row=document.createElement('li'), t=document.createElement('bdi'), m=document.createElement('small');
-     t.dir='auto';t.textContent=taskTitle(x)||(x.task?x.name+' · '+x.task:x.name);m.textContent=x.task?x.name+' · '+x.task:x.name;
+     t.dir='auto';t.textContent=taskTitle(x)||(x.task?x.name+' · '+x.task:x.name);m.textContent=(x.task?x.name+' · '+x.task:x.name)+(x.sha?' · '+(x.branch?x.branch+' @ ':'')+x.sha:'');
      row.append(t,m);ul.append(row);
    }
    if(items.length>30){const more=document.createElement('li');more.textContent='ועוד '+(items.length-30);ul.append(more)}

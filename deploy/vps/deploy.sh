@@ -46,15 +46,17 @@ cd "$dir"
 npm ci --no-audit --no-fund --silent
 chmod -R a+rX "$dir"
 # The inbox's own tests must pass on this machine before it goes live.
-node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/unit/factory-approvals.test.js tests/unit/factory-modes.test.js tests/unit/factory-floor.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
+node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/unit/factory-approvals.test.js tests/unit/factory-modes.test.js tests/unit/factory-floor.test.js tests/unit/factory-github-watch.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
   || { failed; echo "inbox tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
-install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer /etc/systemd/system/
+install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer deploy/vps/watchpost-github-watch.service deploy/vps/watchpost-github-watch.timer /etc/systemd/system/
 chmod +x deploy/vps/*.sh
 systemctl daemon-reload
 prev=""; [ -L "$ROOT/current" ] && prev=$(readlink -f "$ROOT/current")   # empty on a first install
 switch_to "$dir"
 systemctl enable -q watchpost-hub watchpost-hub-check.timer watchpost-hub-backup.timer
 systemctl start watchpost-hub-check.timer watchpost-hub-backup.timer
+# The GitHub watcher runs only once its config exists (Noam turns it on; the unit checks the file again each run).
+[ -f /var/lib/watchpost/github-watch.json ] && systemctl enable -q --now watchpost-github-watch.timer
 if healthy; then
   [ -n "$prev" ] && [ "$prev" != "$dir" ] && echo "$prev" > "$ROOT/previous"
   for old in $(ls -1dt "$ROOT"/releases/*/ | tail -n +6); do   # keep the 5 newest releases, never live or previous
