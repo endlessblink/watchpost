@@ -10,7 +10,7 @@ const { Inbox, InboxError, whoIs, codeVersion } = require('./inbox');
 
 const HOW = path.resolve(__dirname, '../../docs/factory-inbox.md');
 
-function mountInboxRoutes(app, { tapSecret = () => process.env.WATCHPOST_TERMFLEET_TAP_SECRET || '', hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
+function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOST_OWNER_LOGINS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean), tapSecret = () => process.env.WATCHPOST_TERMFLEET_TAP_SECRET || '', hubVersion = () => codeVersion(), home, inbox: inboxOptions = {}, watch = false, notify = process.env.WATCHPOST_FACTORY_NOTIFY || '' } = {}) {
     const dir = factoryHome(home);
     const withInbox = fn => (req, res) => {
         const who = whoIs(dir, String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim());
@@ -60,7 +60,7 @@ function mountInboxRoutes(app, { tapSecret = () => process.env.WATCHPOST_TERMFLE
         if (hub && theirs !== hub) throw new InboxError(409, `runner code ${theirs.slice(0, 7) || 'unknown'} differs from the hub ${hub.slice(0, 7)}: update the runner to ${hub}`);
         return { request: inbox.claim({ runner: who.name, projects }), version: hub };
     }));
-    app.get('/api/factory/inbox/:id', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
+    app.get('/api/factory/inbox/:id(REQ-\\d+)', withInbox((inbox, who, req) => mine(inbox.get(req.params.id), who)));
     app.post('/api/factory/inbox/:id/heartbeat', express_json, withInbox((inbox, who, req) => {
         holder(inbox, who, req.params.id);
         return inbox.heartbeat(req.params.id, who.name, { note: req.body?.note, task: req.body?.task, stall_minutes: req.body?.stall_minutes, lease: leaseOf(req) });
@@ -94,6 +94,35 @@ function mountInboxRoutes(app, { tapSecret = () => process.env.WATCHPOST_TERMFLE
         const out = ap.consume(req.body || {}, who.name);
         if (!out.ok) throw new InboxError(409, out.reason);
         return out;
+    }));
+
+    // The factory switch per project (modes.js). Read: agent/runner key here (public door), or the open read below on
+    // Tailscale. Change: Noam on the floor over Tailscale (his tailnet login, which Serve sets and strips if forged),
+    // or a reconnect card's one-time approval token (action "reconnect", task = project) -> enforce.
+    const { Modes } = require('./modes');
+    app.get('/api/factory/inbox/mode', withInbox((inbox, _who, req) => {
+        const m = new Modes(inbox.store);
+        return req.query.project ? m.get(String(req.query.project)) : { projects: m.all() };
+    }));
+    app.post('/api/factory/inbox/mode', express_json, withInbox((inbox, who, req) => {
+        runnerOnly(who);
+        const project = String(req.body?.project || '');
+        const out = new Approvals(inbox.store).consume({ token: req.body?.token, task: project, action: 'reconnect', attempt: null }, who.name);
+        if (!out.ok) throw new InboxError(409, `not reconnected: ${out.reason}`);
+        return new Modes(inbox.store).set(project, 'enforce', `noam (reconnect card ${out.card})`, 'reconnected from his card');
+    }));
+    const local = fn => (req, res) => {
+        const store = new Store(home);
+        try { res.set('Cache-Control', 'no-store').json(fn(new Modes(store), req)); }
+        catch (e) { res.status(e.code || 500).json({ error: e.message }); } finally { store.close(); }
+    };
+    app.get('/api/factory/mode', local((m, req) => req.query.project ? m.get(String(req.query.project)) : { projects: m.all(), changes: m.changes(null, 10) }));
+    app.post('/api/factory/mode', express_json, local((m, req) => {
+        const owners = ownerLogins();
+        const login = String(req.get('tailscale-user-login') || '').toLowerCase();
+        if (!owners.length) throw Object.assign(new Error('the switch is off: no owner login set on the hub (WATCHPOST_OWNER_LOGINS)'), { code: 503 });
+        if (!login || !owners.includes(login)) throw Object.assign(new Error('only Noam, from his own devices on Tailscale, can flip the switch'), { code: 403 });
+        return m.set(String(req.body?.project || ''), String(req.body?.mode || ''), `noam (${login}, floor)`, String(req.body?.why || ''));
     }));
 
     if (watch) {
