@@ -23,6 +23,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { now } = require('./store');
+const { toArgv } = require('./settings');
 
 const STREAK_TO_ASK = 20;
 const DAYS_ALL_MET = 14;
@@ -53,6 +54,8 @@ function ensure(store) {
             line TEXT NOT NULL, at TEXT NOT NULL, told_at TEXT, UNIQUE(kind, project));
         CREATE TABLE IF NOT EXISTS drills (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ok INTEGER NOT NULL, at TEXT NOT NULL, code TEXT NOT NULL DEFAULT '');
     `);
+    // The highest machine load seen while a replay's checks ran (load-guard.js), per replay.
+    if (!store.db.prepare("SELECT 1 FROM pragma_table_info('shadow_tasks') WHERE name='peak_load'").get()) store.db.exec('ALTER TABLE shadow_tasks ADD COLUMN peak_load REAL');
 }
 const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -113,6 +116,7 @@ function copyAt(repo, sha, dir) {
 }
 
 // Light checks on the machine: is a release of this project running (its release lock held), is the machine busy.
+// Never start above 60% of the cores; while checks run, load-guard.js pauses them above the core count.
 function quiet(p, { loadLimit = 0.6 * os.cpus().length } = {}) {
     if (os.loadavg()[0] > loadLimit) return { ok: false, why: `machine busy (load ${os.loadavg()[0].toFixed(1)})` };
     if (p.releaseLock) {
@@ -123,13 +127,21 @@ function quiet(p, { loadLimit = 0.6 * os.cpus().length } = {}) {
 }
 
 // Replay one shadow task. Returns the row as finished, or { busy } when the heavy lock was not free (it stays queued).
-function replay(store, project, p, row, { checkerMod = require('./checker'), minutes = p.checkMinutes || 30, waitSeconds = 60 } = {}) {
+// Each check runs under load-guard.js: paused above `loadLimit` (default: the core count), and it gives way (back in the
+// queue, not a fault) to anyone waiting on the machine's heavy lock or holding the project's release lock.
+function replay(store, project, p, row, { checkerMod = require('./checker'), minutes = p.checkMinutes || 30, waitSeconds = 60,
+    loadLimit = Number(p.loadLimit) || os.cpus().length, maxPauseSeconds = 1800, guardEvery = 5 } = {}) {
+    ensure(store);
     const repo = path.resolve(p.repo);
     const dir = path.join(store.home, 'shadow', project, String(row.id));
+    const peakFile = path.join(store.home, 'shadow', project, `${row.id}.peak`);
+    let peak = null;
+    const readPeak = () => { try { peak = Math.max(peak ?? 0, Number(fs.readFileSync(peakFile, 'utf8')) || 0); } catch { /* none yet */ } fs.rmSync(peakFile, { force: true }); };
     const t0 = Date.now();
     const finish = (status, reasons) => {
+        readPeak();
         const m = round((Date.now() - t0) / 60000, 1);
-        store.db.prepare('UPDATE shadow_tasks SET status=?, reasons=?, minutes=?, finished_at=? WHERE id=?').run(status, reasons.join('\n').slice(0, 4000), m, now(), row.id);
+        store.db.prepare('UPDATE shadow_tasks SET status=?, reasons=?, minutes=?, finished_at=?, peak_load=? WHERE id=?').run(status, reasons.join('\n').slice(0, 4000), m, now(), peak, row.id);
         if (status === 'fault') store.event(project, row.task, 'shadow-fault', `${row.sha.slice(0, 10)}: ${reasons.join('; ').slice(0, 1000)}`);
         fs.rmSync(dir, { recursive: true, force: true });
         return store.db.prepare('SELECT * FROM shadow_tasks WHERE id=?').get(row.id);
@@ -139,8 +151,14 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
     if (!checks.length) return finish('fault', ['the project has no shadow checks (shadow.json checks)']);
     let env;
     const run = (cwd, command) => {
-        const argv = checkerMod.heavyArgv(command, { lockFile: checkerMod.heavyLock(store.home), waitSeconds });
-        return checkerMod.runCommand(argv, cwd, env, waitSeconds + 60 * minutes);
+        const lockFile = checkerMod.heavyLock(store.home);
+        const yieldTo = [lockFile, ...(p.releaseLock ? [p.releaseLock.replace(/^~(?=\/)/, os.homedir())] : [])];
+        fs.mkdirSync(path.dirname(peakFile), { recursive: true });
+        const guarded = [process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(loadLimit), '--every', String(guardEvery),
+            '--max-pause', String(maxPauseSeconds), '--peak', peakFile, ...yieldTo.flatMap(f => ['--yield-lock', f]), '--', ...toArgv(command)];
+        const r = checkerMod.runCommand(checkerMod.heavyArgv(guarded, { lockFile, waitSeconds }), cwd, env, waitSeconds + 60 * minutes + maxPauseSeconds + 120);
+        readPeak();
+        return r;
     };
     try {
         copyAt(repo, row.sha, dir);
@@ -410,7 +428,7 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
             if (!row) continue;
             const q = quiet(p, loadLimit === undefined ? {} : { loadLimit });
             if (!q.ok) { out.skipped.push(`${name}: ${q.why}`); continue; }
-            out.replayed = replay(store, name, p, row, checkerMod ? { checkerMod } : {});
+            out.replayed = replay(store, name, p, row, { ...(checkerMod ? { checkerMod } : {}), ...(loadLimit === undefined ? {} : { loadLimit }) });
             break;
         }
     }
