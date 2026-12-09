@@ -1,0 +1,6 @@
+[Unit]
+Description=Watchpost hub health check (restart if the inbox stops answering)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'curl -fsS -m 10 http://127.0.0.1:6011/api/factory/inbox/how >/dev/null || { echo "inbox not answering, restarting"; systemctl restart watchpost-hub; }'

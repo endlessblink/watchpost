@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17181c;color:#ece8e0;font:14px Arial,sans-serif}
+main{max-width:1120px;margin:auto;padding:23px 24px 18px}
+header{display:flex;align-items:center;justify-content:space-between;padding-bottom:16px;gap:10px}
+h1{font-size:23px;margin:0;font-weight:700;letter-spacing:-.4px}header small{color:#b8b2a9;font-size:12px}
+.scene{position:relative;width:100%;aspect-ratio:916/463;border:1px solid #34312b;border-radius:14px;overflow:hidden;background:#201d18;direction:ltr}
+svg{position:absolute;width:100%;height:100%;overflow:hidden}
+.station{position:absolute;z-index:2;left:var(--x);top:var(--y);min-width:56px;transform:translate(-50%,-100%);text-align:center;padding:5px 8px;border-radius:7px;border:1px solid #47433c;background:#24231ff2;color:#f0eae0}
+.station strong{font-size:13px}
+.station[data-mode="blocked"]{border-color:#d49b55;background:#30261df5;box-shadow:0 0 0 2px #f2b36238,0 0 16px #c886403d}
+.station .blocked-task{display:block;white-space:nowrap;font:600 10px Arial;color:#f5d4a3;margin-top:3px}
+.station .blocked-task[hidden]{display:none}
+@media(max-width:550px){.station .blocked-task{font-size:8px;margin-top:2px}}.station[data-mode="active"]{border-color:#706452}.station[data-mode="waiting"]{border-color:#74647e}.station[data-mode="done"]{border-color:#617756}
+.meter{display:none;align-items:center;justify-content:center;gap:6px;margin-top:5px;color:#eee2ce;font:11px monospace;direction:ltr}
+.station[data-mode="active"] .meter{display:flex}.track{display:block;position:relative;width:57px;height:4px;background:#544e45;border-radius:9px;overflow:hidden}.track i{display:block;height:100%;width:var(--fill);background:var(--accent);border-radius:9px;transform:translateX(var(--d))} .meter b{min-width:22px}
+.job{position:absolute;z-index:3;left:var(--x);top:var(--y);transform:translate(-50%,-50%);font:bold 11px ui-monospace,monospace;color:#f9f3e7;background:#242720;border:1px solid var(--accent);border-radius:5px;padding:3px 5px;white-space:nowrap}
+.status{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;list-style:none;padding:0;margin:11px 0 0}
+.status li{display:flex;gap:7px;align-items:center;padding:8px 0 10px;border-bottom:1px solid #373733;white-space:nowrap}.status span{font-size:13px}.status bdi{font:bold 12px monospace;color:var(--accent)}.status i{background:var(--accent);width:6px;height:6px;border-radius:50%;flex:none}
+@media(max-width:550px){main{padding:14px 8px}.scene{border-radius:7px}h1{font-size:17px}header small{font-size:10px}.station{min-width:29px;padding:2px 3px;border-radius:4px}.station strong{font-size:9px}.meter{margin-top:2px;font-size:7px;gap:1px}.meter b{min-width:13px}.track{width:23px;height:3px}.job{font-size:7px;padding:2px 3px}.status{grid-template-columns:1fr;gap:0}.status span{font-size:12px}}
+.station[data-mode=waiting] strong::after{content:" · ממתין";font-weight:400;font-size:.8em}.status{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));}.status bdi{font:600 12px Arial;color:var(--accent)}.status small{color:#aba49b}.status li{white-space:normal}#connection{font-variant-numeric:tabular-nums}#connection[data-offline]{color:#e0b985} .job{pointer-events:none}#last-verified{font-size:12px;line-height:1.4;color:#c2bbb1;margin:9px 0 0;text-align:right}#last-verified[hidden]{display:none}
+@media(max-width:550px){.status{grid-template-columns:1fr}}
+
+.headline{font-size:10px;color:#a6a196;letter-spacing:.025em}
+#live-states li{min-width:0}.status i{margin-inline-end:2px}
+#focus{display:none}
+@media(max-width:550px){
+main{padding:19px 10px 12px}h1{font-size:21px}header small{font-size:10px}
+header{padding-bottom:12px}.station{padding:2px 4px}.station strong{font-size:10px}
+#focus{display:block;margin:12px 0 4px;padding:12px 13px;border:1px solid #3f3b34;border-radius:10px;background:#22221f}
+#focus small{font-size:11px;color:#b7b0a3;display:block;margin-bottom:5px}#focus b{font-size:15px;color:#eee9df}
+#focus p{font-size:13px;color:#c2bdb1;margin:4px 0 0}
+#focus .track{width:100%;height:5px;margin-top:8px}#focus .track i{width:var(--fill);transform:translateX(var(--d))}
+.status li{font-size:13px;padding:9px 1px;gap:7px}.status bdi,.status span{font-size:13px}
+}
+
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:8px;margin:13px 0 0}
+.status li{align-items:center;gap:10px;min-height:54px;padding:8px 11px;border:1px solid #393833;border-radius:9px;background:#212220}
+.status bdi{color:#ece8e0}.status small{display:block;margin-top:1px}
+.status span{color:var(--accent);margin-inline-start:auto;text-align:end;max-width:46%;font-weight:600}
+.station .active-task{display:block;max-width:min(16vw,162px);padding-top:2px;color:#bfe2db;font-size:10px;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.station .active-task[hidden]{display:none}
+#focus{display:none!important}
+#live-states[hidden]{display:none}#last-verified{color:#aaa59a;margin:7px 0 0;font-size:11px}
+@media(max-width:550px){.status{grid-template-columns:1fr}.status li{min-height:45px}.status span{font-size:11px}.station .active-task{display:none}}
+
+/* Grouped list (08.12): one compact row per station, details collapsed. */
+#live-states{display:flex;flex-direction:column;gap:6px;grid-template-columns:none}
+#live-states>li.grp{display:block;min-height:0;padding:0;border:1px solid #393833;border-radius:9px;background:#212220}
+#live-states details>summary{display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;list-style:none}
+#live-states details>summary::-webkit-details-marker{display:none}
+#live-states summary b{font-size:14px;font-weight:600;color:#ece8e0}
+#live-states summary span{margin-inline-start:auto;min-width:26px;text-align:center;padding:1px 8px;border-radius:99px;background:#2d2c28;color:var(--accent);font:700 13px Arial;max-width:none}
+#live-states summary::after{content:'▾';color:#8f897e;font-size:12px;transition:transform .15s}
+#live-states details[open]>summary::after{transform:rotate(180deg)}
+#live-states details ul{list-style:none;margin:0;padding:0 12px 8px}
+#live-states details ul li{display:block;padding:7px 0;border-top:1px solid #31302c;min-height:0;background:none;border-radius:0}
+#live-states details ul bdi{display:block;font-size:13px;color:#e4dfd6;white-space:normal}
+#live-states details ul small{display:block;font-size:11px;color:#9e988d;margin-top:2px}
+.count-badge{position:absolute;z-index:4;left:var(--x);top:var(--y);transform:translate(-50%,-50%);min-width:22px;padding:1px 7px;border-radius:99px;background:#2b2a26;border:1px solid var(--accent);color:#f4efe6;font:700 12px Arial;text-align:center;pointer-events:none}
+.count-badge[hidden]{display:none}
+@media(max-width:550px){.count-badge{font-size:10px;min-width:17px;padding:0 5px}#live-states summary b{font-size:13px}}
+</style>
+<main>
+<header><h1 id="factory-mode">מצב המפעל</h1><small>Watchpost · <span id="connection">מתחברת</span></small></header>
+<section class="scene" aria-label="לולאת ייצור בתלת: בנייה, בדיקה, פרסום, תיקון ואישור">
+<svg viewBox="0 75 916 463" aria-hidden="true">
+<defs>
+ <linearGradient id="wall" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#1b1915"/><stop offset="1" stop-color="#24201a"/></linearGradient>
+ <linearGradient id="arm" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ffe09b"/><stop offset=".16" stop-color="#e7ad56"/><stop offset=".65" stop-color="#bd771f"/><stop offset="1" stop-color="#885014"/></linearGradient>
+ <linearGradient id="joint" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f4bd69"/><stop offset="1" stop-color="#774518"/></linearGradient>
+ <linearGradient id="laser" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#81dfe3" stop-opacity=".66"/><stop offset="1" stop-color="#63caca" stop-opacity=".20"/></linearGradient>
+ <pattern id="shutter" width="8" height="5" patternUnits="userSpaceOnUse"><path d="M0 1h8" stroke="#7a7462" stroke-width="1"/><path d="M0 2h8" stroke="#c7bb9b" stroke-width="1"/></pattern>
+ <clipPath id="doorClip"><path d="M742 236Q754 235 770 246l44 29v24l-74-10z"/></clipPath>
+ <clipPath id="railRepair"><rect x="187" y="227" width="49" height="49"/></clipPath>
+ <filter id="soft" x="-40%" y="-100%" width="180%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
+</defs>
+<image href="/views/factory/approval-idle-v1.png" width="916" height="610"/>
+<!-- Static arm silhouette sits behind the articulated replacement. The base and belt are the original plate. -->
+<path d="M88 255 86 211 102 187 124 179 136 164 159 163 177 178 188 190 207 199 218 210 225 225 223 263 207 271 190 265 181 225 171 218 155 207 149 217 142 249z" fill="url(#wall)"/>
+<path d="M86 226H228M90 251h138" fill="none" stroke="#8e7b68" stroke-width="3" opacity=".9"/>
+<path d="M119 226v25m59-25v25" stroke="#ac9279" stroke-width="3"/>
+<g clip-path="url(#railRepair)"><image href="/views/factory/floor-art-v1.png" x="-77" width="916" height="610"/></g>
+<path d="M145 284h261m134 0h189" stroke="#f1cd83" stroke-width="2" opacity=".15"/>
+<path id="belt" d="M146 286h244m145 0h202" stroke="#e7c08b" stroke-width="6" stroke-dasharray="3 12" fill="none"/>
+<path id="return" d="M812 324Q850 407 761 417H705 M568 417H328" stroke="#88ded5" stroke-width="3" stroke-dasharray="3 13" opacity="0" fill="none"/>
+<g id="robot">
+ <path id="cable" d="" fill="none" stroke="#383029" stroke-width="7" stroke-linecap="round"/>
+ <g id="upper"><rect x="-12" y="-12" width="83" height="27" rx="12" fill="#5d380f"/><rect x="-12" y="-15" width="83" height="26" rx="12" fill="url(#arm)" stroke="#e2a753"/><path d="M3-9h50" stroke="#ffe2a6" opacity=".58" stroke-width="2"/></g>
+ <g id="fore"><rect x="-11" y="-10" width="77" height="21" rx="9" fill="#714416"/><rect x="-11" y="-14" width="77" height="22" rx="9" fill="url(#arm)" stroke="#dda14e"/><path d="M5-9h43" stroke="#ffdc99" opacity=".65" stroke-width="2"/></g>
+ <g id="elbow"><circle r="15" fill="url(#joint)" stroke="#e4a454" stroke-width="2"/><circle r="8.5" fill="#5e4b3a"/><circle cx="-1" cy="-2" r="5.5" fill="#776652"/></g>
+ <g transform="translate(116 250)"><ellipse rx="18" ry="19" fill="url(#joint)" stroke="#e3a94e" stroke-width="2"/><ellipse rx="10" ry="12" fill="#55463b"/><ellipse cx="-1" cy="-2" rx="7" ry="9" fill="#766352"/></g>
+ <g id="claw"><circle r="9.5" fill="url(#joint)" stroke="#e8b76b"/><path d="M-7 5h14l-1 9H-6z" fill="#cba67b"/><path id="jaws" fill="none" stroke="#d99f55" stroke-width="3.5" stroke-linecap="round"/></g>
+</g>
+<g id="scanner" opacity="0">
+ <path id="cone" fill="url(#laser)" d="M450 229h20l27 61h-74z"/>
+ <ellipse cx="460" cy="285" rx="40" ry="5" fill="#9af2e9" opacity=".27" filter="url(#soft)"/>
+ <g id="scanbar"><path d="M424 0q36 12 72 0" fill="none" stroke="#a7efe7" stroke-width="2.4"/><ellipse cx="460" rx="36" ry="3" fill="#8ef5eb" opacity=".37" filter="url(#soft)"/></g>
+</g>
+<g clip-path="url(#doorClip)" id="gate" opacity="0"><path d="M731 228h95v83h-95z" fill="#2a3427"/><g id="slider"><path d="M731 228h95v83h-95z" fill="#9c9075"/><path d="M731 228h95v83h-95z" fill="url(#shutter)"/></g></g>
+<circle id="shipLamp" cx="795" cy="190" r="8" fill="#b8e59b" opacity="0" filter="url(#soft)"/>
+<g id="repair" opacity="0"><g id="repairHead"><path d="M267 363v37" stroke="#8b7256" stroke-width="8"/><path d="M267 372v23" stroke="#f6c781" stroke-width="5"/><path d="M263 395h8l-4 11z" fill="#fff1c5"/></g><path id="spark" d="M267 410l-7-8m10 9 7-8m-12 10-12 1m17 1 10 4m-13-7-1 10" stroke="#ffe6a1" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="loads">
+ <g id="load24"><path d="M-12-6 1-12 13-6 0 1z" fill="#fbe0a2"/><path d="M-12-6 0 1v10l-12-7z" fill="#bc853b"/><path d="M0 1 13-6v10L0 11z" fill="#e6ab58"/><path d="m-5-9 12 7" stroke="#ffedc2" stroke-width="2"/></g>
+ <g id="load25"><path d="M-12-6 1-12 13-6 0 1z" fill="#a2e7e0"/><path d="M-12-6 0 1v10l-12-7z" fill="#3f8a85"/><path d="M0 1 13-6v10L0 11z" fill="#69b7ac"/><path d="m-5-9 12 7" stroke="#d2f6f3" stroke-width="2"/></g>
+ <g transform="translate(622 388)"><path d="M-12-6 1-12 13-6 0 1z" fill="#eedcf0"/><path d="M-12-6 0 1v10l-12-7z" fill="#9f7b9f"/><path d="M0 1 13-6v10L0 11z" fill="#bf96c2"/></g>
+</g>
+</svg>
+<div class="station" id="build"><strong>בנייה</strong><div class="meter"><span class="track"><i></i></span><b></b></div></div>
+<div class="station" id="test"><strong>בדיקה</strong><div class="meter"><span class="track"><i></i></span><b></b></div></div>
+<div class="station" id="ship"><strong>פרסום</strong><div class="meter"><span class="track"><i></i></span><b></b></div></div>
+<div class="station" id="fix"><strong>תיקון</strong><bdi class="blocked-task" hidden></bdi><div class="meter"><span class="track"><i></i></span><b></b></div></div>
+<div class="station" id="approve" data-mode="waiting"><strong>אישור</strong></div>
+<span id="tag24" class="job" style="--accent:#f6c677">r.24</span><span id="tag25" class="job" style="--accent:#83d5cd">r.25</span><span id="tag26" class="job" style="--accent:#d9b7de">r.26</span>
+</section>
+<ul hidden class="status" id="demo-states"><li style="--accent:#f6c677"><i></i><bdi>r.24</bdi><span id="s24"></span></li><li style="--accent:#83d5cd"><i></i><bdi>r.25</bdi><span id="s25"></span></li><li style="--accent:#d9b7de"><i></i><bdi>r.26</bdi><span>מחכה לאישור שלך</span></li></ul><section id="focus" aria-label="מצב התחנה הנוכחית"></section><ul class="status" id="live-states" aria-live="polite"></ul><p id="last-verified" hidden></p>
+<section id="modes" hidden aria-label="מצב המפעל לכל פרויקט"><h2>מה המפעל עושה בכל פרויקט</h2><ul id="mode-list"></ul><p id="mode-note"></p></section>
+<script>
+// The factory switch (Noam 09.12): off / shadow / enforce per project. Changing it takes two taps and works only from
+// Noam's own devices on Tailscale; the hub checks his tailnet login and logs every change.
+(()=>{
+ const names={off:'כבוי',shadow:'צל',enforce:'אוכף'}, help={off:'המפעל לא עושה כלום בפרויקט הזה',shadow:'הסוכנים עובדים כרגיל, המפעל רק לומד בעותק',enforce:'כל עבודה עוברת דרך המפעל'};
+ const list=document.getElementById('mode-list'), note=document.getElementById('mode-note'); let armed=null;
+ async function load(){
+  try{const r=await fetch('/api/factory/mode',{cache:'no-store'});if(!r.ok)return;const d=await r.json();
+   document.getElementById('modes').hidden=!d.projects?.length;list.replaceChildren();
+   for(const p of d.projects||[]){const li=document.createElement('li'),n=document.createElement('b');n.textContent=p.project;
+    const seg=document.createElement('div');seg.className='seg';
+    for(const m of ['off','shadow','enforce']){const b=document.createElement('button');b.type='button';b.textContent=names[m];b.title=help[m];
+     b.dataset.on=String(p.mode===m);b.onclick=()=>flip(p.project,m,b);seg.append(b)}
+    li.append(n,seg);list.append(li)}}catch{}
+ }
+ async function flip(project,mode,b){
+  const key=project+'\0'+mode;
+  if(armed!==key){armed=key;note.textContent='לגעת שוב כדי לשנות את '+project+' ל"'+names[mode]+'": '+help[mode];setTimeout(()=>{if(armed===key){armed=null;note.textContent=''}},6000);return}
+  armed=null;
+  const r=await fetch('/api/factory/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,mode})}).catch(()=>null);
+  const d=r?await r.json().catch(()=>({})):{};note.textContent=r&&r.ok?project+' עבר ל"'+names[mode]+'"':'לא שונה: '+(d.error||'אין חיבור');load();
+ }
+ load();setInterval(load,30000);
+})();
+</script>
+<style>
+#modes{margin-top:16px}#modes h2{font-size:15px;margin:0 0 8px;color:#d8d2c8}
+#mode-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+#mode-list li{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid #393833;border-radius:9px;background:#212220}
+#mode-list b{font-size:14px}.seg{margin-inline-start:auto;display:flex;border:1px solid #47433c;border-radius:8px;overflow:hidden}
+.seg button{background:none;border:0;color:#c9c2b6;font:600 13px Arial;padding:7px 11px;min-width:52px}
+.seg button+button{border-inline-start:1px solid #47433c}.seg button[data-on="true"]{background:#3a3a33;color:#f4efe6}
+#mode-note{min-height:1.2em;font-size:12px;color:#c2bbb1;margin:7px 2px 0}
+</style>
+</main>
+<script>
+const $=k=>document.getElementById(k), c=x=>Math.max(0,Math.min(1,x)), mix=(a,b,p)=>a+(b-a)*p, sm=x=>{x=c(x);return x*x*(3-2*x)};
+function path(keys,t,ease=false){let i=1;while(i<keys.length-1&&t>keys[i][0])i++;const a=keys[i-1],b=keys[i];let v=c((t-a[0])/(b[0]-a[0]));if(ease)v=sm(v);return [mix(a[1],b[1],v),mix(a[2],b[2],v)];}
+function position(el,x,y){el.style.setProperty('--x',(x/9.16)+'%');el.style.setProperty('--y',((y-75)/4.63)+'%')}
+for(const [k,x,y] of [['build',156,148],['test',460,169],['ship',792,151],['fix',270,491],['approve',625,490]])position($(k),x,y);
+// How many items stand at each station (real counts, no motion implied). The queue sits at the build entrance.
+const badgeAt={inbox:[96,262],build:[214,150],verify:[518,171],publish:[740,153],published:[850,153],'waiting-approval':[690,492],'needs-repair':[330,493]};
+const badges={};for(const [k,[x,y]] of Object.entries(badgeAt)){const b=document.createElement('span');b.className='count-badge';b.hidden=true;position(b,x,y);document.querySelector('.scene').append(b);badges[k]=b}
+function paintBadges(){for(const [k,b] of Object.entries(badges)){const n=online?rows.filter(x=>x.station===k).length:0;b.style.setProperty('--accent',colorUsed[k]||'#a4b9cd');b.hidden=!n;b.textContent=k==='inbox'?'בתור '+n:String(n)}}
+function meter(k,on,accent,t,percent=null,state=''){const el=$(k);el.dataset.mode=on?'active':state;if(!on)return;el.style.setProperty('--accent',accent);el.style.setProperty('--fill',percent===null?'35%':percent+'%');el.style.setProperty('--d',percent===null?((t*160)%260-95)+'%':'0%');el.querySelector('b').textContent=percent===null?'···':percent+'%'}
+const robot=[[0,166,211],[.55,150,265],[.86,150,265],[1.42,177,224],[1.81,218,218],[2.52,225,265],[2.75,225,265],[3.35,182,220],[4,166,211],[10,166,211]];
+const parcelB=[[0,470,284],[1.45,470,284],[2.7,750,284],[3.1,805,301],[3.55,818,350],[4,811,387],[4.52,777,411],[5.25,673,415],[5.87,567,415],[7.35,270,415],[10,270,415]];
+const parcelA=[[0,150,284],[.86,150,284],[2.68,225,284],[2.75,225,284],[4.05,460,284],[5.65,460,284],[7.78,757,286],[8.42,783,294],[9.1,831,305],[10,842,305]];
+function draw(t){
+ const A='#f6c677',B='#83d5cd', dock=t>=.86&&t<2.68;
+ const [x,y]=path(robot,t,true), dx=x-116,dy=y-250, l=68,r=65, dist=Math.min(l+r-.01,Math.hypot(dx,dy));
+ const shoulder=Math.atan2(dy,dx)-Math.acos((l*l+dist*dist-r*r)/(2*l*dist)), ex=116+l*Math.cos(shoulder),ey=250+l*Math.sin(shoulder);
+ const deg=(a)=>a*180/Math.PI;
+ $('upper').setAttribute('transform',`translate(116 250) rotate(${deg(shoulder)})`);
+ $('fore').setAttribute('transform',`translate(${ex} ${ey}) rotate(${deg(Math.atan2(y-ey,x-ex))})`);
+ $('elbow').setAttribute('transform',`translate(${ex} ${ey})`);
+ $('claw').setAttribute('transform',`translate(${x} ${y})`);
+ $('cable').setAttribute('d',`M105 244Q${ex-38} ${ey-19} ${ex} ${ey-10}`);
+ const span=dock?5:11;$('jaws').setAttribute('d',`M-5 12l-${span-5} 4 0 8m10-12 ${span-5} 4 0 8`);
+ const a=dock?[x,y+19]:path(parcelA,t);const b=path(parcelB,t);
+ for(const [k,[px,py]] of [[24,a],[25,b]]){
+  $('load'+k).setAttribute('transform',`translate(${px} ${py})`);
+  position($('tag'+k),px,Math.min(py+31,443));
+ }
+ position($('tag26'),622,425);
+ $('load24').style.opacity=t>8.25?String(1-c((t-8.25)/.42)):'1'; $('tag24').style.opacity=t>8.25?String(1-c((t-8.25)/.42)):'1';
+ const scanB=t<1.45, scanA=t>=4.05&&t<5.65, scan=scanA||scanB, retry=t>=7.35;
+ $('belt').setAttribute('stroke-dashoffset',String(-t*55));$('belt').style.opacity=(t<.9||(t>2.63&&t<4.05)||(t>5.6&&t<8.65))?'.50':'.10';
+ $('return').setAttribute('stroke-dashoffset',String(t*45));$('return').style.opacity=t>=3.15&&t<7.36?'.6':'0';
+ $('scanner').style.opacity=scan?'1':'0'; $('scanbar').setAttribute('transform',`translate(0 ${241+43*Math.sin(Math.PI*((t*(scanA?1.2:1.6))%1))})`);
+ const publish=t>=7.63&&t<9.21, lift=sm((t-7.63)/.45)-sm((t-8.49)/.64);$('gate').style.opacity=t>=7.63&&t<9.25?'1':'0';$('slider').setAttribute('transform',`translate(0 ${-47*lift})`);$('shipLamp').style.opacity=publish?'.92':'0';
+ $('repair').style.opacity=retry?'1':'0';const seat=Math.sin((t-7.35)*12);$('repairHead').setAttribute('transform',`translate(0 ${-8+seat*8})`);$('spark').style.opacity=retry&&seat>.45?String(Math.abs(Math.sin(t*51))):'0';
+ meter('build',t<2.77,A,t,Math.round(100*c((t-.22)/2.52)));meter('test',scan,scanA?A:B,t,scanA?Math.round(100*c((t-4.05)/1.6)):null);meter('ship',publish,A,t,null,t>=9.21?'done':'');meter('fix',retry,B,t);
+ $('s24').textContent=t<2.75?'בבנייה':t<4.05?'בדרך לבדיקה':t<5.65?'בבדיקה':t<7.63?'עברה בדיקה':t<9.21?'בפרסום':'פורסמה';
+ $('s25').textContent=t<1.45?'בבדיקה':t<7.35?'חוזרת לתיקון':'בתיקון';
+}
+const statusNames={build:'בבנייה',verify:'בבדיקה',repair:'בתיקון',publish:'בפרסום','waiting-approval':'ממתין לאישור',published:'פורסם',recorded:'פרסום אחרון שנרשם',queued:'ממתין לבדיקה',inbox:'בתור למפעל','needs-repair':'הבדיקה נכשלה · נדרש תיקון',unknown:'אין נתון מאומת'};
+const colorUsed={build:'#f6c677',verify:'#83d5cd',repair:'#e2aa72',publish:'#afd395','waiting-approval':'#d3addb',published:'#a2c58c',recorded:'#a2c58c',queued:'#a4b9cd',inbox:'#a4b9cd','needs-repair':'#e2aa72',unknown:'#a0a1a4'};
+const stationCss={build:'build',verify:'test',repair:'fix',publish:'ship','waiting-approval':'approve'};
+let rows=[],history=[],online=false,hasRuntime=false, received=0, view='',started=performance.now();
+const timeFormat=new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const taskKey=x=>x.name+'\0'+x.task;
+const verifiedTaskTitle=t=>typeof t==='string'&&t.trim().length>=3&&t.length<=100&&!/[\p{Cc}\p{Cf}<>]/u.test(t)?t.trim():'';
+function taskTitle(x){return verifiedTaskTitle(x.title)||''}
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+function setSnapshot(raw){
+ if(raw?.schema!=='factory-floor.v1'||!Array.isArray(raw.runs)||raw.runs.length>128||!Number.isSafeInteger(raw.at)||Math.abs(Date.now()-raw.at)>30000)throw Error('invalid snapshot');
+ rows=raw.runs.filter(x=>x&&typeof x.name==='string'&&x.name.length<=80&&Object.hasOwn(statusNames,x.station));
+ history=Array.isArray(raw.lastChecks)?raw.lastChecks.filter(x=>x&&typeof x.name==='string'&&x.name.length<=80&&
+   /^[A-Z][A-Z0-9]{0,18}-[0-9]{1,12}$/.test(x.task)&&['passed','rejected'].includes(x.result)&&
+   Number.isSafeInteger(x.at)&&x.at>0&&x.at<=Date.now()+1000).slice(0,20):[];
+ online=true;hasRuntime=raw.motionSource!=='board';received=performance.now();paintStatus();paint((performance.now()-started)/1000);
+}
+function paintStatus(){
+ const active=online&&rows.some(x=>x.motion===true), key=JSON.stringify([online,hasRuntime,active,rows,history]);
+ if(view===key)return;view=key;
+ const connection=$('connection');connection.toggleAttribute('data-offline',!online);
+ const last=history.reduce((a,b)=>!a||b.at>a.at?b:a,null);
+ const lastText=last?((taskTitle(last)||last.name+' · '+last.task)+' · '+(last.result==='rejected'?'הבדיקות לא עברו':'הבדיקות עברו')+
+  (online&&last.result==='passed'&&last.notCurrent===true?' · עוד לא בגרסה החיה':'')+' · '+timeFormat.format(last.at)):null;
+ connection.textContent=!online?'אין חיבור לנתוני הריצה':active?'ריצה מאומתת':hasRuntime?'אין תחנה פעילה כרגע':'אין נתוני ריצה זמינים';
+ const headline=$('factory-mode');headline.textContent=!online?'מצב המפעל':active?'המפעל בפעולה':'המפעל בהמתנה';
+ const previous=$('last-verified');previous.hidden=!lastText||rows.some(x=>x.motion===true&&x.name===last?.name&&x.task===last?.task);
+ previous.textContent=lastText?(online?'בדיקה אחרונה: ':'בדיקה אחרונה שנשמרה: ')+lastText:'';
+ paintBadges();
+ const list=$('live-states');list.replaceChildren();
+ const f=$('focus');f.replaceChildren();
+ const label=document.createElement('small'), title=document.createElement('b'), detail=document.createElement('p');
+ const running=online?rows.filter(x=>x.motion===true):[], first=running[0];
+ const blocked=online?rows.filter(x=>x.station==='needs-repair'&&x.motion===false):[];
+ for(const [stage,id] of Object.entries(stationCss)) {
+   const note=$(id).querySelector('.active-task');if(!note)continue;
+   const active=running.filter(x=>x.station===stage), title=active.length===1?(verifiedTaskTitle(active[0].shortTitle)||taskTitle(active[0])):'';
+   note.hidden=!title&&active.length<2;
+   note.textContent=active.length>1?active.length+' משימות':title;
+ }
+ const repairBadge=$('fix').querySelector('.blocked-task');
+ repairBadge.hidden=!blocked.length||running.some(x=>x.station==='repair');
+ repairBadge.textContent=blocked.length===1?blocked[0].name+' · '+blocked[0].task:blocked.length+' ממתינים';
+ label.textContent=running.length>1?running.length+' עבודות במקביל':'מצב המפעל';
+ title.textContent=first?first.name+' · '+statusNames[first.station]:online?(blocked.length?'נדרש תיקון':hasRuntime?'אין תחנה פעילה כרגע':'מצב לוח המפעל'):'נתוני ריצה לא זמינים';
+ detail.textContent=first?(Number.isFinite(first.progress)?Math.round(first.progress*100)+'% התקדמות':'בעבודה · אין אחוז מדווח'):online?(hasRuntime?'התחנות יתחילו לזוז כשתאומת ריצה.':'החיבור לתנועת התחנות עוד לא פורסם.'):'התנועה מושהית עד לחיבור מחדש.';
+ f.append(label,title,detail);
+ if(first){const track=document.createElement('span');track.className='track';track.append(document.createElement('i'));f.append(track);}
+ list.hidden=!rows.length&&Boolean(lastText);
+ if(!rows.length&&!lastText){const li=document.createElement('li');li.textContent=online?'אין עבודות להצגה כרגע':'מנסה להתחבר';list.append(li)}
+ // Grouped by station, short: what needs Noam first and open, the rest collapsed with a count (Noam 08.12: the
+ // flat list was far too long on the phone).
+ const order=['waiting-approval','needs-repair','build','verify','repair','publish','inbox','queued','published','recorded'];
+ const needsYou=new Set(['waiting-approval','needs-repair']);
+ const groups=new Map();for(const x of rows){if(!groups.has(x.station))groups.set(x.station,[]);groups.get(x.station).push(x)}
+ const keys=[...groups.keys()].sort((a,b)=>(order.indexOf(a)+99*(order.indexOf(a)<0))-(order.indexOf(b)+99*(order.indexOf(b)<0)));
+ for(const k of keys){
+   const items=groups.get(k), li=document.createElement('li'), det=document.createElement('details'), sum=document.createElement('summary');
+   li.className='grp';li.style.setProperty('--accent',colorUsed[k]||'#a0a1a4');
+   det.open=needsYou.has(k)&&items.length<=6;
+   const dot=document.createElement('i'), name=document.createElement('b'), count=document.createElement('span');
+   name.textContent=(needsYou.has(k)?'מחכה לך · ':'')+(statusNames[k]||k);count.textContent=String(items.length);
+   sum.append(dot,name,count);det.append(sum);
+   const ul=document.createElement('ul');
+   for(const x of items.slice(0,30)){
+     const row=document.createElement('li'), t=document.createElement('bdi'), m=document.createElement('small');
+     t.dir='auto';t.textContent=taskTitle(x)||(x.task?x.name+' · '+x.task:x.name);m.textContent=x.task?x.name+' · '+x.task:x.name;
+     row.append(t,m);ul.append(row);
+   }
+   if(items.length>30){const more=document.createElement('li');more.textContent='ועוד '+(items.length-30);ul.append(more)}
+   det.append(ul);li.append(det);list.append(li);
+ }
+}
+for(const id of ['build','test','fix','ship']){
+ const note=document.createElement('bdi');note.className='active-task';note.hidden=true;$(id).querySelector('strong').after(note);
+}
+function paint(t){
+ if(online&&performance.now()-received>12500){online=false;paintStatus();}
+ // Advance only the assets whose station has verified work; other assets park at a fixed pose.
+ const move=!reduced.matches;
+ const grouped=Object.fromEntries(Object.keys(stationCss).map(k=>[k,[]]));
+ for(const x of rows)if(online&&Object.hasOwn(grouped,x.station)&&
+   (x.station==='waiting-approval'||x.motion===true))grouped[x.station].push(x);
+ const [build,test,fix,ship,approve]=['build','verify','repair','publish','waiting-approval'].map(k=>grouped[k]);
+ const parked=online&&rows.some(x=>x.station==='needs-repair'&&x.motion===false);
+ const phase=move?t:0;
+ const f=$('focus'), current=online?rows.find(x=>x.motion===true):null;
+ if(current){
+   f.style.setProperty('--accent',colorUsed[current.station]);
+   f.style.setProperty('--fill',Number.isFinite(current.progress)?Math.round(current.progress*100)+'%':'36%');
+   f.style.setProperty('--d',Number.isFinite(current.progress)||!move?'0%':((phase*170)%270-95)+'%');
+ }
+ // Existing pose solver from the approved demo: sample it once for the arm.
+ draw(build.length?(move?phase%3.35:1.6):3.95);
+ // The live renderer never uses the demo's sample parcels, percentages, labels or timeline.
+ for(const id of ['tag24','tag25','tag26','return','belt'])$(id).style.opacity='0';
+ $('loads').style.opacity='1';$('load24').style.opacity=build.length?'1':'0';
+ $('load25').style.opacity=(test.length||fix.length)?'1':'0';
+ $('load25').setAttribute('transform',test.length?'translate(460 284)':'translate(270 415)');
+ $('loads').lastElementChild.style.opacity='0';
+ $('demo-states').style.display='none';
+ const groupFor={verify:'scanner',repair:'repair',publish:'gate'};
+ for(const [key,list] of Object.entries(grouped)){
+   if(key==='waiting-approval')continue;
+   const id=stationCss[key], x=list[0];
+   const percent=list.length===1&&Number.isFinite(x?.progress)&&x.progress>=0&&x.progress<=1?Math.round(x.progress*100):null;
+   meter(id,!!list.length,colorUsed[key],phase,percent,key==='repair'&&parked?'blocked':key==='publish'&&online&&rows.some(i=>i.station==='published')?'done':'');
+   if(groupFor[key])$(groupFor[key]).style.opacity=list.length?'1':'0';
+ }
+ $('approve').dataset.mode=approve.length?'waiting':'';
+ $('scanbar').setAttribute('transform',`translate(0 ${244+41*Math.sin(Math.PI*(phase*1.45%1))})`);
+ $('repairHead').setAttribute('transform',`translate(0 ${-8+Math.sin(phase*10)*8})`);
+ $('spark').style.opacity=fix.length&&move&&Math.sin(phase*10)>.55?'.8':'0';
+ $('slider').setAttribute('transform',`translate(0 ${ship.length?-(15+26*sm((1+Math.sin(phase*3))/2)):0})`);
+ $('shipLamp').style.opacity=ship.length?'.9':'0';
+ $('belt').style.opacity=(move&&(build.length||test.length||ship.length))?'.38':'0';
+ $('belt').setAttribute('stroke-dashoffset',String(-phase*55));
+}
+const deny=()=>{online=false;paintStatus();paint((performance.now()-started)/1000)};
+async function refresh(){
+ const timer=new AbortController(), h=setTimeout(()=>timer.abort(),3000);
+ try{
+    let r=await fetch('/api/factory/floor',{cache:'no-store',signal:timer.signal});
+    if(r.status===404){
+      r=await fetch('/api/factory/board',{cache:'no-store',signal:timer.signal});
+      if(!r.ok)throw Error('offline');
+      const board=await r.json(),runs=[],titles=new Map(),shortTitles=new Map();
+      const remember=row=>{if(row&&typeof row.name==='string'&&/^[A-Z][A-Z0-9]{0,18}-[0-9]{1,12}$/.test(row.task)&&verifiedTaskTitle(row.title)){titles.set(taskKey(row),taskTitle(row));if(verifiedTaskTitle(row.shortTitle))shortTitles.set(taskKey(row),row.shortTitle);}};
+      for(const p of (Array.isArray(board?.projects)?board.projects:[]).slice(0,40)){
+        for(const list of [p?.waiting,p?.building,p?.checking,p?.done]) for(const q of (Array.isArray(list)?list:[]).slice(0,40)) remember({name:p.project,task:q?.task,title:q?.title});
+      }
+      try{
+        const r=await fetch('/local/views/factory/task-labels-v1.json',{cache:'no-store',signal:timer.signal});
+        const receipt=r.ok?await r.json():null;
+        if(receipt?.schema==='factory-task-labels.v1'&&Array.isArray(receipt.tasks)&&receipt.tasks.length<=20)receipt.tasks.forEach(remember);
+      }catch{}
+      let scoped=false;
+      try {
+        const report=await fetch('/local/views/factory/runtime-watchpost-v2.json',{cache:'no-store',signal:timer.signal});
+        const x=report.ok?await report.json():null,now=Date.now();
+        if(x?.schema==='factory-runtime.v2'&&Array.isArray(x.runs)&&x.runs.length<=32){
+          scoped=true;
+          for(const row of x.runs){
+            if(!row||typeof row.name!=='string'||!/^[-\p{L}\p{N} ._]{1,80}$/u.test(row.name)||
+               !/^[A-Z][A-Z0-9]{0,18}-[0-9]{1,12}$/.test(row.task)||
+               !Number.isSafeInteger(row.at)||row.at>now+1000||!Number.isSafeInteger(row.expiresAt)||row.expiresAt<=now)continue;
+            if(row.motion===true&&row.expiresAt-row.at<=6500&&['build','verify','repair','publish'].includes(row.station)){
+              runs.push({name:row.name,task:row.task,station:row.station,motion:true,title:taskTitle(row)||titles.get(taskKey(row)),shortTitle:shortTitles.get(taskKey(row))});
+            }else if(row.motion===false&&row.expiresAt-row.at<=86400000&&row.station==='needs-repair'){
+              runs.push({name:row.name,task:row.task,station:row.station,motion:false,title:taskTitle(row)||titles.get(taskKey(row)),owner:row.owner==='Dot'?'Dot':null});
+            }
+          }
+        }
+      }catch{}
+      try {
+        const check=await fetch('/local/views/factory/runtime-desk-v1.json',{cache:'no-store',signal:timer.signal});
+        if(check.ok&&!runs.some(r=>r.name==='Desk'&&r.station==='verify')){
+          const x=await check.json(),now=Date.now();
+          if(x.schema==='factory-verified-check.v1'&&Number.isSafeInteger(x.at)&&Number.isSafeInteger(x.expiresAt)&&x.at<=now+1000&&x.expiresAt>now&&x.expiresAt-x.at===6500&&Array.isArray(x.runs)&&x.runs.length===1){
+            const d=x.runs[0];
+            if(d.name==='Desk'&&d.task==='T-111'&&d.station==='verify'&&d.motion===true){
+              runs.push({name:'Desk',task:d.task,station:'verify',motion:true,title:titles.get(taskKey(d))});scoped=true;
+            }
+          }
+        }
+      } catch { /* no verified work, never animate guessed activity */ }
+      let verifiedChecks=[];
+      try{
+        const check=await fetch('/local/views/factory/last-checks-v1.json',{cache:'no-store',signal:timer.signal});
+        const data=check.ok?await check.json():null;
+        if(data?.schema==='factory-last-checks.v1'&&Array.isArray(data.checks)&&data.checks.length<=20)verifiedChecks=data.checks.map(x=>x&&({...x,title:shortTitles.get(taskKey(x))||titles.get(taskKey(x))}));
+      }catch{}
+      try{
+        const r=await fetch('/local/views/factory/check-install-v1.json',{cache:'no-store',signal:timer.signal});
+        const s=r.ok?await r.json():null,now=Date.now();
+        if(s?.schema==='factory-check-install.v1'&&Array.isArray(s.rows)&&s.rows.length<=20&&Number.isSafeInteger(s.at)&&
+           Number.isSafeInteger(s.expiresAt)&&s.at<=now+1000&&s.expiresAt>now&&s.expiresAt-s.at===45000){
+          verifiedChecks=verifiedChecks.map(x=>x&&({...x,notCurrent:x.result==='passed'&&s.rows.some(r=>r&&r.kind==='not-current'&&
+            r.name===x.name&&r.task===x.task&&r.checkedAt===x.at)&&!runs.some(r=>r.motion===true&&taskKey(r)===taskKey(x))}));
+        }
+      }catch{}
+      if(!Array.isArray(board?.projects))throw Error('not a board');
+      for(const p of board.projects.slice(0,40)){
+        if(!p||typeof p.project!=='string')continue;
+        if(Array.isArray(p.waiting)&&p.waiting.some(q=>q&&q.kind!=='undone'&&!String(q.kind).startsWith('undone:')))runs.push({name:p.project,station:'waiting-approval',motion:false});
+        if(p.live&&/^[a-f0-9]{40}$/.test(p.live.sha)&&p.done?.[0]?.state!=='undone')runs.push({name:p.project,station:'recorded',motion:false});
+        if(Array.isArray(p.checking)&&p.checking.some(x=>x.state==='waiting for the checker'))runs.push({name:p.project,station:'queued',motion:false});
+      }
+      return setSnapshot({schema:'factory-floor.v1',at:Date.parse(board.at),runs,lastChecks:verifiedChecks,motionSource:scoped?'scoped-verifier':'board'});
+    }
+    if(!r.ok)throw Error('offline');
+    setSnapshot(await r.json());
+ }
+ catch{deny()}finally{clearTimeout(h)}
+}
+paintStatus();paint(0);
+function frame(now){paint((now-started)/1000);requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+refresh();setInterval(refresh,4000);
+</script></html>
