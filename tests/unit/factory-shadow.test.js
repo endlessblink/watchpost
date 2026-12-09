@@ -168,12 +168,17 @@ describe('the switch, the threshold and the lines to Noam', () => {
         await shadow.tick(store, { modeImpl: shadowMode, notify, day: '2026-12-13' });
         const lines = fs.readFileSync(told, 'utf8').trim().split('\n');
         expect(lines).toEqual([
-            'Factory shadow 2026-12-13: demo 0 faults, agreement n/a.',
+            'Factory shadow 2026-12-12: demo 0 faults, agreement n/a.',
             'Factory shadow, week 2026-W50: demo 0/20 clean, 0/14 days all met.',
         ]);
         // Without a notify command the line waits for the hub; it is not lost.
         shadow.tell(store, 'daily:2026-12-14', '', 'later', { notify: '' });
         expect(store.db.prepare("SELECT told_at FROM shadow_lines WHERE kind='daily:2026-12-14'").get().told_at).toBe(null);
+        // ...and is told once a notify command works.
+        expect(shadow.tell(store, 'daily:2026-12-14', '', 'later', { notify: 'false' })).toBe(false);
+        expect(shadow.tell(store, 'daily:2026-12-14', '', 'later', { notify })).toBe(true);
+        expect(shadow.tell(store, 'daily:2026-12-14', '', 'later', { notify })).toBe(false);
+        expect(fs.readFileSync(told, 'utf8').trim().split('\n').pop()).toBe('later');
     });
 
     it('at 20 clean and 14 days all met: one reconnect question with the value numbers; low value is said plainly', async () => {
