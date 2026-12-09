@@ -121,5 +121,5 @@ echo "release of ${SHA:0:10} (attempt $((N + 1)) of 2)"
 LOW=(nice -n 10); command -v ionice >/dev/null && LOW+=(ionice -c3)
 flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK" || fail "checks failed (or the machine stayed busy for 30 minutes)"
 bash -c "$RESTART" || fail "restart failed"
-for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
+for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; echo "$SHA $(date -Iseconds)" >> "$STATE/released"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
 fail "Watchpost did not answer after the restart"

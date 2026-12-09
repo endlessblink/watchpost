@@ -46,7 +46,9 @@ function usage() {
   allow-owner DIR --approval T    let the factory work on a repo that names another owner
   mode PROJECT                    the project's switch on the hub: off, shadow or enforce (unreachable = shadow)
   shadow-tick                     one shadow pass (the timer runs it): new changes, one private replay, outcomes, lines
-  shadow-report [PROJECT]         streak, the 7 numbers, value this month, queue waits (JSON, for the board)
+  shadow-report [PROJECT]         streak, the 7 numbers, value this month, queue waits, unregistered work, live (JSON, for the board)
+  watch                           one pass: new commits on every branch with no task id go to the hub as unregistered
+                                  work; what is live, if nothing accounts for it, is one line to Noam (shadow-tick runs it)
   shadow-reconnect PROJECT --approval T | --decline   Noam's answer to a reconnect card
   drills                          run the 6 failure drills and keep their results
   status [DIR] [--json]          The board numbers and the open questions for Noam
@@ -210,13 +212,17 @@ async function main() {
     case 'mode': {
         console.log(JSON.stringify(await require('../modules/factory/mode').readMode(rest[0] || ''))); return 0;
     }
-    case 'shadow-tick': case 'shadow-report': case 'shadow-reconnect': case 'drills': {
+    case 'shadow-tick': case 'shadow-report': case 'shadow-reconnect': case 'drills': case 'watch': {
         const { Store } = require('../modules/factory/store');
         const shadow = require('../modules/factory/shadow');
         const home = option('--home');
         if (cmd === 'shadow-tick' && !process.env.FACTORY_SHADOW_LOCKED) {
-            // One pass at a time on the machine: run again under the shadow lock, or skip quietly when it is held.
-            const st = new Store(home); const lock = path.join(st.home, 'shadow.lock'); st.close();
+            // First the watch pass (unregistered work, what is live) under its own lock: quick, and never held up by a
+            // long replay. Then one replay pass at a time on the machine, under the shadow lock (skipped when held).
+            const st = new Store(home); const lock = path.join(st.home, 'shadow.lock'); const wlock = path.join(st.home, 'watch.lock'); st.close();
+            const w = require('child_process').spawnSync('flock', ['-n', wlock, process.execPath, __filename, 'watch', ...(home ? ['--home', home] : [])],
+                { stdio: 'inherit', env: { ...process.env, FACTORY_SHADOW_LOCKED: '1' } });
+            if (w.status === 1) console.log('another watch pass is running');
             const r = require('child_process').spawnSync('flock', ['-n', lock, process.execPath, __filename, cmd, ...(home ? ['--home', home] : [])],
                 { stdio: 'inherit', env: { ...process.env, FACTORY_SHADOW_LOCKED: '1' } });
             if (r.status === 1) console.log('another shadow pass is running');
@@ -225,6 +231,7 @@ async function main() {
         const store = new Store(home);
         try {
             if (cmd === 'shadow-tick') console.log(JSON.stringify(await shadow.tick(store, { held: true, drills: true })));
+            else if (cmd === 'watch') console.log(JSON.stringify(await shadow.watchPass(store)));
             else if (cmd === 'shadow-report') {
                 const names = rest[0] ? [rest[0]] : Object.keys(shadow.config(store).projects);
                 console.log(JSON.stringify(Object.fromEntries(names.map(n => [n, shadow.report(store, n)])), null, 2));

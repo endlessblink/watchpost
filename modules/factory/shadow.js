@@ -301,6 +301,7 @@ function report(store, project, opts = {}) {
             max_wait_minutes: waits.length ? Math.max(...waits) : null,
             wait_timeouts: store.db.prepare("SELECT COUNT(*) n FROM events WHERE project=? AND kind='factory-wait-timeout'").get(project).n },
         queued: store.db.prepare("SELECT COUNT(*) n FROM shadow_tasks WHERE project=? AND status='queued'").get(project).n,
+        ...require('./watch').report(store, project),
     };
 }
 function lowValue(v) {
@@ -427,6 +428,17 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
     return out;
 }
 
+// Work nobody registered, from anywhere (watch.js): every branch, and what is live. Every project not on 'off'.
+// Runs apart from the replay (its own lock in the CLI), so a long replay never holds it up.
+async function watchPass(store, { modeImpl = require('./mode'), notify, post } = {}) {
+    ensure(store);
+    const cfg = config(store);
+    const followed = {};
+    for (const [name, p] of Object.entries(cfg.projects)) if ((await modeImpl.readMode(name)).mode !== 'off') followed[name] = p;
+    const say = (st, kind, project, line) => tell(st, kind, project, line, notify === undefined ? {} : { notify });
+    return require('./watch').pass(store, followed, { tell: say, post });
+}
+
 // The 6 failure drills: each is a test in the factory's own suite; the result of each is kept for failure_drills.
 function runDrills(store, { cwd = path.join(__dirname, '..', '..') } = {}) {
     ensure(store);
@@ -444,4 +456,4 @@ function runDrills(store, { cwd = path.join(__dirname, '..', '..') } = {}) {
 }
 
 module.exports = { STREAK_TO_ASK, DAYS_ALL_MET, METRICS, DRILLS, ensure, config, scan, replay, reconcile, value, streak, metrics, snapshot,
-    daysAllMet, report, lowValue, tell, dailyLine, weeklyLine, reconnectCard, answerReconnect, tick, runDrills, copyAt, quiet };
+    daysAllMet, report, lowValue, tell, watchPass, dailyLine, weeklyLine, reconnectCard, answerReconnect, tick, runDrills, copyAt, quiet };
