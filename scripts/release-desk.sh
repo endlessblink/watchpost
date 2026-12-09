@@ -19,6 +19,7 @@ DESK="${DESK_REPO:-/media/endlessblink/data/my-projects/ai-development/bots+auto
 P="${DESK_PILOT:-$DESK/.worktrees/factory-pilot}"
 DESK_HOME="${DESK_HOME:-$HOME/.local/share/desk}"
 HOME_F="${FACTORY_HOME:-$HOME/.local/share/watchpost-factory}"
+[ -z "${FACTORY_HOME:-}" ] || export WATCHPOST_FACTORY_HOME="$FACTORY_HOME"
 C="$HOME_F/desk/contracts/$TASK"
 echo "release of $TASK approved by Noam's message $APPROVAL"
 # The factory switch (Noam 09.12): only a Desk on enforce is released by the factory; in shadow or off it never is.
@@ -73,5 +74,14 @@ for f in "${HIDDEN[@]}"; do rm -f "$f"; done; [[ -L .venv ]] && rm -f .venv
 (( ok )) || { echo "STOP: a hidden check of $TASK fails on the live-based candidate; nothing released"; exit 1; }
 [[ -z "$(git status --porcelain)" ]] || { echo "STOP: the release copy is not clean"; exit 1; }
 
-# 5
+# 5 (reliability stage 1: the request's lease must still be valid right before the release; the release goes in the
+# factory's release ledger)
+if [ -n "${FACTORY_REQUEST:-}" ]; then
+  ${FACTORY_CLI:-node "$W/bin/watchpost-factory"} lease-ok "$FACTORY_REQUEST" "${FACTORY_LEASE:-}" || { echo "STOP: ${FACTORY_REQUEST}'s lease is no longer valid; nothing released"; exit 1; }
+fi
+CAND="$(git rev-parse HEAD)"
 bash scripts/release.sh
+if [ "$(readlink "$DESK_HOME/current")" = "releases/${CAND:0:7}" ]; then
+  ${FACTORY_CLI:-node "$W/bin/watchpost-factory"} ledger record desk "$CAND" --how "release-desk.sh (${FACTORY_REQUEST:-$TASK})" --who factory \
+    ${FACTORY_REQUEST:+--req "$FACTORY_REQUEST"} ${FACTORY_LEASE:+--lease "$FACTORY_LEASE"} >/dev/null 2>&1 || echo "note: the release ledger could not be written"
+fi

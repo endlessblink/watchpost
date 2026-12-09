@@ -4,4 +4,7 @@
 set -euo pipefail
 export WATCHPOST_FACTORY_KEY="${WATCHPOST_FACTORY_KEY_PC_RUNNER:-${WATCHPOST_FACTORY_KEY:-}}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# $1: shadow-tick (default) or watch (the 10-minute watch pass, its own timer).
+CMD="${1:-shadow-tick}"
+if [[ "$CMD" == watch ]]; then exec flock -n "${FACTORY_HOME:-$HOME/.local/share/watchpost-factory}/watch.lock" "${NODE:-node}" bin/watchpost-factory watch; fi
 exec "${NODE:-node}" bin/watchpost-factory shadow-tick

@@ -70,6 +70,7 @@ describe('a bug starts from the reporter\'s confirmed symptom (9.12.2026)', () =
         plan.tasks[0].done[0].run = 'bash tests/x.sh';
         expect(vetShape(plan, { words: 'הודעה כפולה', symptom: 'my text stays in the box' }).join()).toMatch(/must reproduce exactly the symptom/);
         plan.tasks[0].done[0].symptom = true;
+        plan.symptom = { seen: 'אחרי ששולחים הודעה, הטקסט נשאר בתיבה', quote: 'הודעה כפולה' };
         expect(vetShape(plan, { words: 'הודעה כפולה', symptom: 'my text stays in the box' }).join()).not.toMatch(/symptom/);
     });
 });

@@ -85,7 +85,8 @@ describe('shadow replay', () => {
         commit('src/value.txt', 'fine\n', 'change');
         shadow.scan(store, 'demo', project());
         store.db.prepare("UPDATE shadow_tasks SET status='running'").run();  // the PC went off mid-replay
-        const out = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null' });
+        // (machine load is not what this test is about: a busy test machine must not skip the replay)
+        const out = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity });
         expect(out.replayed).toMatchObject({ status: 'passed' });
     });
 });

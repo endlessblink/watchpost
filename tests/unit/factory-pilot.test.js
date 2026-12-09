@@ -85,9 +85,12 @@ describe('read-only Factory pilot evidence', () => {
         const base = `http://127.0.0.1:${server.address().port}`;
         try {
             const page = await (await fetch(base + '/factory')).text();
-            expect(page).toContain('Evidence pilot');
-            expect(page).toContain('Human approval is required');
+            // The pilot section as the page really shows it (Hebrew, read-only: no action on it needs or takes approval).
+            expect(page).toContain('<details class="factory-details" id="pilot-details">');
+            expect(page).toContain('בדיקת תשתית');
+            expect(page).toContain('דוח לקריאה בלבד. הוא לא מפעיל תיקונים');
             expect(page).toContain("fetch('/api/factory/pilot'");
+            expect(page).not.toMatch(/fetch\('\/api\/factory\/pilot'[^)]*method/);
             expect(await (await fetch(base + '/api/factory/pilot')).json()).toEqual(state('missing'));
             const d = fixture();
             put(d);

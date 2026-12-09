@@ -1,0 +1,10 @@
+[Unit]
+Description=Watchpost factory restore drill: restore the newest backup into a temp folder and check it (monthly)
+
+[Service]
+Type=oneshot
+Environment=NODE=%h/.local/bin/node
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=/bin/bash -c 'exec "$NODE" bin/watchpost-factory restore-drill'
+Nice=10
+IOSchedulingClass=idle

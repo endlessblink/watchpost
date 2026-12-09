@@ -28,11 +28,34 @@ const runs = (run, file) => {
     return !!mod && new RegExp(`(^|[\\s'"])${mod.replace(/\./g, '\\.')}($|[\\s'"])`).test(line);
 };
 
+// A bug plan says what Noam sees, in plain Hebrew, tied to a quote of his words (9.12.2026: "double message" meant his
+// text stuck in the box after sending; the factory fixed "a message sent twice"). Words that can be read more than one
+// way are not planned: the plan is "unclear" with one closed question listing 2-4 readings, and Noam picks.
+const HEBREW = /\p{Script=Hebrew}/u;
+function vetBug(plan, words) {
+    if (plan.unclear) {
+        const r = Array.isArray(plan.readings) ? plan.readings.map(x => String(x || '').trim()).filter(Boolean) : [];
+        const p = [];
+        if (!String(plan.question || '').trim()) p.push('an unclear bug needs "question": one closed question to Noam');
+        if (r.length < 2 || r.length > 4 || new Set(r).size !== r.length) p.push('an unclear bug needs "readings": 2-4 different ways his words can be read');
+        return p;
+    }
+    const s = plan.symptom;
+    if (!s || typeof s !== 'object' || !String(s.seen || '').trim() || !String(s.quote || '').trim()) {
+        return ['a bug plan needs "symptom": {"seen": what Noam sees on the screen and when, in plain Hebrew, "quote": his exact words it restates}'];
+    }
+    const p = [];
+    if (!HEBREW.test(s.seen)) p.push('"symptom.seen" must say in plain Hebrew what Noam sees');
+    if (!norm(s.quote) || !norm(words).includes(norm(s.quote))) p.push('"symptom.quote" must be his exact words, as he wrote them');
+    return p;
+}
+
 // Rules 1 and 2. Returns a list of plain reasons (empty = the shape is acceptable).
-function vetShape(plan, { words, symptom = null }) {
+function vetShape(plan, { words, symptom = null, bug = !!symptom }) {
     const p = [];
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return ['the plan must be one JSON object'];
-    if (plan.unclear && !(Array.isArray(plan.tasks) && plan.tasks.length)) return [];
+    if (plan.unclear && !(Array.isArray(plan.tasks) && plan.tasks.length)) return bug ? vetBug(plan, words) : [];
+    if (bug) p.push(...vetBug(plan, words));
     const findings = Array.isArray(plan.findings) ? plan.findings : [];
     const ids = new Set();
     for (const f of findings) {
@@ -208,6 +231,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
         const prompt = [`You are the planner for project "${project}". Plan only; do not change any file in the project.`,
             `Noam's words: "${words}"`,
             symptom ? `This is a bug. What the reporter confirmed he sees (fix exactly this, nothing else): "${symptom}". One check must reproduce exactly this symptom and fail on today's code: mark that check "symptom": true in its "done" entry.` : '',
+            bug ? `Add to the plan "symptom": {"seen": "what Noam sees on the screen and when, in plain Hebrew", "quote": "his exact words that this restates"}. If his words can be read more than one way, do not plan: write {"unclear": "why", "question": "one closed question to Noam, in Hebrew", "readings": ["2-4 different readings of his words"]} and nothing else.` : '',
             evidence ? `Where to look and what is known:\n${evidence}` : '',
             refusedWith.length ? `Your previous plan was refused for these reasons; fix every one:\n- ${refusedWith.join('\n- ')}` : '', FORMAT].filter(Boolean).join('\n\n');
         const reuse = attempt === 1 && fromPlan;
@@ -232,8 +256,12 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             delete plan.unclear;
         }
         if (plan.unclear) {
-            require('./intake').planTasks(store, { project, repo, settings, ideaId, unclear: String(plan.unclear) });
-            return { result: 'unclear', reasons: [String(plan.unclear)] };
+            const bad = bug ? vetBug(plan, words) : [];
+            if (bad.length) { refusedWith = bad; store.event(project, ideaId, 'plan-refused', `attempt ${attempt}: ${bad.join('; ')}`); continue; }
+            // A bug read more than one way: one closed question with his readings, through the same pause-and-ask path.
+            const ask = bug ? `${String(plan.question).trim()} (${plan.readings.map((x, i) => `${i + 1}. ${String(x).trim()}`).join(' / ')}) — ${plan.unclear}` : String(plan.unclear);
+            require('./intake').planTasks(store, { project, repo, settings, ideaId, unclear: ask });
+            return { result: 'unclear', reasons: [ask], ...(bug ? { question: String(plan.question).trim(), readings: plan.readings } : {}) };
         }
         const tidied = tidy(plan);
         if (tidied.length) {
@@ -241,7 +269,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.writeFileSync(planFile, JSON.stringify(plan, null, 2));
             store.event(project, ideaId, 'plan-tidied', tidied.join('; ').slice(0, 600));
         }
-        let reasons = vetShape(plan, { words, symptom });
+        let reasons = vetShape(plan, { words, symptom, bug: !!bug });
         let results = [];
         if (!reasons.length) ({ reasons, results } = failFirst(repo, base, plan.tasks, { dir: path.join(dir, 'fail-first'), setup: settings.setup, env: { FACTORY_SOURCE_REPO: repo } }));
         fs.writeFileSync(path.join(dir, `vet-${attempt}.json`), JSON.stringify({ reasons, results }, null, 2));
@@ -250,7 +278,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.rmSync(answer, { force: true });
             // The plan itself goes into the brief: told only where the file is, a judge may read the project's own
             // tests instead (11.11.2026 real trial: Codex judged the repo's old test, not the planned checks).
-            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}".${symptom ? ` This is a bug, and the reporter confirmed that what he sees is exactly: "${symptom}". The check marked "symptom": true must reproduce exactly that symptom; a check that proves a different symptom (for example "the message is sent twice" when he sees his text staying in the box after sending) is a FAIL, and so is a plan that fixes anything else.` : ''} The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for? Each check was run on today's code (FAIL-FIRST below) and had to fail there: does it fail because today's code has the problem he described (its own assertion says so), or does it crash, time out, or hit something missing (a stack trace, "not found", a timeout, an unknown route)? A check that does not fail for the right reason would also fail after a correct fix: that is a FAIL. A task with "kind":"screen" is also walked in a headless browser by the factory's tester, one walk per listed scenario, so judge its scenarios as the page-level checks.\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nFAIL-FIRST (each check on today's code: exit and its last lines):\n${JSON.stringify(results, null, 1).slice(0, 6000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
+            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}".${symptom ? ` This is a bug, and the reporter confirmed that what he sees is exactly: "${symptom}". The check marked "symptom": true must reproduce exactly that symptom; a check that proves a different symptom (for example "the message is sent twice" when he sees his text staying in the box after sending) is a FAIL, and so is a plan that fixes anything else.` : ''}${bug ? ` The plan restates what he sees as "symptom" (seen, in plain Hebrew, and quote, his words): check it says the same as his words and the confirmed symptom. Then look at FAIL-FIRST for the check marked "symptom": true: if its failure on today's code does not show exactly that symptom (its own assertion names what he sees, e.g. "the text is still in the box after sending"), the plan is a FAIL.` : ''} The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for? Each check was run on today's code (FAIL-FIRST below) and had to fail there: does it fail because today's code has the problem he described (its own assertion says so), or does it crash, time out, or hit something missing (a stack trace, "not found", a timeout, an unknown route)? A check that does not fail for the right reason would also fail after a correct fix: that is a FAIL. A task with "kind":"screen" is also walked in a headless browser by the factory's tester, one walk per listed scenario, so judge its scenarios as the page-level checks.\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nFAIL-FIRST (each check on today's code: exit and its last lines):\n${JSON.stringify(results, null, 1).slice(0, 6000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             const j = runAgent(judge, { prompt: jp, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_ANSWER: answer, FACTORY_ROLE: 'plan-judge' } });
             if (j.refused) {
                 store.ask(project, ideaId, 'signin', `${ideaId || project}: the plan judge (${judge.name}) was not started: ${j.refused}. Sign the CLI in, then plan again.`, { safety: true });

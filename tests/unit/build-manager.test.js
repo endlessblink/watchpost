@@ -646,24 +646,27 @@ describe('persistent exact-revision queue', () => {
         expect(manager.job(job.id).status).toBe('queued'); expect(readFileSync(out, 'utf8')).toBe('two\nvalue\n');
     });
 
-    it('a check that answers "busy, try later" is tried again by itself and is never counted as a broken change', async () => {
+    it('a check that answers "busy, try later" fails fast with its reason, is not tried again here (only the factory retries) and is never counted as a broken change', async () => {
         const once = join(dir, 'busy-once');
         config.projects[0].full = [{ name: 'suite', laterExit: [75], retryAlone: true, timeoutSeconds: 5,
             argv: node(`const f=require('fs');if(!f.existsSync(${JSON.stringify(once)})){f.writeFileSync(${JSON.stringify(once)},'1');process.exit(75)}`) }]; reopen();
         const sha = save('good'); const job = manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
         expect(manager.job(job.id).status).toBe('interrupted'); expect(manager.job(job.id).error).toContain('busy');
         expect(manager.status().jobs.find(j => j.id === job.id).phases.filter(p => p.phase === 'full').map(p => p.result)).toEqual(['busy']);
-        const again = manager.latestChange('demo', sha, job.policy);
-        expect(again.attempt).toBe(2); expect(again.status).toBe('passed'); expect(manager.live('demo').sha).toBe(sha);
-        expect(manager.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n).toBe(0);
+        expect(manager.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE project='demo'").get().n).toBe(1);   // no second try here
+        const notes = manager.db.prepare('SELECT message FROM outbox').all().map(n => n.message);
+        expect(notes).toHaveLength(1); expect(notes[0]).toContain('only the factory retries'); expect(notes[0]).not.toContain('broke');
+        // Retried by hand (or by the factory) once the project is free, it passes: the change was never at fault.
+        manager.retry(job.id); await drain();
+        expect(manager.latestChange('demo', sha, job.policy).status).toBe('passed'); expect(manager.live('demo').sha).toBe(sha);
     });
 
-    it('a release step that keeps answering "try later" stops after three tries, stays not live and tells the terminal', async () => {
+    it('a release step that answers "try later" stops at once (no retry here), stays not live and tells the terminal', async () => {
         const deploy = { name: 'release', laterExit: [1], timeoutSeconds: 5, argv: node('process.exit(1)') };
         config.projects[0] = { ...config.projects[0], quick: [pass('fast')], full: [pass('all')], mode: 'release', deploy: [deploy] }; reopen();
         const sha = save('good'); manager.submit({ project: 'demo', sha, terminal: T1 }); await drain();
         const tries = manager.db.prepare("SELECT status FROM jobs WHERE project='demo' ORDER BY id").all();
-        expect(tries.map(t => t.status)).toEqual(['interrupted', 'interrupted', 'interrupted']);
+        expect(tries.map(t => t.status)).toEqual(['interrupted']);
         expect(manager.live('demo')).toBeNull();
         const notes = manager.db.prepare('SELECT message FROM outbox').all();
         expect(notes).toHaveLength(1); expect(notes[0].message).toContain('busy'); expect(notes[0].message).not.toContain('broke');

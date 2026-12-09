@@ -34,7 +34,9 @@ const prefixes = value => value === undefined || (Array.isArray(value) && value.
 class Interrupted extends Error {}
 class Busy extends Interrupted {}
 class PolicyChanged extends Error {}
-const MAX_ATTEMPTS = 3;
+// Single retry owner (reliability stage 1, Noam 09.12.2026): only the factory retries. A "busy, try later" is not
+// queued again here; the change waits with its reason until it is submitted again (or the factory takes it).
+const BUSY_REQUEUES = 0;
 const FIXER_AGENT = 'Release fixer';
 const FIXER_HOURS = 3;
 const FIXER_START_MS = 240000;
@@ -907,15 +909,15 @@ class BuildManager {
         this.finish(job.id, status, error);
         return this.notifyProblem(job, status, error);
     }
-    // "Busy, try later" from the project's own script: the same change is queued again by itself, a bounded
-    // number of times, unless a newer change is already on its way. Nobody is blamed.
+    // "Busy, try later" from the project's own script: it fails fast with the reason (BUSY_REQUEUES = 0: only the
+    // factory retries). Nobody is blamed, and a newer change already on its way needs no word.
     busy(job, project, error) {
         this.finish(job.id, 'interrupted', error);
         if (job.kind === 'bisect') return this.reblame(job.target);
         const newer = this.db.prepare(`SELECT id FROM jobs WHERE project=? AND kind='change' AND id>? AND status IN ${ACTIVE} LIMIT 1`).get(job.project, job.id);
         if (newer) return;
-        if (project?.policy === job.policy && job.attempt < MAX_ATTEMPTS) this.requeue(job);
-        else this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} is waiting: the project was busy ${MAX_ATTEMPTS} times in a row, so it is not being tried again by itself. Nothing is wrong with the change. Details: /builds in Watchpost.`);
+        if (project?.policy === job.policy && job.attempt <= BUSY_REQUEUES) this.requeue(job); // never, with 0
+        else this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} is waiting: the project was busy (${error}). The build manager does not try again by itself (only the factory retries); retry it on /builds when the project is free. Nothing is wrong with the change. Details: /builds in Watchpost.`);
     }
     notifyProblem(job, status, error) {
         if (job.kind === 'change') this.tell(job, 'result', `Build manager: ${job.project} ${short(job.sha)} was not checked (${status}). ${error}. Details: /builds in Watchpost.`);
