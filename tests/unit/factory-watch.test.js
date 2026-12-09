@@ -162,7 +162,10 @@ describe('live watchdog', () => {
         execFileSync('sleep', ['1.1']);
         const b = commit('saved after the restart');
         const p = { repo, live: { checkout: true, service: 'demo.service' } };
-        expect(watch.liveSha(p, { startedAt: () => new Date(Date.now() - 1050).toISOString() }).sha).toBe(a);
+        // Started just before b was saved, read from the record itself: a clock guess (now - 1050 ms) failed under the
+        // load of the full release checks (9.12.2026), when saving b took longer than that.
+        const savedB = execFileSync('git', ['log', '-g', '-1', '--format=%gd', '--date=iso-strict', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim().match(/\{(.+)\}/)[1];
+        expect(watch.liveSha(p, { startedAt: () => new Date(Date.parse(savedB) - 1).toISOString() }).sha).toBe(a);
         expect(watch.liveSha(p, { startedAt: () => later }).sha).toBe(b);
         expect(watch.liveSha(p, { startedAt: () => null }).sha).toBe(b);
     });
