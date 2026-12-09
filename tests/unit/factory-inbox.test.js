@@ -172,9 +172,9 @@ describe('factory inbox over HTTP', () => {
 
         // The runner releases through the project's own step, with the request and task in its environment.
         const out = path.join(root, 'released.txt');
-        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK" > ${out}` }, once: true, log: () => {} });
+        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK $FACTORY_LEASE" > ${out}` }, once: true, log: () => {} });
         expect(done).toMatchObject([{ status: 'done' }]);
-        expect(fs.readFileSync(out, 'utf8').trim()).toBe('REQ-1 TASK-1');
+        expect(fs.readFileSync(out, 'utf8').trim()).toMatch(/^REQ-1 TASK-1 [1-9]\d*$/);   // the release step gets the live lease
         expect((await (await call('GET', '/REQ-1', agentKey)).json()).status).toBe('done');
     });
 
