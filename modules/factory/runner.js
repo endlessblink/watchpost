@@ -23,6 +23,9 @@ class Factory {
     }
     db() { return this.store.db; }
     async step() {
+        // Never on a missing folder or a repo someone else owns (guard.js): nothing is planned, built, checked or joined.
+        const stop = require('./guard').blocked(this.store, { project: this.project, repo: this.repo });
+        if (stop) return { started: [], decided: [], released: [], blocked: stop.why };
         // Design step: ready screen tasks get mockups, then wait for Noam's pick (the dispatcher holds them).
         const roles = require('./roles');
         const { loadContract } = require('./contract');
@@ -86,6 +89,7 @@ class Factory {
         const log = [];
         for (;;) {
             log.push(await this.step());
+            if (log[log.length - 1].blocked) return log;
             if (!this.busy() && !this.db().prepare("SELECT 1 FROM runs WHERE project=? AND status='built'").get(this.project)) return log;
             if (Date.now() > until) throw new Error('the factory did not finish in time');
             await new Promise(r => setTimeout(r, everyMs));

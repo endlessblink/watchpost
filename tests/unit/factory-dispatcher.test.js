@@ -440,4 +440,52 @@ describe('dispatcher', () => {
         expect(d.step()).toEqual([]);
         expect(store.openQuestions('demo')[0].question).toMatch(/cannot tell what is live/);
     });
+    it('a repo that names another owner is not touched until Noam allows it with his token; the factory owners list counts too (9.12.2026)', async () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        fs.mkdirSync(path.join(repo, '.watchpost'), { recursive: true });
+        fs.writeFileSync(path.join(repo, '.watchpost', 'owner.json'), JSON.stringify({ owner: 'the Desk project thread' }));
+        expect(d.step()).toEqual([]);
+        expect(status('TASK-1')).toEqual([]);
+        const q = store.openQuestions('demo');
+        expect(q.map(x => [x.kind, x.safety])).toEqual([['owner', 1]]);
+        expect(q[0].question).toMatch(/belongs to the Desk project thread/);
+        const { allowOwner } = require('../../modules/factory/guard.js');
+        await expect(allowOwner(store, { project: 'demo', repo })).rejects.toThrow(/approval token/);
+        await allowOwner(store, { project: 'demo', repo, ...ok });
+        expect(d.pick()).toEqual(['TASK-1']);
+        // an owner named only in the factory's own list (a repo the factory must not write into)
+        fs.rmSync(path.join(repo, '.watchpost', 'owner.json'));
+        fs.writeFileSync(path.join(store.home, 'owners.json'), JSON.stringify({ [fs.realpathSync(repo)]: { owner: 'another thread' } }));
+        expect(d.pick()).toEqual([]);
+        expect(store.openQuestions('demo')[0].question).toMatch(/belongs to another thread/);
+    });
+
+    it('a project whose folder is gone is refused and marked missing, never deleted (9.12.2026)', () => {
+        const s = setup();
+        contractFor(s, 'TASK-1');
+        const away = `${repo}-moved`;
+        fs.renameSync(repo, away);
+        try {
+            expect(d.pick()).toEqual([]);
+            expect(d.pick()).toEqual([]);
+            expect(store.db.prepare("SELECT COUNT(*) n FROM events WHERE kind='missing'").get().n).toBe(1);
+            expect(require('../../modules/factory/guard.js').missing(store, 'demo')).toBe(true);
+        } finally { fs.renameSync(away, repo); }
+        expect(d.pick()).toEqual(['TASK-1']);
+        expect(require('../../modules/factory/guard.js').missing(store, 'demo')).toBe(false);
+    });
+
+    it('after each attempt the factory archives and removes its own old attempt branches; it keeps the last failure and never touches others (9.12.2026)', async () => {
+        const s = setup({ attempts: 3 });
+        contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
+        git('branch', 'someone-else');
+        for (let i = 0; i < 3; i++) { d.step(); await settle(); }
+        expect(status('TASK-1')).toEqual(['failed', 'failed', 'failed']);
+        const heads = git('for-each-ref', '--format=%(refname)', 'refs/heads').split('\n');
+        expect(heads.filter(h => h.includes('factory/'))).toEqual(['refs/heads/factory/task-1-a3']);
+        expect(heads).toContain('refs/heads/someone-else');
+        expect(git('for-each-ref', '--format=%(refname)', 'refs/factory-archive').split('\n')).toEqual(['refs/factory-archive/TASK-1/a1', 'refs/factory-archive/TASK-1/a2']);
+        expect(fs.readdirSync(path.join(repo, '.worktrees'))).toEqual(['factory-task-1-a3']);
+    });
 });

@@ -73,6 +73,8 @@ class Dispatcher {
         });
     }
     pick() {
+        // Never on a missing folder or a repo someone else owns (guard.js).
+        if (require('./guard').blocked(this.store, { project: this.project, repo: this.repo })) return [];
         // The factory failed on its own side too often today: no new build here until Noam answers (faults.js).
         if (require('./faults').paused(this.store, this.project)) return [];
         // Held until the project's line contains what is live again (liveBase); looked at again at most once a minute.
@@ -247,6 +249,7 @@ class Dispatcher {
         if (status === 'factory-fault') {
             const again = require('./faults').recordFault(this.store, { project: this.project, task: run.task, run: id, what: error, now: this.clock() });
             this.plan.setStatus(run.task, again ? 'planned' : 'paused');
+            require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
             return;
         }
         const failures = this.runs(run.task).filter(r => !['building', 'built', 'checked', 'joined', 'judge-stuck', 'factory-fault'].includes(r.status)).length;
@@ -258,6 +261,7 @@ class Dispatcher {
         } else {
             this.plan.setStatus(run.task, 'planned');
         }
+        require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
     }
     stop(run, status, why) {
         this.kill(run);

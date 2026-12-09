@@ -51,7 +51,7 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
         stdout: (r.stdout || '').trim() };
 }
 // Heavy checks (9.12.2026: factory checks and a Desk release ran their full lists at the same time and starved the
-// machine): one at a time per project under the factory's own lock, inside the project's own lock when its settings
+// machine): one at a time on the whole machine under the factory's own lock (Noam: one machine lock and one queue), inside the project's own lock when its settings
 // name one (check.lock: words put before the command, which must exit 75 when the project is busy), at low CPU and disk
 // priority. A lock still held after the wait means the checks did not run: the factory's side (faults.js), never the
 // change's. A check that fails while the machine is overloaded runs once more before it counts.
@@ -97,7 +97,7 @@ class Checker {
     // One heavy command for this project (see heavyArgv). Returns runCommand's result; busy: the locks were not free.
     heavy(command, cwd, run, minutes) {
         const waitSeconds = 60 * (this.settings.check?.lockWaitMinutes || 30);
-        const argv = heavyArgv(command, { lockFile: path.join(this.store.projectDir(this.project), 'heavy.lock'), waitSeconds, projectLock: this.settings.check?.lock || [] });
+        const argv = heavyArgv(command, { lockFile: path.join(this.store.home, 'heavy.lock'), waitSeconds, projectLock: this.settings.check?.lock || [] });
         const go = () => runCommand(argv, cwd, this.env(run), waitSeconds + 60 * minutes);
         let r = go();
         if (r.exit === BUSY) return { ...r, ok: false, busy: true };
@@ -136,6 +136,7 @@ class Checker {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
             } else this.plan.setStatus(run.task, 'planned');
+            require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
             return { result: 'rejected', reasons };
         };
         const runBase = run.base || contract.base;
@@ -292,6 +293,7 @@ class Checker {
                 this.store.event(this.project, run.task, 'joined', joined);
                 this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
                 if (!this.settings.release) this.store.event(this.project, run.task, 'finished', joined);
+                require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
                 if (this.onJoined) this.onJoined({ run, sha: joined });
                 return joined;
             } finally {
