@@ -67,7 +67,9 @@ async function hubClient({ url, key }) {
 }
 
 function localBoard() {
-    const sync = require('../lib/task-sync');
+    // The PC's own wp-task code (the board's one write path); from this checkout, else from the live Watchpost.
+    let sync;
+    try { sync = require('../lib/task-sync'); } catch { sync = require(path.join(os.homedir(), '.watchpost/lib/task-sync')); }
     const cfg = sync.config();
     if (!cfg.baseUrl) die('no Watchpost address on this machine (WATCHPOST_URL or ~/.config/watchpost/url)');
     const get = async route => {
