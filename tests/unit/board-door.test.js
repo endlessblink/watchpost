@@ -118,14 +118,14 @@ describe('the door', () => {
             { key: 'ok-key', title: '' },
             { key: 'ok-key', title: 't', status: 'deleted' },
             { key: 'ok-key', title: 't', priority: 'Urgent!!' },
-            { key: 'ok-key', title: 't', note: 'n'.repeat(1001) },
+            { key: 'ok-key', title: 't', note: 'n'.repeat(6001) },
             { key: 'ok-key', title: 't', run: 'rm -rf /' },
             { key: 'ok-key', title: { $gt: '' } },
         ];
         for (const body of bad) expect((await call('POST', '/tasks', research, body)).status, JSON.stringify(body)).toBe(400);
         expect((await call('POST', '/tasks', research, '[1,2]')).status).toBe(400);
         expect((await call('POST', '/tasks/no-such/status', research, { status: 'done' })).status).toBe(404);
-        expect((await call('POST', '/tasks', research, { key: 'big', title: 't', note: 'n'.repeat(9000) })).status).toBe(413);
+        expect((await call('POST', '/tasks', research, { key: 'big', title: 't', note: 'n'.repeat(40000) })).status).toBe(413);
         expect((await call('POST', '/tasks', research, { key: 'ctl', title: 'a\u0000b\u0007c' })).json.task.title).toBe('abc');
     });
 
@@ -179,6 +179,14 @@ describe('the PC pull', () => {
         await call('POST', '/tasks/r1/done', research, { note: 'summary posted' });
         await pullOnce({ hub: hubFor(sync), board });
         expect(board.ops.at(-1).status).toBe('done');
+    });
+
+    it("carries a long Hebrew note (Noam's words and the context) to the board whole", async () => {
+        const note = 'מילה '.repeat(1100).trim() + '\nContext: what a fresh agent needs';
+        expect((await call('POST', '/tasks', research, { key: 'long-note', title: 'Long note', note })).status).toBe(200);
+        const board = fakeBoard();
+        await pullOnce({ hub: hubFor(sync), board });
+        expect(board.ops[0].why).toContain(note);
     });
 
     it('shows a cancelled task as done on the board, naming what replaced it', () => {

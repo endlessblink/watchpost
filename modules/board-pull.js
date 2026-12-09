@@ -17,7 +17,7 @@ function boardOp(t, root) {
     ].filter(Boolean).join(' ');
     return {
         kind: 'add', project: root, key: t.key, title: t.title,
-        status: cancelled ? 'done' : t.status, priority: t.priority, why: why.slice(0, 1200),
+        status: cancelled ? 'done' : t.status, priority: t.priority, why: why.slice(0, 6500),
     };
 }
 

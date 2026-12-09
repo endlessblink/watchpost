@@ -21,7 +21,7 @@ const Database = require('better-sqlite3');
 
 const STATUSES = ['todo', 'in-progress', 'review', 'paused', 'blocked', 'done', 'cancelled'];
 const OPEN = ['todo', 'in-progress', 'review', 'paused', 'blocked'];
-const LIMITS = { title: 80, note: 1000, maxTasks: 2000, bodyBytes: 8192, perKeyPerMin: 120, badPerIpPerMin: 10, auditDays: 180 };
+const LIMITS = { title: 80, note: 6000, maxTasks: 2000, bodyBytes: 32768, perKeyPerMin: 120, badPerIpPerMin: 10, auditDays: 180 };
 const KEY_RE = /^[a-z0-9][a-z0-9._-]{1,60}$/;          // same task-key rule as wp-task
 const PROJECT_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const HOW = path.resolve(__dirname, '../docs/board-door.md');

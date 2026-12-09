@@ -5,7 +5,7 @@ its own key; a key can only see and change the tasks of its own project. This do
 deletes, runs code or starts a build.
 
 Address: `https://api.in-theflow.com/watchpost/api/board` · every call (except this page) carries
-`Authorization: Bearer <the project's key>` · bodies are JSON, at most 8 KB.
+`Authorization: Bearer <the project's key>` · bodies are JSON, at most 32 KB.
 
 ## Calls
 
@@ -19,7 +19,9 @@ Address: `https://api.in-theflow.com/watchpost/api/board` · every call (except 
 | One task | `GET /tasks/<key>` | |
 
 - `key`: 2-61 characters of `a-z 0-9 . _ -`, a stable name you choose for the task. Keep it; every later call uses it.
-- `title`: up to 80 characters. `note`: up to 1000. `priority`: `High`, `Medium` (default) or `Low`.
+- `title`: up to 80 characters. `note`: up to 6000. The note you open the task with is what
+  the board keeps: Noam's exact words, then a `Context:` part a fresh agent can work from. Notes on later calls stay in
+  the door's own record; the board gets the new status only. `priority`: `High`, `Medium` (default) or `Low`.
 - `status`: `todo`, `in-progress`, `review`, `paused`, `blocked`, `done`, `cancelled`.
 - Each answer carries the task, and `board.state`: `on the board`, `waiting for the PC` (Noam's PC brings it onto the
   board within a minute or two when it is on) or `refused: <why>` (fix it and send again).
