@@ -6,14 +6,16 @@
 //   POST /api/task/:id/comment?project=NAME   a comment on a project task; GET /api/task/:id/comments lists them
 //   GET  /api/project-tasks?project=NAME      a project's tasks, open first
 //   GET  /api/task-statuses                   every status a task can have, so a new one never breaks a client
-// Reads are open (the server listens on this machine and Tailscale only). A write from anywhere but this machine needs
+// Reads are open (the server listens on this machine and Tailscale only). Every write, also from this machine itself, needs
 // "Authorization: Bearer <key>": the factory key named "termfleet" (writeKeys) or a paired phone's token. Other agent
-// keys are refused here, so no agent can answer a decision in Noam's name. "Only Noam closes" is enforced elsewhere.
+// keys are refused here, so no agent can answer a decision in Noam's name (modules/factory/noam-writer.js).
+// "Only Noam closes" is enforced elsewhere.
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { Store, factoryHome } = require('../../modules/factory/store');
-const { Inbox, InboxError, whoIs } = require('../../modules/factory/inbox');
+const { Inbox, InboxError } = require('../../modules/factory/inbox');
+const { noamWriter, NEEDS_KEY } = require('../../modules/factory/noam-writer');
 
 // Status words are the ones POST /api/task/:id/status takes; the task DB's own words map onto them.
 const STATUSES = [
@@ -33,13 +35,6 @@ const MAX_ITEMS = 50;
 const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 
 class ApiError extends Error { constructor(code, message, extra = {}) { super(message); this.code = code; this.extra = extra; } }
-
-// This machine itself, not a request proxied in (Tailscale Serve and other proxies add these headers).
-function isLocalRequest(req) {
-    const ip = String(req.socket?.remoteAddress || '');
-    const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-    return loopback && !req.get('x-forwarded-for') && !req.get('tailscale-user-login') && !req.get('forwarded');
-}
 
 // ---------- today ----------
 // The nightly audit is a factory event of kind "audit" whose detail is JSON {summary, closed, stuck, created, problems}.
@@ -159,7 +154,7 @@ function commentView(c) {
     return { id: c.id, text: m ? content.slice(m[0].length) : content, by: m ? m[1] : null, at: c.created_at };
 }
 
-function mountTermfleetRoutes(app, { home, listProjects = () => [], engineForProject = () => undefined, isLocal = isLocalRequest,
+function mountTermfleetRoutes(app, { home, listProjects = () => [], engineForProject = () => undefined,
     writeKeys = ['termfleet'], otherWriter = () => null, auditFallback = () => null } = {}) {
     const dir = factoryHome(home);
     const send = (res, fn) => {
@@ -169,13 +164,9 @@ function mountTermfleetRoutes(app, { home, listProjects = () => [], engineForPro
     };
     const withStore = fn => { const store = new Store(home); try { return fn(store); } finally { store.close(); } };
     const writer = req => {
-        if (isLocal(req)) return 'noam';
-        const token = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-        const who = token ? whoIs(dir, token) : null;
-        if (who && writeKeys.includes(who.name)) return who.name;
-        const other = token ? otherWriter(token) : null;
-        if (other) return other;
-        throw new ApiError(401, 'from outside this machine a write needs Authorization: Bearer <WATCHPOST_KEY> (the termfleet key or a paired phone)');
+        const who = noamWriter(req, { dir, writeKeys, otherWriter });
+        if (!who) throw new ApiError(401, NEEDS_KEY);
+        return who;
     };
     // engineForProject: undefined = no such project, null = no task database Watchpost can use.
     const projectEngine = name => {
@@ -237,4 +228,4 @@ function mountTermfleetRoutes(app, { home, listProjects = () => [], engineForPro
     }));
 }
 
-module.exports = { mountTermfleetRoutes, isLocalRequest, STATUSES, pendingDecisions, answerDecision };
+module.exports = { mountTermfleetRoutes, STATUSES, pendingDecisions, answerDecision };

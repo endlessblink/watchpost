@@ -11,7 +11,7 @@ const { Inbox, addKey } = require('../../../modules/factory/inbox.js');
 const { createEngine } = require('../../../modules/task-engine.js');
 const { mountTermfleetRoutes } = require('../termfleet-api.js');
 
-let root, projRoot, store, engine, server, base, key, local;
+let root, projRoot, store, engine, server, base, key;
 beforeEach(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'termfleet-api-'));
     projRoot = path.join(root, 'proj');
@@ -25,14 +25,12 @@ beforeEach(async () => {
     db.prepare("INSERT INTO tasks(id,title,status,priority,created_at,updated_at) VALUES(?,?,?,?,?,?)").run('T-2', 'Open low', 'planned', 'P2', at, at);
     db.prepare("INSERT INTO tasks(id,title,status,priority,created_at,updated_at) VALUES(?,?,?,?,?,?)").run('T-3', 'Open high', 'in_progress', 'P0', at, at);
     db.close();
-    local = true;
     const app = express();
     app.use(express.json());
     mountTermfleetRoutes(app, {
         home: path.join(root, 'factory'),
         listProjects: () => [{ name: 'proj', root: projRoot }],
         engineForProject: name => (name === 'proj' ? engine : undefined),
-        isLocal: () => local,
     });
     await new Promise(r => { server = app.listen(0, '127.0.0.1', r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -40,7 +38,7 @@ beforeEach(async () => {
 afterEach(() => { server.close(); store.close(); engine.closeDb(); fs.rmSync(root, { recursive: true, force: true }); });
 
 const get = route => fetch(base + route).then(async r => ({ status: r.status, body: await r.json() }));
-const post = (route, body, auth) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) }, body: JSON.stringify(body) })
+const post = (route, body, auth = key) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) }, body: JSON.stringify(body) })
     .then(async r => ({ status: r.status, body: await r.json() }));
 
 function needsNoam(kind = 'question') {
@@ -70,15 +68,13 @@ describe('task comments', () => {
         expect(list.body.comments).toEqual([expect.objectContaining({ id: c.body.comment.id, text: 'looks good', by: 'noam' })]);
         expect((await post('/api/task/NOPE-1/comment?project=proj', { text: 'x' })).status).toBe(404);
     });
-    it('needs a key from outside this machine', async () => {
-        local = false;
-        expect((await post('/api/task/T-2/comment?project=proj', { text: 'x' })).status).toBe(401);
+    it('needs a key, also from this machine itself', async () => {
+        expect((await post('/api/task/T-2/comment?project=proj', { text: 'x' }, null)).status).toBe(401);
         expect((await post('/api/task/T-2/comment?project=proj', { text: 'x' }, 'wpf_wrong')).status).toBe(401);
         expect((await post('/api/task/T-2/comment?project=proj', { text: 'x', by: 'noam' }, key)).status).toBe(200);
         expect((await get('/api/project-tasks?project=proj')).status).toBe(200); // reads stay open
     });
-    it('refuses any other agent key from outside, so no agent answers in Noam\'s name', async () => {
-        local = false;
+    it('refuses any other agent key, so no agent answers in Noam\'s name', async () => {
         const codex = addKey(path.join(root, 'factory'), { name: 'codex' });
         expect((await post('/api/task/T-2/comment?project=proj', { text: 'x' }, codex)).status).toBe(401);
     });
@@ -93,6 +89,11 @@ describe('decisions', () => {
         expect(d.body.pending).toBe(3);
         expect(d.body.decisions.map(x => x.source).sort()).toEqual(['approval', 'factory_question', 'inbox']);
         for (const x of d.body.decisions) expect(x.id).toMatch(/^(factory_question|approval|inbox):\d+$/);
+    });
+    it('refuses an answer from this machine without the key, and keeps the question open', async () => {
+        const qid = store.ask('proj', 'T-2', 'release', 'Put T-2 live?');
+        expect((await post(`/api/decisions/factory_question:${qid}/answer`, { value: 'approve' }, null)).status).toBe(401);
+        expect((await get('/api/decisions')).body.pending).toBe(1);
     });
     it('records one answer and refuses a second with the recorded one', async () => {
         const qid = store.ask('proj', 'T-2', 'release', 'Put T-2 live?');

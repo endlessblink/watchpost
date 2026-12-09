@@ -3,7 +3,8 @@
 // columns per project). Data only from factory state. Questions are batched on the board; answering one is the only
 // write, and it only records his answer (the factory acts on it at its next step).
 const path = require('path');
-const { Store } = require('./store');
+const { Store, factoryHome } = require('./store');
+const { noamWriter, NEEDS_KEY } = require('./noam-writer');
 const { metrics } = require('./metrics');
 const { loadContract } = require('./contract');
 const { readPilot } = require('./pilot');
@@ -47,6 +48,7 @@ function mountFactoryRoutes(app, { home, pilotFile, pilotNow } = {}) {
         try { res.set('Cache-Control', 'no-store').json(boardData(store)); } catch (e) { res.status(500).json({ error: e.message }); } finally { store.close(); }
     });
     app.post('/api/factory/questions/:id', (req, res) => {
+        if (!noamWriter(req, { dir: factoryHome(home) })) return res.status(401).json({ error: NEEDS_KEY });
         const answer = String(req.body?.answer || '').trim().toLowerCase();
         if (!['yes', 'no', 'later', 'seen'].includes(answer) && !/^pick:[1-9]$/.test(answer)) return res.status(400).json({ error: 'answer must be yes, no, later, seen or pick:N' });
         const store = open();
