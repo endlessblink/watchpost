@@ -288,5 +288,8 @@ describe('work found in git that nobody registered', () => {
         expect(await r.json()).toMatchObject({ status: 'seen', sha, branch: 'feat/x' });
         const d = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha });
         expect(await d.json()).toMatchObject({ duplicate: true });
+        const pc = await call('POST', '', runnerKey, { project: 'desk', words: 'From the PC', doing: 'seen', sha: 'c'.repeat(40), branch: 'main' });
+        expect(await pc.json()).toMatchObject({ status: 'seen', agent: 'vps' });
+        expect((await call('POST', '', runnerKey, { project: 'desk', words: 'do it' })).status).toBe(403);
     });
 });

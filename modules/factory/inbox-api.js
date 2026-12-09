@@ -44,8 +44,9 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
 
     app.get('/api/factory/inbox/how', (_req, res) => res.type('text/markdown; charset=utf-8').send(fs.readFileSync(HOW, 'utf8')));
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
-        if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
         const b = req.body || {};
+        // A runner key may report work it found in git ("seen"), but never hand in work for itself to do.
+        if (who.role !== 'agent' && !(who.role === 'runner' && b.doing === 'seen')) throw new InboxError(403, 'use an agent key to hand in work (a runner key may only report "seen" work)');
         return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes, sha: b.sha, branch: b.branch });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
