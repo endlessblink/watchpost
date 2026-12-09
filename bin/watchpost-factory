@@ -283,7 +283,7 @@ async function main() {
     }
     case 'backup': case 'restore-drill': {
         const backup = require('../modules/factory/backup');
-        const r = cmd === 'backup' ? await backup.backup({ home: option('--home'), keepDays: Number(option('--keep')) || 14 }) : await backup.restoreDrill({ home: option('--home') });
+        const r = cmd === 'backup' ? await backup.backup({ home: option('--home') || undefined, keepDays: Number(option('--keep')) || 14 }) : await backup.restoreDrill({ home: option('--home') || undefined });
         console.log(JSON.stringify(r));
         return r.ok ? 0 : 1;
     }

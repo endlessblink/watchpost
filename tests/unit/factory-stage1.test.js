@@ -131,6 +131,18 @@ describe('backup and restore drill', () => {
         try { expect(st.db.prepare("SELECT kind FROM events WHERE kind IN ('backup','restore-drill') ORDER BY id").all().map(e => e.kind)).toEqual(['backup', 'restore-drill']); } finally { st.close(); }
     });
 
+    it('the commands run as the timers start them (no --home: the factory home from the environment)', () => {
+        const home = path.join(root, 'home');
+        const st = new Store(home); require('../../modules/factory/shadow.js').ensure(st); st.close();
+        const env = { ...process.env, WATCHPOST_FACTORY_HOME: home };
+        const b = spawnSync('node', [CLI, 'backup', '--keep', '14'], { encoding: 'utf8', env });
+        expect(b.status, b.stderr).toBe(0);
+        expect(JSON.parse(b.stdout)).toMatchObject({ ok: true });
+        const d = spawnSync('node', [CLI, 'restore-drill'], { encoding: 'utf8', env });
+        expect(d.status, d.stderr).toBe(0);
+        expect(JSON.parse(d.stdout)).toMatchObject({ ok: true });
+    });
+
     it('a damaged copy is not kept and the backup says so', async () => {
         const home = path.join(root, 'home');
         new Store(home).close();
