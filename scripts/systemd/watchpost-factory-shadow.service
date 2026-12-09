@@ -1,0 +1,11 @@
+[Unit]
+Description=Watchpost factory shadow pass: replay real changes on a private copy, learn, report (Noam 09.12.2026)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/watchpost/agent.env
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=%h/.local/bin/node bin/watchpost-factory shadow-tick
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h

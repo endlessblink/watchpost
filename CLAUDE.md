@@ -48,3 +48,16 @@ stale description in a bot's own repo; those mismatches surface as drift.
 
 ## Formatting Rules
 - **Task title rule:** MASTER_PLAN.md summary table titles MUST be max 80 chars. Put file lists, error details, and technical specifics in the `####` detailed section, not the table row. The Watchpost API rejects titles > 80 chars.
+
+## Building and releasing Watchpost (Noam 09.12.2026)
+
+- Read the factory switch for `watchpost` first (`node bin/watchpost-factory mode watchpost`): off or shadow, you build
+  and release yourself; enforce, hand it to the factory. Full rule: `docs/factory-agent-rule.md`.
+- Bugs: before fixing, write back to Noam in one line what you understand he sees, in his words, and wait for his yes.
+  Prove the fix with a check that fails before it and passes after.
+- Release only with `scripts/release-watchpost.sh`: one release at a time, and after 2 failed releases of the same
+  version it stops; then tell Noam in one line what failed and why, and wait.
+- Heavy checks (full test or browser suites) one at a time, at low priority (`nice -n 10 ionice -c3`), under the
+  machine's heavy lock (`~/.local/share/watchpost-factory/heavy.lock`); the release script does this for you.
+- Register the task in Watchpost (warn-only): POST `$WATCHPOST_FACTORY_URL/api/factory/inbox` with
+  `{"project":"watchpost","words":"<his words>","doing":"self"}`; if it fails, carry on and say so once.

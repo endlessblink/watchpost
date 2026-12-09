@@ -113,3 +113,29 @@ Rules decide, AI does the creative and judgment work. `modules/factory/roles.js`
 - **Every stop leaves a question** for the hub to send: attempts, time, spend, daily cap, sign-in, faults past the
   budget, live base, owner stops, a failed release, a joined change not released (busy or blocked) or not taken by
   the build manager.
+
+## The switch, shadow mode and the way back (Noam 09.12.2026)
+
+- **Switch per project** on the hub: off, shadow or enforce (`GET /api/factory/inbox/mode?project=`). The factory reads
+  it before every step (`mode.js`); no hub, no key or a bad answer = shadow. Only enforce plans, builds, checks, joins or
+  releases (`runner.js`, `scripts/release-desk.sh`). Agents read the same switch (docs/factory-agent-rule.md).
+- **Shadow** (`shadow.js`, timer `scripts/systemd/watchpost-factory-shadow.timer`, every 15 minutes): each new commit
+  on a project's line (shadow.json in the factory home) is replayed on a private `git clone --shared` under the factory
+  home, never in the real repo (no branch, worktree, ref, push or release), with a throwaway port and store. The project's
+  checks run under the machine's heavy lock at low priority, one replay at a time, only when the machine is quiet, no
+  release of the project is running and no enforce project has work; at most $5 of estimated usage a day. A check that
+  fails before the change too is a broken check: a factory fault. Today a replay runs the checks only; it does not run
+  the planner or a builder.
+- **Ledger**: each replay against what happened later (a revert, a commit naming it, or a fix of the same files within
+  3 days = shipped a bug; 7 quiet days = fine): caught, false_blocks, missed, extra_minutes, extra_usd per month.
+- **Streak and the 7 numbers**: clean replays in a row per project (any factory fault or factory wait timeout resets it
+  to 0) and continues_without_token, stop_delivery_ack_5min, unreleased_live_versions (recorded, not counted in shadow),
+  attempts_burned_by_faults, end_to_end_unsteered, failure_drills (6 drills, run again after each factory change),
+  code_drift; a snapshot a day. `watchpost-factory shadow-report` gives it all as JSON for the board.
+- **Lines and the way back**: one line a day (faults, agreement) and one a week (progress) through the hub's notify
+  command (`WATCHPOST_FACTORY_NOTIFY`; without it they wait in shadow_lines for the hub). At 20 clean in a row and 14
+  days all met: ONE safety question with the value numbers, saying plainly when the value is low. Noam's one-time token
+  (action reconnect) sets enforce on the hub; declining keeps shadow.
+- **Load**: locks per repo plus heavy slots per machine (`FACTORY_HEAVY_SLOTS`, default 1); light steps never wait for
+  another project. Queue wait per task is recorded ('waited'); as a gate, a task that waits past limits.maxWaitMinutes
+  (30) goes back to its agent ("factory wait timeout", counted against the factory).

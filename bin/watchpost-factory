@@ -41,6 +41,14 @@ function usage() {
   limit DIR TASK spendOverDayUsd N --approval T   This task's next build may start over today's cap, up to $N over
   reopen DIR TASK --why TEXT --approval T   A joined task the release refused: one more attempt from the joined line
   retry DIR TASK --approval T [--note TEXT]   Noam's "retry" for a stopped task: one more attempt, same limits
+  idea DIR "words" --bug          a bug report in the reporter's words: nothing is planned until he confirms the symptom
+  symptom DIR IDEA --symptom TEXT --approval T   the symptom the reporter confirmed he sees (the fix is checked against it)
+  allow-owner DIR --approval T    let the factory work on a repo that names another owner
+  mode PROJECT                    the project's switch on the hub: off, shadow or enforce (unreachable = shadow)
+  shadow-tick                     one shadow pass (the timer runs it): new changes, one private replay, outcomes, lines
+  shadow-report [PROJECT]         streak, the 7 numbers, value this month, queue waits (JSON, for the board)
+  shadow-reconnect PROJECT --approval T | --decline   Noam's answer to a reconnect card
+  drills                          run the 6 failure drills and keep their results
   status [DIR] [--json]          The board numbers and the open questions for Noam
 
   Inbox (any agent, anywhere, hands work in over HTTP; see docs/factory-inbox.md):
@@ -199,6 +207,44 @@ async function main() {
         try { console.log(JSON.stringify(await require('../modules/factory/intake').retry(store, { project: s.name, repo: dir, settings: s, task: rest[1], note, approval }))); return 0; }
         finally { store.close(); }
     }
+    case 'mode': {
+        console.log(JSON.stringify(await require('../modules/factory/mode').readMode(rest[0] || ''))); return 0;
+    }
+    case 'shadow-tick': case 'shadow-report': case 'shadow-reconnect': case 'drills': {
+        const { Store } = require('../modules/factory/store');
+        const shadow = require('../modules/factory/shadow');
+        const home = option('--home');
+        if (cmd === 'shadow-tick' && !process.env.FACTORY_SHADOW_LOCKED) {
+            // One pass at a time on the machine: run again under the shadow lock, or skip quietly when it is held.
+            const st = new Store(home); const lock = path.join(st.home, 'shadow.lock'); st.close();
+            const r = require('child_process').spawnSync('flock', ['-n', lock, process.execPath, __filename, cmd, ...(home ? ['--home', home] : [])],
+                { stdio: 'inherit', env: { ...process.env, FACTORY_SHADOW_LOCKED: '1' } });
+            if (r.status === 1) console.log('another shadow pass is running');
+            return r.status === 1 ? 0 : r.status;
+        }
+        const store = new Store(home);
+        try {
+            if (cmd === 'shadow-tick') console.log(JSON.stringify(await shadow.tick(store, { held: true, drills: true })));
+            else if (cmd === 'shadow-report') {
+                const names = rest[0] ? [rest[0]] : Object.keys(shadow.config(store).projects);
+                console.log(JSON.stringify(Object.fromEntries(names.map(n => [n, shadow.report(store, n)])), null, 2));
+            } else if (cmd === 'shadow-reconnect') console.log(JSON.stringify(await shadow.answerReconnect(store, rest[0] || '', { token: option('--approval') || '', decline: flag('--decline') })));
+            else console.log(JSON.stringify(shadow.runDrills(store)));
+            return 0;
+        } finally { store.close(); }
+    }
+    case 'symptom': case 'allow-owner': {
+        const dir = path.resolve(rest[0] || '.');
+        const s = project(dir);
+        const { Store } = require('../modules/factory/store');
+        const store = new Store(option('--home'));
+        try {
+            const r = cmd === 'symptom'
+                ? await require('../modules/factory/intake').confirmSymptom(store, { project: s.name, repo: dir, settings: s, ideaId: rest[1], symptom: option('--symptom') || '', approval: option('--approval') || '' })
+                : await require('../modules/factory/guard').allowOwner(store, { project: s.name, repo: dir, approval: option('--approval') || '' });
+            console.log(JSON.stringify(r)); return 0;
+        } finally { store.close(); }
+    }
     case 'idea': case 'plan': case 'run': case 'status': {
         const fs = require('fs');
         const home = option('--home');
@@ -222,7 +268,7 @@ async function main() {
             gate.requireManualReview({ repo: dir, settings: s });
             if (cmd === 'idea') {
                 const ledger = option('--ledger') || '';
-                console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger }));
+                console.log(require('../modules/factory/intake').idea(store, { project: s.name, repo: dir, settings: s, words: rest[1], ledger, bug: flag('--bug') }));
                 return 0;
             }
             if (cmd === 'plan') {

@@ -50,6 +50,30 @@ describe('intake and plan', () => {
     });
 });
 
+describe('a bug starts from the reporter\'s confirmed symptom (9.12.2026)', () => {
+    it('nothing is planned until he confirms what he sees with his token, and the plan must reproduce exactly that', async () => {
+        const { confirmSymptom } = require('../../modules/factory/intake.js');
+        const { vetShape } = require('../../modules/factory/planner.js');
+        const id = idea(store, { project: 'demo', repo, settings, words: 'הודעה כפולה', bug: true });
+        const q = store.openQuestions('demo');
+        expect(q.map(x => [x.kind, x.safety])).toEqual([['symptom', 1]]);
+        expect(q[0].question).toContain('"הודעה כפולה"');
+        const task = (mark) => ({ key: 'a', title: 'Fix it', touches: ['src/a.txt'], done: [{ name: 'repro', run: 'grep -q ok src/a.txt', ...(mark ? { symptom: true } : {}) }] });
+        expect(() => planTasks(store, { project: 'demo', repo, settings, ideaId: id, tasks: [task(true)] })).toThrow(/without a symptom/);
+        await expect(confirmSymptom(store, { project: 'demo', repo, settings, ideaId: id, symptom: 'my text stays in the box after I send it' })).rejects.toThrow(/approval token/);
+        await confirmSymptom(store, { project: 'demo', repo, settings, ideaId: id, symptom: 'my text stays in the box after I send it', approval: 't', consume: async () => ({ ok: true }) });
+        expect(store.openQuestions('demo')).toEqual([]);
+        expect(() => planTasks(store, { project: 'demo', repo, settings, ideaId: id, tasks: [task(false)] })).toThrow(/"symptom": true/);
+        expect(Object.keys(planTasks(store, { project: 'demo', repo, settings, ideaId: id, tasks: [task(true)] }))).toEqual(['a']);
+        // the planner's rules: no check marked as the symptom is a reason to send the plan back
+        const plan = { tasks: [{ ...task(false), serves: 'הודעה כפולה', hidden: [{ path: 'tests/x.sh', content: 'x' }] }] };
+        plan.tasks[0].done[0].run = 'bash tests/x.sh';
+        expect(vetShape(plan, { words: 'הודעה כפולה', symptom: 'my text stays in the box' }).join()).toMatch(/must reproduce exactly the symptom/);
+        plan.tasks[0].done[0].symptom = true;
+        expect(vetShape(plan, { words: 'הודעה כפולה', symptom: 'my text stays in the box' }).join()).not.toMatch(/symptom/);
+    });
+});
+
 describe('the whole line, idea to live', () => {
     it('two dependent tasks are built, checked, joined, released, and the idea closes', async () => {
         const ideaId = idea(store, { project: 'demo', repo, settings, words: 'Two small things' });
@@ -57,7 +81,7 @@ describe('the whole line, idea to live', () => {
             { key: 'a', title: 'First thing', touches: ['src/a.txt'], done: [{ name: 'a written', run: 'grep -q ok src/a.txt' }] },
             { key: 'b', title: 'Second thing', touches: ['src/b.txt'], after: ['a'], done: [{ name: 'b written', run: 'grep -q ok src/b.txt' }] },
         ] });
-        const f = new Factory({ store, project: 'demo', repo, settings, builder: BUILDER, checker: { name: 'codex' }, release: 'direct' });
+        const f = new Factory({ store, project: 'demo', repo, settings, builder: BUILDER, checker: { name: 'codex' }, release: 'direct', mode: 'enforce' });
         const log = await f.drain({ everyMs: 100, maxMs: 60000 });
         f.close();
         expect(log.flatMap(s => s.decided.map(d => [d.task, d.result]))).toEqual([[ids.a, 'passed'], [ids.b, 'passed']]);
@@ -74,7 +98,7 @@ describe('the whole line, idea to live', () => {
             { key: 'a', title: 'First thing', touches: ['src/a.txt'], done: [{ name: 'a written', run: 'grep -q ok src/a.txt' }] },
         ] });
         const busy = { ...settings, release: `bash -c 'echo busy; exit 75'` };
-        const f = new Factory({ store, project: 'demo', repo, settings: busy, builder: BUILDER, checker: { name: 'codex' }, release: 'direct' });
+        const f = new Factory({ store, project: 'demo', repo, settings: busy, builder: BUILDER, checker: { name: 'codex' }, release: 'direct', mode: 'enforce' });
         const log = await f.drain({ everyMs: 100, maxMs: 60000 });
         f.close();
         expect(log.flatMap(s => s.released.map(r => r.result))).toEqual(['busy']);

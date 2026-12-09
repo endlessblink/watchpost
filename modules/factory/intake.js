@@ -12,16 +12,46 @@ function openPlan(store, project, repo, settings) {
 }
 
 // Record an idea. Returns its task id in the plan.
-function idea(store, { project, repo, settings, words, ledger = '' }) {
+// bug: a bug report. Its reporter's words are kept verbatim, and nothing is planned for it until the reporter has
+// confirmed what exactly he sees (confirmSymptom). 7.12.2026 Desk: Noam wrote "double message" and meant the text
+// that stays in the box after sending; the factory read "a message sent twice", fixed that, and nobody asked him.
+function idea(store, { project, repo, settings, words, ledger = '', bug = false }) {
     if (!words || !words.trim()) throw new Error('An idea needs Noam\'s words.');
     const plan = openPlan(store, project, repo, settings);
     try {
         const short = words.trim().replace(/\s+/g, ' ');
-        const id = plan.addTask(`Idea: ${short.length > 70 ? short.slice(0, 67) + '...' : short}`,
+        const id = plan.addTask(`${bug ? 'Bug' : 'Idea'}: ${short.length > 70 ? short.slice(0, 67) + '...' : short}`,
             `**Noam's words**: "${words.trim()}"\n${ledger ? `**Ledger**: ${ledger}\n` : ''}**Dependencies**: none\n**Passes when**: every task planned for it is live.`);
         store.event(project, id, 'idea', `${ledger ? ledger + ': ' : ''}${short}`);
+        if (bug) {
+            store.event(project, id, 'bug', JSON.stringify({ words: words.trim() }));
+            store.ask(project, id, 'symptom', `${id}, your words: "${words.trim()}". Before anything is planned: what exactly do you see? Your confirmed description is what the fix is checked against.`, { safety: true });
+            plan.setStatus(id, 'paused');
+        }
         return id;
     } finally { plan.close(); }
+}
+
+// A bug idea: { words, symptom } (symptom is null until the reporter confirmed it); null for any other idea.
+function bugOf(store, project, ideaId) {
+    if (!ideaId) return null;
+    const b = store.db.prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='bug' ORDER BY id DESC LIMIT 1").get(project, ideaId);
+    if (!b) return null;
+    const s = store.db.prepare("SELECT detail FROM events WHERE project=? AND task=? AND kind='symptom' ORDER BY id DESC LIMIT 1").get(project, ideaId);
+    return { words: JSON.parse(b.detail).words, symptom: s ? JSON.parse(s.detail).text : null };
+}
+
+// The reporter confirms what he sees, word for word, with his one-time token; then the bug may be planned.
+async function confirmSymptom(store, { project, repo, settings, ideaId, symptom, approval, consume }) {
+    const bug = bugOf(store, project, ideaId);
+    if (!bug) throw new Error(`${ideaId} is not a bug report`);
+    if (!symptom || !symptom.trim()) throw new Error('say exactly what the reporter sees (--symptom), in his confirmed words');
+    const seen = await approved({ project, task: ideaId, action: 'symptom', attempt: null, approval, consume }, store);
+    store.event(project, ideaId, 'symptom', JSON.stringify({ text: symptom.trim(), approval: seen }));
+    for (const q of store.db.prepare("SELECT id FROM questions WHERE project=? AND task=? AND kind='symptom' AND status='open'").all(project, ideaId)) store.answer(q.id, symptom.trim());
+    const plan = openPlan(store, project, repo, settings);
+    try { plan.setStatus(ideaId, 'planned'); } finally { plan.close(); }
+    return { ideaId, words: bug.words, symptom: symptom.trim() };
 }
 
 // Turn a plan into tasks with contracts. tasks: [{ key, title, touches, done: [{name, run}], hidden: [{path, content}],
@@ -36,6 +66,9 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
         return {};
     }
     if (!Array.isArray(tasks) || !tasks.length) throw new Error('A plan needs at least one task.');
+    const bug = bugOf(store, project, ideaId);
+    if (bug && !bug.symptom) throw new Error(`${ideaId} is a bug report without a symptom the reporter confirmed; nothing is planned until he does`);
+    if (bug && !tasks.some(t => (t.done || []).some(d => d && d.symptom === true))) throw new Error(`${ideaId}: a bug plan needs a check marked "symptom": true that reproduces the confirmed symptom`);
     const keys = new Set();
     for (const t of tasks) {
         const where = `task "${t.key || t.title}"`;
@@ -182,4 +215,4 @@ async function setTaskLimit(store, { project, task, key, value, approval, consum
     return { task, key, value: n };
 }
 
-module.exports = { idea, planTasks, retry, recheck, reopen, setTaskLimit, FACTORY_SIDE };
+module.exports = { idea, bugOf, confirmSymptom, approved, planTasks, retry, recheck, reopen, setTaskLimit, FACTORY_SIDE };

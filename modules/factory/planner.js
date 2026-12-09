@@ -29,7 +29,7 @@ const runs = (run, file) => {
 };
 
 // Rules 1 and 2. Returns a list of plain reasons (empty = the shape is acceptable).
-function vetShape(plan, { words }) {
+function vetShape(plan, { words, symptom = null }) {
     const p = [];
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return ['the plan must be one JSON object'];
     if (plan.unclear && !(Array.isArray(plan.tasks) && plan.tasks.length)) return [];
@@ -66,6 +66,7 @@ function vetShape(plan, { words }) {
             if (TRIVIAL.test(runText(d.run))) p.push(`${where}: check "${d.name}" proves nothing (it always passes)`);
             else if (!hidden.some(h => h && runs(d.run, h.path))) p.push(`${where}: check "${d.name}" must run one of the task's own test files, so it can be kept away from the builder`);
         }
+        if (symptom) for (const d of t.done) if (d && d.symptom === true && t.guard) p.push(`${where}: the check that reproduces the confirmed symptom must fail on today's code, so it cannot be a "guard"`);
         for (const h of hidden) if (!h || typeof h.path !== 'string' || typeof h.content !== 'string' || !h.content.trim()) p.push(`${where}: each test file needs a path and content`);
         // Something Noam sees on a screen is proven in a browser, not only by server tests: a screen task lists the
         // scenarios the tester walks in a headless browser (7.12.2026 Desk pilot: the judge refused a server-only plan
@@ -73,6 +74,11 @@ function vetShape(plan, { words }) {
         if (t.kind === 'screen' && !(Array.isArray(t.scenarios) && t.scenarios.some(s => String(typeof s === 'string' ? s : s?.text || '').trim()))) {
             p.push(`${where}: a screen task lists the "scenarios" a person would do on the page (the factory's tester walks them in a browser)`);
         }
+    }
+    // A bug: one check, marked "symptom": true, reproduces exactly the symptom the reporter confirmed (7.12.2026 Desk:
+    // "double message" was his text staying in the box, the factory fixed a message sent twice).
+    if (symptom && !tasks.some(t => t && Array.isArray(t.done) && t.done.some(d => d && d.symptom === true))) {
+        p.push(`no check is marked "symptom": true; one check must reproduce exactly the symptom the reporter confirmed: "${symptom}"`);
     }
     return p;
 }
@@ -184,6 +190,13 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
     if (!judge) throw new Error('No plan judge in the settings file ("planJudge": { name, argv }); a plan is never accepted on the rules alone.');
     if (judge.name === planner.name) throw new Error('The plan judge must be a different agent from the planner.');
     repo = path.resolve(repo);
+    const stop = require('./guard').blocked(store, { project, repo });
+    if (stop) return { result: 'not-started', reasons: [stop.why] };
+    // A bug is planned only from the reporter's own words and the symptom he confirmed (intake.confirmSymptom).
+    const bug = require('./intake').bugOf(store, project, ideaId);
+    if (bug && !bug.symptom) return { result: 'waiting-symptom', reasons: [`${ideaId}: the reporter has not confirmed what he sees yet`] };
+    const symptom = bug ? bug.symptom : null;
+    if (bug) words = bug.words;
     base = spawnSync('git', ['rev-parse', `${base}^{commit}`], { cwd: repo, encoding: 'utf8' }).stdout.trim();
     const dir = path.join(store.projectDir(project), 'plan', ideaId || `plan-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
@@ -193,7 +206,9 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
         const planFile = path.join(dir, `plan-${attempt}.json`);
         fs.rmSync(planFile, { force: true });
         const prompt = [`You are the planner for project "${project}". Plan only; do not change any file in the project.`,
-            `Noam's words: "${words}"`, evidence ? `Where to look and what is known:\n${evidence}` : '',
+            `Noam's words: "${words}"`,
+            symptom ? `This is a bug. What the reporter confirmed he sees (fix exactly this, nothing else): "${symptom}". One check must reproduce exactly this symptom and fail on today's code: mark that check "symptom": true in its "done" entry.` : '',
+            evidence ? `Where to look and what is known:\n${evidence}` : '',
             refusedWith.length ? `Your previous plan was refused for these reasons; fix every one:\n- ${refusedWith.join('\n- ')}` : '', FORMAT].filter(Boolean).join('\n\n');
         const reuse = attempt === 1 && fromPlan;
         if (reuse) { fs.copyFileSync(fromPlan, planFile); store.event(project, ideaId, 'plan-reused', `attempt 1: ${fromPlan}`); }
@@ -226,7 +241,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.writeFileSync(planFile, JSON.stringify(plan, null, 2));
             store.event(project, ideaId, 'plan-tidied', tidied.join('; ').slice(0, 600));
         }
-        let reasons = vetShape(plan, { words });
+        let reasons = vetShape(plan, { words, symptom });
         let results = [];
         if (!reasons.length) ({ reasons, results } = failFirst(repo, base, plan.tasks, { dir: path.join(dir, 'fail-first'), setup: settings.setup, env: { FACTORY_SOURCE_REPO: repo } }));
         fs.writeFileSync(path.join(dir, `vet-${attempt}.json`), JSON.stringify({ reasons, results }, null, 2));
@@ -235,7 +250,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             fs.rmSync(answer, { force: true });
             // The plan itself goes into the brief: told only where the file is, a judge may read the project's own
             // tests instead (11.11.2026 real trial: Codex judged the repo's old test, not the planned checks).
-            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}". The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for? Each check was run on today's code (FAIL-FIRST below) and had to fail there: does it fail because today's code has the problem he described (its own assertion says so), or does it crash, time out, or hit something missing (a stack trace, "not found", a timeout, an unknown route)? A check that does not fail for the right reason would also fail after a correct fix: that is a FAIL. A task with "kind":"screen" is also walked in a headless browser by the factory's tester, one walk per listed scenario, so judge its scenarios as the page-level checks.\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nFAIL-FIRST (each check on today's code: exit and its last lines):\n${JSON.stringify(results, null, 1).slice(0, 6000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
+            const jp = `You are the plan judge. Only read; do not change, record or report anything anywhere. Noam asked: "${words}".${symptom ? ` This is a bug, and the reporter confirmed that what he sees is exactly: "${symptom}". The check marked "symptom": true must reproduce exactly that symptom; a check that proves a different symptom (for example "the message is sent twice" when he sees his text staying in the box after sending) is a FAIL, and so is a plan that fixes anything else.` : ''} The plan is below (each task's "hidden" test files are its checks; they are kept by the factory, not in the project). Decide only: does the plan cover everything he asked, and nothing he did not ask for? Is each finding backed by its evidence? Does each task's test expect the behaviour he asked for? Each check was run on today's code (FAIL-FIRST below) and had to fail there: does it fail because today's code has the problem he described (its own assertion says so), or does it crash, time out, or hit something missing (a stack trace, "not found", a timeout, an unknown route)? A check that does not fail for the right reason would also fail after a correct fix: that is a FAIL. A task with "kind":"screen" is also walked in a headless browser by the factory's tester, one walk per listed scenario, so judge its scenarios as the page-level checks.\n\nPLAN:\n${JSON.stringify(plan, null, 1).slice(0, 40000)}\n\nFAIL-FIRST (each check on today's code: exit and its last lines):\n${JSON.stringify(results, null, 1).slice(0, 6000)}\n\nWrite your whole review in your final message (only that message is kept): for each problem, the task key and exactly what to change. End your answer with one last line that is exactly PASS, or FAIL: <the reason>. Nothing after it.`;
             const j = runAgent(judge, { prompt: jp, cwd: repo, settings, env: { FACTORY_PLAN_FILE: planFile, FACTORY_ANSWER: answer, FACTORY_ROLE: 'plan-judge' } });
             if (j.refused) {
                 store.ask(project, ideaId, 'signin', `${ideaId || project}: the plan judge (${judge.name}) was not started: ${j.refused}. Sign the CLI in, then plan again.`, { safety: true });
@@ -255,7 +270,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             continue;
         }
         if (plan.findings?.length) fs.writeFileSync(path.join(dir, 'findings.json'), JSON.stringify(plan.findings, null, 2));
-        const tasks = plan.tasks.map(({ serves, guard, ...t }) => t);
+        const tasks = plan.tasks.map(({ serves, guard, ...t }) => t); // a done check keeps its "symptom" mark
         const ids = require('./intake').planTasks(store, { project, repo, settings, ideaId, tasks, base });
         store.event(project, ideaId, 'plan-accepted', `attempt ${attempt}: ${Object.values(ids).join(', ')}; findings ${(plan.findings || []).map(f => f.id).join(', ') || '-'}`);
         return { result: 'planned', ids, findings: plan.findings || [], attempt };

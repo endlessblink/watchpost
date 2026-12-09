@@ -14,7 +14,7 @@ const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.emai
 const commit = (file, text, msg) => { fs.mkdirSync(path.dirname(path.join(desk, file)), { recursive: true }); fs.writeFileSync(path.join(desk, file), text); git('add', '-A'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
 const run = (status, base, head) => store.db.prepare("INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at,base,head) VALUES('desk','TASK-9',1,'b','br','c',?,'2026-12-08T00:00:00Z',?,?)").run(status, base, head);
 const release = (task = 'TASK-9') => spawnSync('bash', [SCRIPT, 'cmsg_test'], { encoding: 'utf8',
-    env: { ...process.env, FACTORY_TASK: task, DESK_REPO: desk, DESK_PILOT: desk, DESK_HOME: home, FACTORY_HOME: fhome } });
+    env: { ...process.env, FACTORY_TASK: task, DESK_REPO: desk, DESK_PILOT: desk, DESK_HOME: home, FACTORY_HOME: fhome, FACTORY_MODE_READER: 'echo {"mode":"enforce"}' } });
 const released = () => fs.existsSync(path.join(top, 'released')) ? fs.readFileSync(path.join(top, 'released'), 'utf8').trim() : '';
 
 let live, settings, own;
@@ -84,5 +84,10 @@ describe('release-desk.sh (8.12.2026)', () => {
         const r = release();
         expect(r.stdout).toMatch(/STOP: a hidden check of TASK-9 fails/);
         expect(released()).toBe('');
+    });
+    it('the Desk in shadow or off is never released by the factory (9.12.2026 switch)', () => {
+        const r = spawnSync('bash', [SCRIPT, 'msg-1'], { encoding: 'utf8', env: { ...process.env, FACTORY_TASK: 'TASK-1', FACTORY_MODE_READER: 'echo {"mode":"shadow"}' } });
+        expect(r.status).toBe(1);
+        expect(r.stdout).toMatch(/the Desk is in shadow mode: the factory does not release it/);
     });
 });

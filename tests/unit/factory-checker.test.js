@@ -245,7 +245,7 @@ describe('the check copy keeps the real history (8.12.2026)', () => {
     it('a check that finds the project busy the whole wait did not run: the factory\'s side, never the change\'s (9.12.2026)', async () => {
         checker.settings.check.lockWaitMinutes = 0.02;
         const id = built('TASK-1', { 'src/TASK-1.txt': 'TASK-1 works' });
-        const hold = spawn('flock', [path.join(store.projectDir('demo'), 'heavy.lock'), 'sleep', '30'], { detached: true, stdio: 'ignore' });
+        const hold = spawn('flock', [path.join(store.home, 'heavy.lock'), 'sleep', '30'], { detached: true, stdio: 'ignore' });
         await new Promise(r => setTimeout(r, 300));
         try {
             expect(checker.check(id)).toMatchObject({ result: 'factory-fault', reasons: [expect.stringMatching(/^checks not run: the project was busy/)] });

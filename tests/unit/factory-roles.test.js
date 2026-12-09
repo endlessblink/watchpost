@@ -79,7 +79,7 @@ describe('design gate', () => {
         const s = { ...settings, qa: undefined, designer: { name: 'designer', argv: 'for i in 1 2; do echo "<h1>Option $i</h1>" > "$FACTORY_DESIGN_DIR/option-$i.html"; done; echo \'{"total_cost_usd": 0.2}\'' } };
         createContract(store, { project: 'demo', repo, settings: s, task: 'TASK-1', title: 'New page', done: [{ name: 'x', run: 'true' }], touches: ['web/new.html'] });
         execFileSync('sed', ['-i', 's/In Progress/Todo/', path.join(repo, 'MASTER_PLAN.md')]);
-        const f = new Factory({ store, project: 'demo', repo, settings: s, builder: { name: 'b', argv: 'true' }, checker: { name: 'c' } });
+        const f = new Factory({ store, project: 'demo', repo, settings: s, builder: { name: 'b', argv: 'true' }, checker: { name: 'c' }, mode: 'enforce' });
         await f.step();
         const q = store.openQuestions('demo').find(x => x.kind === 'design');
         expect(q.question).toMatch(/1\) .*option-1\.html .*2\) .*option-2\.html/);

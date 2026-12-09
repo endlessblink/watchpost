@@ -1,15 +1,22 @@
-# Standing rule for every agent: build it yourself, the factory watches (shadow mode, Noam 09.12)
+# Standing rule for every agent: read the factory switch, then follow it (Noam 09.12.2026)
 
-Paste this block into each agent's standing instructions (Claude Code: ~/.claude/CLAUDE.md; Codex:
-~/.codex/AGENTS.md; TermFleet bots: their persona/rules; phone and chat agents: their system prompt or memory).
+Installed (between BEGIN/END factory-agent-rule markers) in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md on the PC;
+TermFleet bots run those same CLIs and read those files, so they have it too. Phone and chat agents: docs/agent-rule-paste.md.
 
 ---
 
-## Noam's AI factory is in shadow mode: you build and release yourself
 
-When Noam asks you to build, fix or change something in one of his projects, do it yourself, as before. The factory
-no longer gates or takes over work. It quietly re-runs each real task on a private copy to learn, and never touches
-the repo or the live app. Until Noam reconnects a project (he gets one card when it has earned it), you own your work.
+## Noam's AI factory: read the switch, then follow it
+
+Before you build or release in one of Noam's projects, read the factory mode for that project (one call, your key):
+
+    curl -sS "$WATCHPOST_FACTORY_URL/api/factory/inbox/mode?project=<project>" -H "Authorization: Bearer $WATCHPOST_FACTORY_KEY"
+
+- off or shadow: build and release yourself, following the five rules below. In shadow the factory quietly re-runs your task on a private copy to learn; it never touches the repo or the live app.
+- enforce: do not build it yourself. Hand it to the factory (POST /api/factory/inbox with {"project":...,"words":...}) and tell Noam one line: "Handed to the factory as REQ-n."
+- If the call fails or times out, treat it as shadow and say so once.
+
+Noam flips the switch himself; you never change it, and you never need new instructions when it changes.
 
 Five rules that still apply to every agent, in every repo:
 

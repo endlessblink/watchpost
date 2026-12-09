@@ -51,7 +51,7 @@ function runCommand(command, cwd, env, timeoutSeconds = 1800, { agent = false, a
         stdout: (r.stdout || '').trim() };
 }
 // Heavy checks (9.12.2026: factory checks and a Desk release ran their full lists at the same time and starved the
-// machine): one at a time per project under the factory's own lock, inside the project's own lock when its settings
+// machine): one at a time on the whole machine under the factory's own lock (Noam: one machine lock and one queue), inside the project's own lock when its settings
 // name one (check.lock: words put before the command, which must exit 75 when the project is busy), at low CPU and disk
 // priority. A lock still held after the wait means the checks did not run: the factory's side (faults.js), never the
 // change's. A check that fails while the machine is overloaded runs once more before it counts.
@@ -62,6 +62,17 @@ function heavyArgv(command, { lockFile, waitSeconds, projectLock = [] }) {
     const lock = installed('flock') ? ['flock', '-w', String(waitSeconds), '-E', String(BUSY), lockFile] : [];
     const low = [...(installed('nice') ? ['nice', '-n', '10'] : []), ...(installed('ionice') ? ['ionice', '-c3'] : [])];
     return [...lock, ...projectLock, ...low, ...toArgv(command)];
+}
+// The machine's heavy slots (Noam 09.12: no single global queue; only heavy checks on the same machine wait for each
+// other). FACTORY_HEAVY_SLOTS (default 1) lock files; a heavy check takes the first free one, else waits on the first.
+// Light steps (plan, judge, small checks) take none.
+function heavyLock(home, slots = Number(process.env.FACTORY_HEAVY_SLOTS) || 1) {
+    if (slots <= 1 || !installed('flock')) return path.join(home, 'heavy.lock');
+    for (let i = 0; i < slots; i++) {
+        const f = path.join(home, i ? `heavy.lock.${i}` : 'heavy.lock');
+        if (spawnSync('flock', ['-n', f, 'true']).status === 0) return f;
+    }
+    return path.join(home, 'heavy.lock');
 }
 const overloaded = () => require('os').loadavg()[0] > require('os').cpus().length;
 // A fresh copy of exactly one saved change, outside the builder's folder.
@@ -97,7 +108,7 @@ class Checker {
     // One heavy command for this project (see heavyArgv). Returns runCommand's result; busy: the locks were not free.
     heavy(command, cwd, run, minutes) {
         const waitSeconds = 60 * (this.settings.check?.lockWaitMinutes || 30);
-        const argv = heavyArgv(command, { lockFile: path.join(this.store.projectDir(this.project), 'heavy.lock'), waitSeconds, projectLock: this.settings.check?.lock || [] });
+        const argv = heavyArgv(command, { lockFile: heavyLock(this.store.home), waitSeconds, projectLock: this.settings.check?.lock || [] });
         const go = () => runCommand(argv, cwd, this.env(run), waitSeconds + 60 * minutes);
         let r = go();
         if (r.exit === BUSY) return { ...r, ok: false, busy: true };
@@ -136,6 +147,7 @@ class Checker {
                 this.store.ask(this.project, run.task, 'attempts', `${run.task} stopped: ${failures} failed attempts; last: ${reasons.join('; ')}. Retry, change the task, or drop it?`, { safety: true });
                 this.plan.setStatus(run.task, 'paused');
             } else this.plan.setStatus(run.task, 'planned');
+            require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
             return { result: 'rejected', reasons };
         };
         const runBase = run.base || contract.base;
@@ -292,6 +304,7 @@ class Checker {
                 this.store.event(this.project, run.task, 'joined', joined);
                 this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
                 if (!this.settings.release) this.store.event(this.project, run.task, 'finished', joined);
+                require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
                 if (this.onJoined) this.onJoined({ run, sha: joined });
                 return joined;
             } finally {
@@ -309,4 +322,4 @@ class Checker {
     close() { this.plan.close(); }
 }
 
-module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict };
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict, heavyArgv, heavyLock, runCommand, BUSY };
