@@ -7,7 +7,7 @@ const path = require('path');
 const { Devices } = require('./devices');
 const { History, DAY_MS } = require('./history');
 const { changesToday, auditDefaults, auditSummary, auditFindings, buildEvents } = require('./today');
-const { mountCompat } = require('./compat');
+const { mountTermfleetRoutes } = require('./termfleet-api');
 const SHARED = new WeakMap(); // ctx -> state shared by mount and mountRoot
 
 const STATUSES = ['todo', 'in-progress', 'paused', 'review', 'done'];
@@ -181,11 +181,25 @@ function mount(router, ctx) {
     });
 }
 
-// TermFleet's fixed paths (compat.js); mount() runs first and leaves the shared state.
+// TermFleet's fixed paths (termfleet-api.js); mount() runs first and leaves the shared state.
 function mountRoot(router, ctx) {
     const shared = SHARED.get(ctx);
     if (!shared) throw new Error('mobile: mount() must run before mountRoot()');
-    mountCompat(router, ctx, shared);
+    const audit = () => {
+        const r = ctx.readText(shared.auditFile() || '');
+        if (!r) return null;
+        const num = k => { const m = new RegExp(`\\b${k}\\b\\s*[:=]\\s*(\\d+)`, 'i').exec(r.text); return m ? Number(m[1]) : 0; };
+        return { at: r.mtime, summary: (r.text.split('\n').map(x => x.trim()).find(Boolean) || '').slice(0, 500),
+            closed: num('closed'), stuck: num('stuck'), created: num('created'), problems: num('problems') };
+    };
+    mountTermfleetRoutes(router, {
+        home: ctx.factoryHome,
+        listProjects: () => ctx.projects().filter(p => !p.archived),
+        engineForProject: name => ctx.tasks.engine(name),
+        writeKeys: Array.isArray(ctx.options.writeKeys) ? ctx.options.writeKeys : ['termfleet'],
+        otherWriter: token => (shared.devices.check(token) || {}).name || null,
+        auditFallback: audit,
+    });
 }
 
 function health(ctx) {

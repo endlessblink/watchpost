@@ -40,6 +40,7 @@ async function start() {
             floor: async () => ({ schema: 'factory-floor.v1', runs: [] }),
             answer: (id, answer) => call('POST', `/api/factory/questions/${id}`, { answer }),
         },
+        factoryHome,
         readText: file => { try { return { text: fs.readFileSync(file, 'utf8'), mtime: iso(NOW) }; } catch { return null; } },
     };
     fs.writeFileSync(env.WATCHPOST_PLUGINS_CONFIG, JSON.stringify({ mobile: { enabled: true, watchEveryMin: 0 } }));
@@ -181,6 +182,17 @@ describe('factory decisions (real factory store and board routes)', () => {
         expect((await api(`/decisions/${id}/answer`, { token, method: 'POST', body: { answer: 'yes' } })).status).toBe(200);
         expect(store.db.prepare('SELECT status, answer FROM questions WHERE id=?').get(id)).toEqual({ status: 'answered', answer: 'yes' });
         expect((await api(`/decisions/${id}/answer`, { token, method: 'POST', body: { answer: 'no' } })).status).toBe(404);
+    });
+});
+
+describe('TermFleet contract paths through the plugin', () => {
+    it('serves /api/task-statuses and /api/decisions from the mobile plugin', async () => {
+        store.ask('alpha', 'REQ-12', 'release', 'Release REQ-12?');
+        const s = await (await fetch(`${base}/api/task-statuses`)).json();
+        expect(s.statuses.map(x => x.value)).toContain('review');
+        const d = await (await fetch(`${base}/api/decisions?state=pending`)).json();
+        expect(d.pending).toBe(1);
+        expect(d.decisions[0].id).toMatch(/^factory_question:\d+$/);
     });
 });
 
