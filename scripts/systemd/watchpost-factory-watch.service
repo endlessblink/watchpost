@@ -1,0 +1,16 @@
+[Unit]
+Description=Watchpost factory watch pass: unregistered work on every branch, and what is live against the release ledger (Noam 09.12.2026)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/watchpost/agent.env
+# Keys only from the private key file (mode 600); the wrapper maps the PC runner's key.
+EnvironmentFile=%h/.config/watchpost/factory-keys.env
+Environment=NODE=%h/.local/bin/node
+# Lines to Noam: one TermFleet push each (the hub's relay timer is the catch-all for anything not told).
+Environment="WATCHPOST_FACTORY_NOTIFY=%h/.local/bin/node /media/endlessblink/data/my-projects/ai-development/devops/watchpost/scripts/factory/notify-push.mjs"
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=/bin/bash scripts/factory-shadow-tick.sh watch
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=8min

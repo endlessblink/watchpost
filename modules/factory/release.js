@@ -54,7 +54,8 @@ function tasksIn(repo, from, to) {
 }
 
 // Put `sha` live, watch, undo if unhealthy. Returns { result: 'live' | 'undone' | 'failed' | 'busy', detail }.
-async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyAfter = 2 }) {
+async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyAfter = 2, request = process.env.FACTORY_REQUEST || '',
+    lease = process.env.FACTORY_LEASE || '', leaseCheck = require('./lease').checkLease }) {
     const { isReviewOnly, MANUAL_REVIEW } = require('./review-gate');
     if (isReviewOnly({ project, repo, settings })) return { result: 'blocked', detail: MANUAL_REVIEW };
     repo = path.resolve(repo);
@@ -71,6 +72,12 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
         const env = { FACTORY_SHA: sha, WATCHPOST_BUILD_SHA: sha, FACTORY_PROJECT: project, FACTORY_SOURCE_REPO: repo };
         const previous = store.db.prepare("SELECT sha FROM releases WHERE project=? AND result='live' ORDER BY id DESC LIMIT 1").get(project)?.sha || null;
         const tasks = tasksIn(repo, previous, sha);
+        // Right before the irreversible step: a release made for a request needs its lease still valid on the hub
+        // (reliability stage 1). It refuses at once, with the reason; nothing to undo, and no retry here.
+        if (request) {
+            const ok = await leaseCheck(request, lease);
+            if (!ok.ok) return record('refused', `lease check: ${ok.why}`);
+        }
         const rel = run(typeof settings.release === 'string' ? `${settings.release} ${sha}` : [...settings.release, sha], repo, env);
         // 75 = the project's own release said "busy, try later" and changed nothing: nothing to undo.
         if (rel.exit === 75) return { result: 'busy', detail: rel.out.slice(-300) };
@@ -110,6 +117,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
             }
         }
         for (const t of tasks) { try { plan.setStatus(t, 'done'); } catch { /* not in this plan */ } store.event(project, t, 'live', sha); }
+        try { require('./ledger').record(store, { project, sha, who: 'factory', how: 'factory release', req: request, lease: lease ? Number(lease) : null }); } catch { /* the ledger never blocks a release that is live */ }
         return record('live', `healthy for ${watch.minutes || 10} min (${polls} checks); done: ${tasks.join(', ') || '-'}`);
     } finally {
         plan.close();

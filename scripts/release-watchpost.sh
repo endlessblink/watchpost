@@ -16,6 +16,24 @@ guard_failures() {
   local n; n="$(cat "$STATE/failed-$1" 2>/dev/null || echo 0)"
   if (( n >= 2 )); then echo "STOP: version ${1:0:10} already failed to release $n times. Do not try a third time: tell Noam in one line what failed and why, and wait." >&2; exit 1; fi
 }
+# Reliability stage 1 (Noam 09.12.2026): a release made for a request checks, right before its irreversible step, that
+# the request's lease is still valid on the hub (FACTORY_REQUEST + FACTORY_LEASE); a hand release (no request) is
+# allowed outside enforce and goes in the release ledger as "hand". Every release is recorded in the ledger. No retry
+# here: a release fails fast with its reason; only the factory retries.
+WF="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The factory store the ledger lives in: FACTORY_HOME (as for the heavy lock) when set.
+[ -z "${FACTORY_HOME:-}" ] || export WATCHPOST_FACTORY_HOME="$FACTORY_HOME"
+FACTORY_CLI="${FACTORY_CLI:-node $WF/bin/watchpost-factory}"
+lease_guard() {
+  [ -n "${FACTORY_REQUEST:-}" ] || return 0
+  $FACTORY_CLI lease-ok "$FACTORY_REQUEST" "${FACTORY_LEASE:-}" || { echo "STOP: ${FACTORY_REQUEST}'s lease ${FACTORY_LEASE:-(none)} is no longer valid; nothing released" >&2; exit 1; }
+}
+release_how() { if [ -n "${FACTORY_REQUEST:-}" ]; then echo "$1 ($FACTORY_REQUEST)"; else echo "$1 (hand)"; fi; }
+release_who() { echo "${FACTORY_WHO:-${CLAUDECODE:+claude code agent}}"; }
+ledger_record() { # sha how
+  $FACTORY_CLI ledger record watchpost "$1" --how "$2" --who "$(release_who)" ${FACTORY_REQUEST:+--req "$FACTORY_REQUEST"} ${FACTORY_LEASE:+--lease "$FACTORY_LEASE"} >/dev/null 2>&1 \
+    || echo "note: the release ledger could not be written; the release itself stands" >&2
+}
 count_failure() { local n; n="$(cat "$STATE/failed-$1" 2>/dev/null || echo 0)"; echo $((n + 1)) > "$STATE/failed-$1"; echo "$2" >> "$STATE/last-failure-$1"; }
 
 # The factory's release step (release SHA | rollback | health; .watchpost/factory.json), with the same guards.
@@ -52,6 +70,7 @@ if [[ "${1:-}" =~ ^(release|rollback|health)$ ]]; then
       [ -n "$LIVE_SHA" ] || LIVE_SHA="$(git rev-parse "${SHA}^" 2>/dev/null || true)"
       if [ "$LIVE_SHA" = "$SHA" ]; then echo "already live: $SHA"; exit 0; fi
       if [ -n "$LIVE_SHA" ] && ! git merge-base --is-ancestor "$LIVE_SHA" "$SHA"; then echo "refusing: $SHA does not build on the live $LIVE_SHA" >&2; exit 3; fi
+      lease_guard
       HEAD_SHA="$(git rev-parse HEAD)"
       if [ "$HEAD_SHA" != "$SHA" ]; then
         if git merge-base --is-ancestor "$HEAD_SHA" "$SHA"; then git merge --ff-only -q "$SHA"
@@ -60,6 +79,7 @@ if [[ "${1:-}" =~ ^(release|rollback|health)$ ]]; then
       echo "$LIVE_SHA $SHA $(date -Iseconds) released" >> "$LOG"
       restart_and_wait || { count_failure "$SHA" "did not answer after the restart"; exit 1; }
       rm -f "$STATE/failed-$SHA"
+      ledger_record "$SHA" "$(release_how 'factory release step')"
       echo "live: $SHA"
       ;;
     rollback)
@@ -116,10 +136,13 @@ if (( N >= 2 )); then
 fi
 fail() { echo $((N + 1)) > "$FAILS"; echo "$1" >> "$STATE/last-failure-$SHA"; echo "FAILED ($((N + 1))/2) for ${SHA:0:10}: $1"; exit 1; }
 
+# Already live (what runs now is this commit): nothing to do, nothing runs again.
+if [ "$($FACTORY_CLI ledger live watchpost 2>/dev/null)" = "$SHA" ]; then echo "already live: ${SHA:0:10}"; exit 0; fi
 echo "release of ${SHA:0:10} (attempt $((N + 1)) of 2)"
 # Heavy: one at a time on the whole machine (the factory's lock), low CPU and disk priority.
 LOW=(nice -n 10); command -v ionice >/dev/null && LOW+=(ionice -c3)
 flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK" || fail "checks failed (or the machine stayed busy for 30 minutes)"
+lease_guard
 bash -c "$RESTART" || fail "restart failed"
-for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; echo "$SHA $(date -Iseconds)" >> "$STATE/released"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
+for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; echo "$SHA $(date -Iseconds) $(release_how release-watchpost.sh | tr ' ' '_') $(release_who)" >> "$STATE/released"; ledger_record "$SHA" "$(release_how release-watchpost.sh)"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
 fail "Watchpost did not answer after the restart"

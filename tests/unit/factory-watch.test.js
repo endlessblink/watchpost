@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const shadow = require('../../modules/factory/shadow.js');
 const watch = require('../../modules/factory/watch.js');
+const ledger = require('../../modules/factory/ledger.js');
 
 // Work nobody registered, from anywhere (Noam 09.12.2026): every branch is watched, unregistered commits go to the
 // hub as "seen" work, and what is live must be accounted for by a task or a release. Read-only toward the repo.
@@ -105,12 +106,12 @@ describe('commit catcher', () => {
 });
 
 describe('live watchdog', () => {
-    it('one line per live commit that no task and no release accounts for; never changes anything', () => {
+    it('one line per live commit the release ledger does not know; never changes anything', () => {
         const releases = path.join(root, 'releases'); fs.mkdirSync(releases);
         const receipts = path.join(root, 'receipts'); fs.mkdirSync(receipts);
         const current = path.join(root, 'current');
         const p = { repo, live: { pointer: current, receipts } };
-        const stray = commit('hot fix straight to live');
+        const stray = commit('DESK-9 hot fix straight to live');   // a task id is not a release
         fs.mkdirSync(path.join(releases, stray.slice(0, 7)));
         fs.symlinkSync(`releases/${stray.slice(0, 7)}`, current);
         const before = realState();
@@ -120,30 +121,50 @@ describe('live watchdog', () => {
         expect(realState()).toBe(before);
         expect(fs.readlinkSync(current)).toBe(`releases/${stray.slice(0, 7)}`);
 
-        // A checked release (a receipt) and a registered task both account for what is live.
+        // Recorded after the fact: accounted for from the next pass, with no second line.
+        ledger.record(store, { project: 'desk', sha: stray, how: 'desk release.sh (recorded after the fact)', who: 'claude session' });
+        expect(watch.watchLive(store, 'desk', p, { tell })).toMatchObject({ accounted: true, why: expect.stringContaining('recorded after the fact') });
+
+        // A checked release (a receipt) is in the ledger.
         const checked = commit('checked release');
-        fs.writeFileSync(path.join(receipts, `${checked}.json`), '{}');
+        fs.writeFileSync(path.join(receipts, `${checked}.json`), JSON.stringify({ commit: checked, at: 1796663353, by: 'scripts/check_list.sh' }));
         fs.rmSync(current); fs.symlinkSync(`releases/${checked.slice(0, 7)}`, current);
-        expect(watch.watchLive(store, 'desk', p, { tell })).toMatchObject({ accounted: true, why: 'live through a checked release' });
-        const task = commit('DESK-88: the asked change');
-        fs.rmSync(current); fs.symlinkSync(`releases/${task.slice(0, 7)}`, current);
-        expect(watch.watchLive(store, 'desk', p, { tell })).toMatchObject({ accounted: true, why: 'registered task DESK-88' });
+        expect(watch.watchLive(store, 'desk', p, { tell })).toMatchObject({ accounted: true, why: expect.stringContaining('receipt') });
         expect(lines).toHaveLength(1);
-        expect(watch.report(store, 'desk').live).toMatchObject({ sha: task, accounted: true, unaccounted_ever: 1 });
+        expect(watch.report(store, 'desk').live).toMatchObject({ sha: checked, accounted: true, unaccounted_ever: 0 });
     });
 
-    it("reads a checkout's HEAD and the release script's record of released commits", () => {
+    it("reads the Desk's release folders, release-watchpost.sh's record and the factory step's log into the ledger", () => {
+        const releases = path.join(root, 'releases'); fs.mkdirSync(releases);
         const released = path.join(root, 'released');
-        const p = { repo, live: { checkout: true, released: [released, '{gitdir}/factory-releases'] } };
-        const a = commit('released by the script');
-        fs.writeFileSync(released, `${a} 2026-12-09T10:00:00+02:00\n`);
-        expect(watch.watchLive(store, 'watchpost', p, { tell })).toMatchObject({ sha: a, accounted: true, why: 'live through a release' });
-        const b = commit('released by the factory step');
-        fs.writeFileSync(path.join(repo, '.git', 'factory-releases'), `${a} ${b} 2026-12-09T11:00:00+02:00 released\n`);
-        expect(watch.watchLive(store, 'watchpost', p, { tell })).toMatchObject({ sha: b, accounted: true });
-        const c = commit('saved, never released');
-        expect(watch.watchLive(store, 'watchpost', p, { tell })).toMatchObject({ sha: c, accounted: false });
-        expect(lines.map(l => l.kind)).toEqual([`live:${c}`]);
+        const a = commit('released by the Desk release.sh');
+        fs.mkdirSync(path.join(releases, a.slice(0, 7)));
+        const b = commit('released by the script');
+        fs.writeFileSync(released, `${b} 2026-12-09T10:00:00+02:00 release-watchpost.sh_(hand) claude code agent\n`);
+        const c = commit('released by the factory step');
+        fs.writeFileSync(path.join(repo, '.git', 'factory-releases'), `${b} ${c} 2026-12-09T11:00:00+02:00 released\n`);
+        const p = { repo, live: { checkout: true, releases, releasesHow: 'desk release.sh', released: [released, '{gitdir}/factory-releases'] } };
+        expect(ledger.sync(store, 'demo', p)).toEqual({ added: 3 });
+        expect(ledger.sync(store, 'demo', p)).toEqual({ added: 0 });
+        expect(ledger.known(store, 'demo', a)).toMatchObject({ how: 'desk release.sh' });
+        expect(ledger.known(store, 'demo', b)).toMatchObject({ how: 'release-watchpost.sh_(hand)', who: 'claude code agent' });
+        expect(ledger.known(store, 'demo', c)).toMatchObject({ how: 'factory release step', who: 'factory' });
+        expect(watch.watchLive(store, 'demo', p, { tell })).toMatchObject({ sha: c, accounted: true });
+        const d = commit('saved, never released');
+        expect(watch.watchLive(store, 'demo', p, { tell })).toMatchObject({ sha: d, accounted: false });
+        expect(lines.map(l => l.kind)).toEqual([`live:${d}`]);
+        expect(ledger.report(store, 'demo')).toMatchObject({ releases: 3, last: { sha: a, how: 'desk release.sh' } });   // the newest by time
+    });
+
+    it('a checkout service runs the commit its folder held when the service last started', () => {
+        const a = commit('running');
+        const later = new Date(Date.now() + 2000).toISOString();
+        execFileSync('sleep', ['1.1']);
+        const b = commit('saved after the restart');
+        const p = { repo, live: { checkout: true, service: 'demo.service' } };
+        expect(watch.liveSha(p, { startedAt: () => new Date(Date.now() - 1050).toISOString() }).sha).toBe(a);
+        expect(watch.liveSha(p, { startedAt: () => later }).sha).toBe(b);
+        expect(watch.liveSha(p, { startedAt: () => null }).sha).toBe(b);
     });
 
     it('the watch pass covers every followed project, leaves out projects on off, and shows in shadow-report', async () => {

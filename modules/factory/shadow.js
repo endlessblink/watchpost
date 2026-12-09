@@ -320,6 +320,7 @@ function report(store, project, opts = {}) {
             wait_timeouts: store.db.prepare("SELECT COUNT(*) n FROM events WHERE project=? AND kind='factory-wait-timeout'").get(project).n },
         queued: store.db.prepare("SELECT COUNT(*) n FROM shadow_tasks WHERE project=? AND status='queued'").get(project).n,
         ...require('./watch').report(store, project),
+        ledger: require('./ledger').report(store, project),
     };
 }
 function lowValue(v) {

@@ -8,9 +8,9 @@
 //             a post that failed is tried again next pass. Merge commits are skipped (as on the hub). Project names
 //             match the hub's (the GitHub repo name). The first look at a project only notes the tips.
 //   watchdog  what is live per project: live.pointer (a link whose name is the commit, e.g. the Desk's current ->
-//             releases/<sha>) or live.checkout (the folder's HEAD, Watchpost runs from its checkout). A live commit
-//             that matches no registered task (an id in its message) and no known release (live.receipts: <sha>.json
-//             files; live.released: files with one released commit per line) gets ONE line to Noam per commit.
+//             releases/<sha>) or live.checkout (Watchpost runs from its checkout: the commit its folder held when
+//             live.service last started, from the folder's reflog). A live commit the release ledger (ledger.js) does
+//             not know gets ONE line to Noam per commit.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -115,44 +115,54 @@ async function postSeen(store, { url = process.env.WATCHPOST_FACTORY_URL, key = 
 }
 
 // What is live now, and whether anything accounts for it.
-function liveSha(p) {
+// The commit a checkout held at a moment: the newest reflog entry of HEAD at or before it.
+function headAt(repo, iso) {
+    const out = git(repo, ['log', '-g', '--format=%H %gd', '--date=iso-strict', 'HEAD']) || '';
+    for (const l of out.split('\n')) {
+        const m = l.match(/^([0-9a-f]{40}) HEAD@\{(.+)\}$/);
+        if (m && Date.parse(m[2]) <= Date.parse(iso)) return m[1];
+    }
+    return null;
+}
+function serviceStart(unit) {
+    const r = spawnSync('systemctl', ['--user', 'show', unit, '-p', 'ActiveEnterTimestamp', '--value'], { encoding: 'utf8' });
+    const t = Date.parse((r.stdout || '').trim().replace(/^\w{3} /, '').replace(/ ([A-Z]{2,5})$/, ''));
+    return r.status === 0 && Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+function liveSha(p, { startedAt = serviceStart } = {}) {
     const live = p.live || {};
     const repo = path.resolve(home(p.repo));
     let name;
     if (live.pointer) {
         try { name = path.basename(fs.readlinkSync(home(live.pointer))); } catch { return { sha: null, why: 'no live pointer' }; }
-    } else if (live.checkout) name = 'HEAD';
-    else return { sha: null, why: 'no live source set' };
+    } else if (live.checkout) {
+        const at = live.service ? startedAt(live.service) : null;
+        name = (at && headAt(repo, at)) || 'HEAD';
+    } else return { sha: null, why: 'no live source set' };
     const sha = git(repo, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
     return sha ? { sha } : { sha: null, why: `live ${name} is not a commit of the repo` };
 }
-function knownRelease(p, sha) {
-    const live = p.live || {};
-    if (live.receipts && fs.existsSync(path.join(home(live.receipts), `${sha}.json`))) return 'a checked release';
-    const gitdir = git(path.resolve(home(p.repo)), ['rev-parse', '--absolute-git-dir']) || '';
-    for (const f of [].concat(live.released || [])) {
-        let text = '';
-        try { text = fs.readFileSync(home(f).replace('{gitdir}', gitdir), 'utf8'); } catch { continue; }
-        // Lines name the released commit (release-watchpost.sh: "<sha> <time>"; the factory step: "<prev> <sha> <time> released").
-        if (text.split('\n').some(l => l.split(/\s+/).includes(sha) && !/\b(undone|undo)\b/.test(l))) return 'a release';
-    }
-    return null;
-}
-function watchLive(store, project, p, { tell }) {
+function watchLive(store, project, p, { tell, startedAt } = {}) {
     ensure(store);
-    const { sha, why } = liveSha(p);
+    const ledger = require('./ledger');
+    ledger.sync(store, project, p);
+    const { sha, why } = liveSha(p, startedAt ? { startedAt } : {});
     if (!sha) return { sha: null, why };
     const prev = store.db.prepare('SELECT * FROM live_watch WHERE project=? AND sha=?').get(project, sha);
-    if (prev) return { sha, accounted: !!prev.known, why: prev.why };
+    const rel = ledger.known(store, project, sha);
+    // Known later (the ledger caught up, or the release was recorded after the fact): accounted for from now on.
+    if (prev && (prev.known || !rel)) return { sha, accounted: !!prev.known, why: prev.why };
     const message = git(path.resolve(home(p.repo)), ['log', '-1', '--format=%B', sha]) || '';
-    const rel = knownRelease(p, sha);
-    const reg = (message.match(TASK_ID) || [])[0];
-    const known = rel || reg ? 1 : 0;
-    const reason = rel ? `live through ${rel}` : reg ? `registered task ${reg}` : 'no registered task and no known release';
+    const known = rel ? 1 : 0;
+    const reason = rel ? `in the release ledger: ${rel.how}${rel.who ? ` by ${rel.who}` : ''}${rel.req ? ` (${rel.req})` : ''}, ${rel.at}` : 'not in the release ledger';
+    if (prev) {
+        store.db.prepare('UPDATE live_watch SET known=?, why=? WHERE project=? AND sha=?').run(known, reason, project, sha);
+        return { sha, accounted: true, why: reason };
+    }
     store.db.prepare('INSERT INTO live_watch(project,sha,known,why,at) VALUES(?,?,?,?,?)').run(project, sha, known, reason, now());
     if (!known) {
         const subject = message.split('\n')[0].slice(0, 120);
-        tell(store, `live:${sha}`, project, `${project} is live on ${sha.slice(0, 7)} ("${subject}"), which no registered task and no known release accounts for.`);
+        tell(store, `live:${sha}`, project, `${project} is live on ${sha.slice(0, 7)} ("${subject}"), which no release in the ledger accounts for.`);
     }
     return { sha, accounted: !!known, why: reason };
 }
@@ -187,4 +197,4 @@ function report(store, project) {
     };
 }
 
-module.exports = { TASK_ID, ensure, registered, catchCommits, postSeen, liveSha, knownRelease, watchLive, pass, report };
+module.exports = { TASK_ID, ensure, registered, catchCommits, postSeen, liveSha, headAt, watchLive, pass, report };
