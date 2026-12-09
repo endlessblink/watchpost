@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+'use strict';
+// wp-board — the board door (docs/board-door.md): per-project keys for cloud agents, and the PC's pull.
+//
+// On the hub (VPS), as the hub's user, with WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory:
+//   wp-board key add <project>            make (or rotate) the key of one project; printed once, stored only as a hash
+//   wp-board key add-sync                 make the PC's sync key
+//   wp-board key list                     names, projects, dates (never the keys)
+//   wp-board key revoke <name>            the key stops working at once
+//   wp-board audit [--project p] [--limit n]
+//
+// On the PC:
+//   wp-board project add <name>           a board-only project (no code), e.g. "research": a folder with a plan,
+//                                         registered in Watchpost so it shows on the board
+//   wp-board pull                         bring cloud changes onto the board and report back (timer, every minute)
+//     hub address: WATCHPOST_BOARD_URL, else WATCHPOST_FACTORY_URL (agent.env); sync key: WATCHPOST_BOARD_SYNC_KEY,
+//     else the one-line file ~/.config/watchpost/board-sync.key (mode 600)
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const door = require('../modules/board-door');
+const { pullOnce } = require('../modules/board-pull');
+
+const [cmd, sub, ...rest] = process.argv.slice(2);
+const flag = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; };
+const home = () => door.boardHome();
+const die = (msg, code = 2) => { console.error(`wp-board: ${msg}`); process.exit(code); };
+
+function readEnvFile(file) {
+    const out = {};
+    try {
+        for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+            const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+            if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, '');
+        }
+    } catch { /* no file */ }
+    return out;
+}
+
+function hubConfig() {
+    const env = { ...readEnvFile(path.join(os.homedir(), '.config/watchpost/agent.env')), ...process.env };
+    const url = (env.WATCHPOST_BOARD_URL || env.WATCHPOST_FACTORY_URL || '').replace(/\/$/, '');
+    let key = env.WATCHPOST_BOARD_SYNC_KEY;
+    if (!key) { try { key = fs.readFileSync(path.join(os.homedir(), '.config/watchpost/board-sync.key'), 'utf8').trim(); } catch { key = ''; } }
+    if (!url) die('no hub address (WATCHPOST_BOARD_URL or WATCHPOST_FACTORY_URL)');
+    if (!key) die('no sync key (WATCHPOST_BOARD_SYNC_KEY or ~/.config/watchpost/board-sync.key)');
+    return { url, key };
+}
+
+async function hubClient({ url, key }) {
+    const call = async (method, route, body) => {
+        const res = await fetch(`${url}/api/board${route}`, {
+            method, signal: AbortSignal.timeout(10000),
+            headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            body: body ? JSON.stringify(body) : undefined,
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(`hub ${res.status}: ${j.error || ''}`);
+        return j;
+    };
+    return {
+        pending: () => call('GET', '/sync/pending'),
+        applied: b => call('POST', '/sync/applied', b),
+        boardStatus: b => call('POST', '/sync/board-status', b),
+    };
+}
+
+function localBoard() {
+    const sync = require('../lib/task-sync');
+    const cfg = sync.config();
+    if (!cfg.baseUrl) die('no Watchpost address on this machine (WATCHPOST_URL or ~/.config/watchpost/url)');
+    const get = async route => {
+        const res = await fetch(cfg.baseUrl + route, { signal: AbortSignal.timeout(5000) });
+        if (res.status === 404) return null;
+        if (!res.ok) throw new sync.TransientError(`Watchpost ${res.status}`);
+        return res.json();
+    };
+    let projects = null;
+    const findProject = async name => {
+        projects = projects || ((await get('/api/projects')) || {}).projects || [];
+        return projects.find(p => String(p.name).toLowerCase() === name) || null;
+    };
+    return {
+        sync, cfg,
+        projectRoot: async name => (await findProject(name))?.root || null,
+        apply: op => sync.applyOp(cfg, op),
+        statuses: async (name, keys) => {
+            const p = await findProject(name);
+            if (!p) return {};
+            const plan = await get(`/api/master-plan?project=${encodeURIComponent(p.name)}`);
+            const found = {};
+            for (const t of sync.parseTasks(plan && plan.content)) if (t.key && keys.includes(t.key)) found[t.key] = t.status;
+            for (const k of keys.filter(k => !found[k])) {   // database-mode projects: look the key up
+                const j = await get(`/api/task/by-key?project=${encodeURIComponent(p.name)}&key=${encodeURIComponent(k)}`);
+                if (j && j.task && j.task.status) found[k] = j.task.status;
+            }
+            return found;
+        },
+    };
+}
+
+async function projectAdd(name) {
+    if (!/^[a-z0-9][a-z0-9._-]{0,47}$/.test(name || '')) die('project name: lowercase letters, digits, . _ - (up to 48)');
+    const { cfg } = localBoard();
+    const root = path.join(os.homedir(), '.local/share/watchpost/boards', name);
+    fs.mkdirSync(root, { recursive: true });
+    const post = async (route, body) => {
+        const res = await fetch(cfg.baseUrl + route, { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        return { status: res.status, json: await res.json().catch(() => ({})) };
+    };
+    const reg = await post('/api/projects', { name, root });
+    if (reg.status !== 200 && reg.status !== 201 && reg.status !== 409) die(`Watchpost refused the project: ${reg.json.error || reg.status}`, 1);
+    const plan = await post(`/api/projects/${encodeURIComponent(name)}/plan/create`);
+    if (plan.status !== 200) die(`Watchpost could not make the plan: ${plan.json.error || plan.status}`, 1);
+    console.log(`project "${name}" is on the board (${root})`);
+}
+
+async function main() {
+    if (cmd === 'key') {
+        if (sub === 'add') { const key = door.addKey(home(), { project: rest[0] || die('which project?') }); console.log(key); return; }
+        if (sub === 'add-sync') { console.log(door.addKey(home(), { role: 'sync' })); return; }
+        if (sub === 'list') { for (const k of door.readKeys(home())) console.log(`${k.name}\t${k.role}\t${k.project || '-'}\t${k.created}`); return; }
+        if (sub === 'revoke') { const n = door.removeKey(home(), rest[0] || die('which key name?')); console.log(n ? `revoked ${rest[0]}` : `no key named ${rest[0]}`); return; }
+        die('key add <project> | add-sync | list | revoke <name>');
+    }
+    if (cmd === 'audit') {
+        const b = new door.Board(home());
+        try { for (const a of b.auditLog({ project: flag('project'), limit: Number(flag('limit', 50)) })) console.log(`${a.at}\t${a.who}\t${a.project}\t${a.action}\t${a.task}\t${a.ip}\t${a.outcome}`); } finally { b.close(); }
+        return;
+    }
+    if (cmd === 'project' && sub === 'add') return projectAdd(rest[0]);
+    if (cmd === 'pull') {
+        const board = localBoard();
+        const hub = await hubClient(hubConfig());
+        const r = await pullOnce({
+            hub, board,
+            isTransient: e => !(e instanceof board.sync.PermanentError),
+            log: m => console.log(`wp-board: ${m}`),
+        });
+        console.log(`wp-board: ${r.applied} applied, ${r.refused} refused, ${r.waiting} waiting, ${r.boardChanges} changed on the board`);
+        return;
+    }
+    die('usage: key add <project> | key add-sync | key list | key revoke <name> | audit | project add <name> | pull');
+}
+
+main().catch(e => die(e.message, 1));

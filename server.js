@@ -508,6 +508,8 @@ require('./modules/factory/floor').mountFloorRoutes(app);
 // Factory inbox: the one door any agent uses to hand in work (per-agent keys; docs/factory-inbox.md). The watchdog
 // takes work back from runners that went quiet and tells Noam about finished requests ($WATCHPOST_FACTORY_NOTIFY).
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
+// Board door: per-project keys let cloud agents log and update their project's tasks (docs/board-door.md).
+require('./modules/board-door').mountBoardDoor(app);
 
 // ============================================================================
 // MULTI-PROJECT API

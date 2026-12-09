@@ -1,0 +1,7 @@
+	# Board door (docs/board-door.md): per-project keys, task tracking only. Goes inside the api.in-theflow.com block,
+	# next to @watchpost_inbox. Only this path is public; the rest of the board stays private.
+	@watchpost_board path /watchpost/api/board /watchpost/api/board/*
+	handle @watchpost_board {
+		uri strip_prefix /watchpost
+		reverse_proxy 127.0.0.1:6011
+	}

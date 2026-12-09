@@ -40,8 +40,8 @@ cd "$dir"
 npm ci --no-audit --no-fund --silent
 chmod -R a+rX "$dir"
 # The inbox's own tests must pass on this machine before it goes live.
-node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
-  || { echo "inbox tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
+node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/unit/board-door.test.js >/tmp/watchpost-deploy-tests.log 2>&1 \
+  || { echo "inbox or board-door tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
 install -m 644 deploy/vps/watchpost-hub*.service deploy/vps/watchpost-hub*.timer /etc/systemd/system/
 chmod +x deploy/vps/*.sh
 systemctl daemon-reload
