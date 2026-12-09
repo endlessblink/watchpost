@@ -4,8 +4,11 @@ Description=Watchpost factory shadow pass: replay real changes on a private copy
 [Service]
 Type=oneshot
 EnvironmentFile=-%h/.config/watchpost/agent.env
+# Keys only from the private key file (mode 600); the wrapper maps the PC runner's key.
+EnvironmentFile=%h/.config/watchpost/factory-keys.env
+Environment=NODE=%h/.local/bin/node
 WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
-ExecStart=%h/.local/bin/node bin/watchpost-factory shadow-tick
+ExecStart=/bin/bash scripts/factory-shadow-tick.sh
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=3h
