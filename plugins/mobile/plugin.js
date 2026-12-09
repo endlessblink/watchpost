@@ -7,6 +7,8 @@ const path = require('path');
 const { Devices } = require('./devices');
 const { History, DAY_MS } = require('./history');
 const { changesToday, auditDefaults, auditSummary, auditFindings, buildEvents } = require('./today');
+const { mountCompat } = require('./compat');
+const SHARED = new WeakMap(); // ctx -> state shared by mount and mountRoot
 
 const STATUSES = ['todo', 'in-progress', 'paused', 'review', 'done'];
 const ACTIONS = ['approve', 'reject', 'status', 'comment'];
@@ -58,6 +60,8 @@ function mount(router, ctx) {
             errors,
         };
     }
+
+    SHARED.set(ctx, { devices, history, allTasks, openQuestions, now, auditFile: () => auditDefaults(ctx.projects(), ctx.options).summaryFile });
 
     // Look every few minutes so changes are recorded even while no phone is asking (0 turns it off).
     const everyMin = Number(ctx.options.watchEveryMin ?? 5);
@@ -177,8 +181,15 @@ function mount(router, ctx) {
     });
 }
 
+// TermFleet's fixed paths (compat.js); mount() runs first and leaves the shared state.
+function mountRoot(router, ctx) {
+    const shared = SHARED.get(ctx);
+    if (!shared) throw new Error('mobile: mount() must run before mountRoot()');
+    mountCompat(router, ctx, shared);
+}
+
 function health(ctx) {
     return { ok: true, devices: new Devices(ctx.dataDir).list().length };
 }
 
-module.exports = { name: 'mobile', version: '1.0.0', mount, health, answersFor };
+module.exports = { name: 'mobile', version: '1.1.0', mount, mountRoot, health, answersFor };
