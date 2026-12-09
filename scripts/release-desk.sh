@@ -21,6 +21,9 @@ DESK_HOME="${DESK_HOME:-$HOME/.local/share/desk}"
 HOME_F="${FACTORY_HOME:-$HOME/.local/share/watchpost-factory}"
 C="$HOME_F/desk/contracts/$TASK"
 echo "release of $TASK approved by Noam's message $APPROVAL"
+# The factory switch (Noam 09.12): only a Desk on enforce is released by the factory; in shadow or off it never is.
+MODE="$(${FACTORY_MODE_READER:-node "$W/bin/watchpost-factory" mode desk} 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).mode||"shadow")}catch{console.log("shadow")}})')"
+[[ "$MODE" == enforce ]] || { echo "STOP: the Desk is in $MODE mode: the factory does not release it"; exit 1; }
 
 # 1 + the task's own commits (base..head of each of its runs that reached a head)
 read -r STATUS HEAD < <(node -e '

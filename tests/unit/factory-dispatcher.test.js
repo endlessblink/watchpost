@@ -488,4 +488,44 @@ describe('dispatcher', () => {
         expect(git('for-each-ref', '--format=%(refname)', 'refs/factory-archive').split('\n')).toEqual(['refs/factory-archive/TASK-1/a1', 'refs/factory-archive/TASK-1/a2']);
         expect(fs.readdirSync(path.join(repo, '.worktrees'))).toEqual(['factory-task-1-a3']);
     });
+    it('records how long each task waited for the factory; as a gate, past the limit it goes back to its agent (9.12.2026)', () => {
+        const s = setup({ builders: 1, stallMinutes: 600, minutesPerTask: 600 });
+        contractFor(s, 'TASK-1'); contractFor(s, 'TASK-2');
+        behave('TASK-1', 'stuck');
+        let t = Date.now();
+        d.clock = () => t; d.maxWaitMinutes = 30;
+        expect(d.step()).toHaveLength(1);                 // TASK-1 starts, TASK-2 waits (one builder)
+        t += 10 * 60000; d.step();
+        expect(status('TASK-2')).toEqual([]);
+        t += 25 * 60000; d.step();                        // 35 minutes: handed back
+        expect(store.db.prepare("SELECT detail FROM events WHERE task='TASK-2' AND kind='factory-wait-timeout'").get().detail).toMatch(/"limit":30/);
+        expect(store.openQuestions('demo').map(q => [q.task, q.kind])).toContainEqual(['TASK-2', 'handed-back']);
+        expect(d.candidates().map(c => c.id)).not.toContain('TASK-2');
+        expect(JSON.parse(store.db.prepare("SELECT detail FROM events WHERE task='TASK-1' AND kind='waited'").get().detail).minutes).toBe(0);
+        const shadow = require('../../modules/factory/shadow.js');
+        expect(shadow.report(store, 'demo').queue).toMatchObject({ waits: 1, wait_timeouts: 1 });
+        expect(shadow.streak(store, 'demo')).toBe(0);    // a wait timeout counts against the factory
+    });
+
+    it('two unrelated projects build at the same time; neither waits for the other (9.12.2026)', async () => {
+        const s = setup({ builders: 1 });
+        contractFor(s, 'TASK-1');
+        const repo2 = path.join(root, 'repo2'); fs.mkdirSync(repo2);
+        const g2 = (...a) => execFileSync('git', a, { cwd: repo2, encoding: 'utf8' }).trim();
+        g2('init', '-q'); fs.writeFileSync(path.join(repo2, '.gitignore'), '.worktrees/\n');
+        fs.writeFileSync(path.join(repo2, 'MASTER_PLAN.md'), '# Plan\n\n### TASK-9: Other work\n\n**Priority**: P1\n**Status**: Todo\n**Dependencies**: none\n');
+        g2('add', '-A'); g2('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'plan');
+        const s2 = normalize({ ...s, name: 'other' });
+        createContract(store, { project: 'other', repo: repo2, settings: s2, task: 'TASK-9', done: [{ name: 'x', run: 'true' }], touches: ['work/TASK-9.txt'] });
+        
+        const d2 = new Dispatcher({ store, project: 'other', repo: repo2, settings: s2, builder: { name: 'script', argv: BUILDER }, backoffSeconds: 0, killGraceMs: 500 });
+        try {
+            expect(d.step()).toHaveLength(1);
+            expect(d2.step()).toHaveLength(1);
+            expect(d.running().length + d2.running().length).toBe(2);
+            const until = Date.now() + 6000;
+            while ((d.running().length || d2.running().length) && Date.now() < until) { d.tick(); d2.tick(); await sleep(50); }
+            expect(store.db.prepare("SELECT project, status, error FROM runs ORDER BY project").all().map(r => ({ project: r.project, status: r.status }))).toEqual([{ project: 'demo', status: 'built' }, { project: 'other', status: 'built' }]);
+        } finally { for (const r of d2.running()) d2.kill(r); d2.close(); }
+    });
 });

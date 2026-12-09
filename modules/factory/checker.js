@@ -63,6 +63,17 @@ function heavyArgv(command, { lockFile, waitSeconds, projectLock = [] }) {
     const low = [...(installed('nice') ? ['nice', '-n', '10'] : []), ...(installed('ionice') ? ['ionice', '-c3'] : [])];
     return [...lock, ...projectLock, ...low, ...toArgv(command)];
 }
+// The machine's heavy slots (Noam 09.12: no single global queue; only heavy checks on the same machine wait for each
+// other). FACTORY_HEAVY_SLOTS (default 1) lock files; a heavy check takes the first free one, else waits on the first.
+// Light steps (plan, judge, small checks) take none.
+function heavyLock(home, slots = Number(process.env.FACTORY_HEAVY_SLOTS) || 1) {
+    if (slots <= 1 || !installed('flock')) return path.join(home, 'heavy.lock');
+    for (let i = 0; i < slots; i++) {
+        const f = path.join(home, i ? `heavy.lock.${i}` : 'heavy.lock');
+        if (spawnSync('flock', ['-n', f, 'true']).status === 0) return f;
+    }
+    return path.join(home, 'heavy.lock');
+}
 const overloaded = () => require('os').loadavg()[0] > require('os').cpus().length;
 // A fresh copy of exactly one saved change, outside the builder's folder.
 function freshCopy(repo, sha, dir) {
@@ -97,7 +108,7 @@ class Checker {
     // One heavy command for this project (see heavyArgv). Returns runCommand's result; busy: the locks were not free.
     heavy(command, cwd, run, minutes) {
         const waitSeconds = 60 * (this.settings.check?.lockWaitMinutes || 30);
-        const argv = heavyArgv(command, { lockFile: path.join(this.store.home, 'heavy.lock'), waitSeconds, projectLock: this.settings.check?.lock || [] });
+        const argv = heavyArgv(command, { lockFile: heavyLock(this.store.home), waitSeconds, projectLock: this.settings.check?.lock || [] });
         const go = () => runCommand(argv, cwd, this.env(run), waitSeconds + 60 * minutes);
         let r = go();
         if (r.exit === BUSY) return { ...r, ok: false, busy: true };
@@ -311,4 +322,4 @@ class Checker {
     close() { this.plan.close(); }
 }
 
-module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict };
+module.exports = { Checker, DEFAULT_CHECKER, freshCopy, gist, judgeVerdict, heavyArgv, heavyLock, runCommand, BUSY };

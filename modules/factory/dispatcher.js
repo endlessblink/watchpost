@@ -34,8 +34,8 @@ function editedAt(copy) {
 const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
 class Dispatcher {
-    constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000 }) {
-        Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs });
+    constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000, maxWaitMinutes = null }) {
+        Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs, maxWaitMinutes });
         this.limits = settings.limits;
         this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
         this.children = new Map();
@@ -304,7 +304,33 @@ class Dispatcher {
     // One step: watchdogs, then start what may start. Returns the ids of runs started.
     step() {
         this.tick();
-        return this.pick().map(task => this.start(task)).filter(id => id !== null);
+        const chosen = this.pick();
+        this.queueWait(chosen);
+        return chosen.map(task => this.start(task)).filter(id => id !== null);
+    }
+    // How long each ready task waits for the factory (Noam 09.12: many projects must not hold each other up). Recorded per
+    // task ('waited' event, minutes) when it starts. As a gate (maxWaitMinutes set), a task that waited longer goes back
+    // to its agent to build alone: a "factory wait timeout", counted against the factory, never the agent.
+    queueWait(chosen) {
+        const db = this.db();
+        db.exec('CREATE TABLE IF NOT EXISTS queue (project TEXT NOT NULL, task TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY(project, task))');
+        const t = this.clock();
+        const ready = new Set(this.candidates({ ignoreBackoff: true }).map(c => c.id));
+        for (const id of ready) db.prepare('INSERT OR IGNORE INTO queue(project,task,since) VALUES(?,?,?)').run(this.project, id, new Date(t).toISOString());
+        for (const q of db.prepare('SELECT * FROM queue WHERE project=?').all(this.project)) {
+            const minutes = Math.round((t - Date.parse(q.since)) / 6000) / 10;
+            if (chosen.includes(q.task)) {
+                this.store.event(this.project, q.task, 'waited', JSON.stringify({ minutes }));
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+            } else if (!ready.has(q.task)) {
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+            } else if (this.maxWaitMinutes && minutes > this.maxWaitMinutes) {
+                db.prepare('DELETE FROM queue WHERE project=? AND task=?').run(this.project, q.task);
+                this.plan.setStatus(q.task, 'paused');
+                this.store.event(this.project, q.task, 'factory-wait-timeout', JSON.stringify({ minutes, limit: this.maxWaitMinutes }));
+                this.store.ask(this.project, q.task, 'handed-back', `${q.task} waited ${Math.round(minutes)} minutes for the factory (limit ${this.maxWaitMinutes}); it goes back to its agent to build alone. Counted against the factory.`);
+            }
+        }
     }
     async drain({ everyMs = 1000, maxMs = 30 * 60 * 1000 } = {}) {
         const until = Date.now() + maxMs;

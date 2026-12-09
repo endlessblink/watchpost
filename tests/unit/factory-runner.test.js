@@ -81,7 +81,7 @@ describe('the whole line, idea to live', () => {
             { key: 'a', title: 'First thing', touches: ['src/a.txt'], done: [{ name: 'a written', run: 'grep -q ok src/a.txt' }] },
             { key: 'b', title: 'Second thing', touches: ['src/b.txt'], after: ['a'], done: [{ name: 'b written', run: 'grep -q ok src/b.txt' }] },
         ] });
-        const f = new Factory({ store, project: 'demo', repo, settings, builder: BUILDER, checker: { name: 'codex' }, release: 'direct' });
+        const f = new Factory({ store, project: 'demo', repo, settings, builder: BUILDER, checker: { name: 'codex' }, release: 'direct', mode: 'enforce' });
         const log = await f.drain({ everyMs: 100, maxMs: 60000 });
         f.close();
         expect(log.flatMap(s => s.decided.map(d => [d.task, d.result]))).toEqual([[ids.a, 'passed'], [ids.b, 'passed']]);
@@ -98,7 +98,7 @@ describe('the whole line, idea to live', () => {
             { key: 'a', title: 'First thing', touches: ['src/a.txt'], done: [{ name: 'a written', run: 'grep -q ok src/a.txt' }] },
         ] });
         const busy = { ...settings, release: `bash -c 'echo busy; exit 75'` };
-        const f = new Factory({ store, project: 'demo', repo, settings: busy, builder: BUILDER, checker: { name: 'codex' }, release: 'direct' });
+        const f = new Factory({ store, project: 'demo', repo, settings: busy, builder: BUILDER, checker: { name: 'codex' }, release: 'direct', mode: 'enforce' });
         const log = await f.drain({ everyMs: 100, maxMs: 60000 });
         f.close();
         expect(log.flatMap(s => s.released.map(r => r.result))).toEqual(['busy']);
