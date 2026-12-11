@@ -59,7 +59,7 @@ async function startServer(mode, extraEnv = {}) {
 
 describe('write guard, enforce', () => {
     let s;
-    beforeAll(async () => { s = await startServer('enforce', { WATCHPOST_OWNER_LOGINS: OWNER }); }, 60000);
+    beforeAll(async () => { s = await startServer('enforce', { WATCHPOST_PAGE_LOGINS: OWNER }); }, 60000);
     afterAll(() => s?.stop());
 
     it('refuses a status change without a key, and changes nothing', async () => {
@@ -97,6 +97,17 @@ describe('write guard, enforce', () => {
         expect((await s.status({ ...page, 'Tailscale-User-Login': 'someone@example.com' })).status).toBe(401);
         expect((await s.status({ ...page, 'X-Forwarded-For': '100.64.0.9' })).status).toBe(401); // a tagged device has no login
         expect((await s.status({ ...page, 'Tailscale-User-Login': OWNER })).status).toBe(200);
+    });
+
+    it('a login alone changes nothing, and never answers a decision or flips the switch', async () => {
+        const login = { 'Tailscale-User-Login': OWNER };
+        const withPage = { ...login, 'X-Watchpost-Page': await s.page('/kanban/') };
+        expect((await s.status(login)).status).toBe(401);
+        for (const headers of [login, withPage]) {
+            expect((await s.call('POST', '/api/decisions/inbox:1/answer', { headers, body: { value: 'later' } })).status).toBe(401);
+            expect((await s.call('POST', '/api/task/TASK-901/comment?project=scratch', { headers, body: { text: 'x' } })).status).toBe(401);
+            expect((await s.call('POST', '/api/factory/mode', { headers, body: { project: 'scratch', mode: 'off' } })).status).toBe(503);
+        }
     });
 
     it('another website gets no permission and cannot use a page token', async () => {

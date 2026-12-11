@@ -1,11 +1,13 @@
 'use strict';
 // One door for every write to Watchpost (11.12.2026: a task's status could be changed with no key, while answers in
 // Noam's name already needed his). Mounted once in server.js, before any route. A write passes with one of:
-//   a. what may write in Noam's name (factory/noam-writer.js): his key, a paired phone, his Tailscale login, or
+//   a. what may write in Noam's name (factory/noam-writer.js), except a login alone: his key, a paired phone, or
 //      Watchpost calling itself;
 //   b. any agent or runner key from inbox-keys.json (scripts read theirs with lib/write-key.js);
 //   c. a page Watchpost served: its token is new on every start and is put into each HTML page. Through Tailscale,
-//      with owner logins set, the page is not enough: it must be the owner's login (a).
+//      with page logins set, the page must also be opened with one of them.
+// Page logins ($WATCHPOST_PAGE_LOGINS) are for c only. They are not $WATCHPOST_OWNER_LOGINS, which answers decisions and
+// flips the factory switch by login alone: any program here can send that header, and this machine is logged in as Noam.
 // c stops other websites and forgotten scripts. It is not a secret from a program on this machine, which can open a
 // page and read the token, as it can read any file of this user.
 // Routes with their own, stricter check (OWN_CHECK) are left to it.
@@ -62,11 +64,11 @@ function withScript(html, token) {
     return at ? html.slice(0, at.index + at[0].length) + script + html.slice(at.index + at[0].length) : script + html;
 }
 
-function createWriteGuard({ port, listProjects = () => [], home, logFile, ownerLogins, env = process.env } = {}) {
+function createWriteGuard({ port, listProjects = () => [], home, logFile, env = process.env } = {}) {
     const mode = env.WATCHPOST_WRITE_GUARD === 'enforce' ? 'enforce' : 'warn';
     const keyDir = factoryHome(home);
     const log = logFile || path.join(env.HOME || os.homedir(), '.local', 'state', 'watchpost', 'keyless-writes.log');
-    const owners = ownerLogins || (() => String(env.WATCHPOST_OWNER_LOGINS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
+    const pageLogins = () => `${env.WATCHPOST_PAGE_LOGINS || ''},${env.WATCHPOST_OWNER_LOGINS || ''}`.toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
     const token = crypto.randomBytes(32).toString('hex');
     const writers = []; // token -> name; the phone plugin adds its paired phones
     const parseJson = express.json();
@@ -85,7 +87,7 @@ function createWriteGuard({ port, listProjects = () => [], home, logFile, ownerL
 
     // { ok } or { ok: false, why }
     function check(req) {
-        if (noamWriter(req, { dir: keyDir, ownerLogins: owners, otherWriter: key => writers.map(w => w(key)).find(Boolean) || null })) return { ok: true };
+        if (noamWriter(req, { dir: keyDir, ownerLogins: () => [], otherWriter: key => writers.map(w => w(key)).find(Boolean) || null })) return { ok: true };
         const key = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
         if (key && ['agent', 'runner'].includes(whoIs(keyDir, key)?.role)) return { ok: true };
         const page = String(req.get(PAGE_HEADER) || '');
@@ -93,7 +95,8 @@ function createWriteGuard({ port, listProjects = () => [], home, logFile, ownerL
         const origin = req.get('origin');
         if (!ownHost(String(req.headers.host || '').toLowerCase()) || (origin && !ownOrigin(req, origin))) return { ok: false, why: 'page of another site' };
         if (!/^[0-9a-f]{64}$/.test(page) || !same(page, token)) return { ok: false, why: 'old page', stale: true };
-        if (viaServe(req) && owners().length) return { ok: false, why: 'page opened without the owner login' };
+        const logins = pageLogins();
+        if (viaServe(req) && logins.length && !logins.includes(String(req.get('tailscale-user-login') || '').toLowerCase())) return { ok: false, why: 'page opened without the owner login' };
         return { ok: true };
     }
 
