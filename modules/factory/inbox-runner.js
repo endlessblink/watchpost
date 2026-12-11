@@ -54,10 +54,9 @@ function cardFor(req) {
         : kind === 'symptom' ? [...yesNo('כן, זה מה שאני רואה', 'לא, זה משהו אחר'), route]
         : kind === 'owner' ? [...yesNo('כן, שזה יהיה שלו', 'לא'), route]
         : kind === 'reconnect' ? yesNo('כן, לחבר כשער', 'עוד לא')
-        : kind === 'mode' ? yesNo('כן, להעביר', 'לא')
         : kind === 'handed-back' ? [route, { value: 'drop', label: 'בטל' }]
         : [{ value: 'retry', label: 'נסה שוב' }, route, { value: 'drop', label: 'בטל' }];
-    const head = { release: 'מוכן לשחרור', stuck: 'נתקע', symptom: 'זה מה שאתה רואה?', owner: 'מי אחראי?', 'handed-back': 'הוחזר אליך', reconnect: 'לחבר את המפעל כשער?', mode: 'להזיז את מתג המפעל?' }[kind] || 'צריך החלטה';
+    const head = { release: 'מוכן לשחרור', stuck: 'נתקע', symptom: 'זה מה שאתה רואה?', owner: 'מי אחראי?', 'handed-back': 'הוחזר אליך', reconnect: 'לחבר את המפעל כשער?' }[kind] || 'צריך החלטה';
     return {
         id: req.id, title: `${req.project}: ${head} (${req.id})`.slice(0, 80),
         text: `${String(req.words).slice(0, 500)}\n\n${String(req.result).slice(0, 650)}`.slice(0, 1200),

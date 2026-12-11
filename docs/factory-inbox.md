@@ -117,8 +117,3 @@ The factory switch trusts the `Tailscale-User-Login` header only on requests tha
 `WATCHPOST_SERVE_SOCKET` (`modules/serve-listener.js`), which only Tailscale Serve points at. A program on the
 machine that writes the header itself to port 6011 is refused. Serve on the hub:
 `tailscale serve --bg --https=8443 unix:/run/watchpost-hub/serve.sock`.
-
-Since 11.12.2026 a tap on the floor only asks: `POST /api/factory/mode {project, mode, why}` answers 202 with a
-`pending` REQ (decision kind `mode`). Noam's computer and the hub are on Tailscale as him, so a login is no proof.
-The switch moves when a runner posts `POST /api/factory/inbox/mode {request: REQ-n, token}` with the one-time
-approval minted from his TermFleet tap (action `mode`, task = REQ-n). A new ask cancels the older one for that project.

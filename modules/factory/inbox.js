@@ -73,7 +73,7 @@ function view(r) {
     const { n, decision, answer, ...rest } = r;
     return { id: rid(n), ...rest, decision: json(decision), answer: json(answer) };
 }
-const DECISION_KINDS = ['release', 'question', 'stuck', 'symptom', 'owner', 'handed-back', 'reconnect', 'mode'];
+const DECISION_KINDS = ['release', 'question', 'stuck', 'symptom', 'owner', 'handed-back', 'reconnect'];
 
 class Inbox {
     constructor(store, { stallMinutes = DEFAULTS.stallMinutes, attempts = DEFAULTS.attempts, clock = () => Date.now() } = {}) {
@@ -169,8 +169,7 @@ class Inbox {
         if (status === 'failed') { this.close(r, 'needs-noam', `stopped after ${r.attempts} attempts: ${result}`, task, { kind: 'stuck' }); return this.get(id); }
         if (status === 'needs-noam') {
             const kind = DECISION_KINDS.includes(decision?.kind) ? decision.kind : 'question';
-            const extra = kind === 'mode' ? { to: String(decision.to || ''), why: String(decision.why || '').slice(0, 200) } : {};
-            this.close(r, status, result, task, { kind, ...extra });
+            this.close(r, status, result, task, { kind });
             return this.get(id);
         }
         this.close(r, status, result, task);

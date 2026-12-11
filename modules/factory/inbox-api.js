@@ -113,28 +113,17 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
     // The factory switch per project (modes.js). Read: agent/runner key here (public door), or the open read below on
     // Tailscale. Change: Noam on the floor over Tailscale (his tailnet login, which Serve sets and strips if forged),
     // or a reconnect card's one-time approval token (action "reconnect", task = project) -> enforce.
-    const { Modes, MODES } = require('./modes');
+    const { Modes } = require('./modes');
     app.get('/api/factory/inbox/mode', withInbox((inbox, _who, req) => {
         const m = new Modes(inbox.store);
         return req.query.project ? m.get(String(req.query.project)) : { projects: m.all() };
     }));
     app.post('/api/factory/inbox/mode', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
-        const modes = new Modes(inbox.store);
-        // A switch move asked from the floor (REQ-n, decision kind "mode"), confirmed by Noam's tap on the phone.
-        if (req.body?.request) {
-            const r = inbox.get(String(req.body.request));
-            if (!r || r.decision?.kind !== 'mode' || r.status !== 'needs-noam') throw new InboxError(404, 'no switch move waits under that request');
-            const out = new Approvals(inbox.store).consume({ token: req.body?.token, task: r.id, action: 'mode', attempt: null }, who.name);
-            if (!out.ok) throw new InboxError(409, `not moved: ${out.reason}`);
-            const done = modes.set(r.project, r.decision.to, `noam (phone, card ${out.card})`, r.decision.why || 'asked from the floor');
-            inbox.db.prepare("UPDATE requests SET status='done', result=?, finished_at=? WHERE n=?").run(`switch moved to ${r.decision.to}`, new Date(inbox.clock()).toISOString(), Number(r.id.slice(4)));
-            return done;
-        }
         const project = String(req.body?.project || '');
         const out = new Approvals(inbox.store).consume({ token: req.body?.token, task: project, action: 'reconnect', attempt: null }, who.name);
         if (!out.ok) throw new InboxError(409, `not reconnected: ${out.reason}`);
-        return modes.set(project, 'enforce', `noam (reconnect card ${out.card})`, 'reconnected from his card');
+        return new Modes(inbox.store).set(project, 'enforce', `noam (reconnect card ${out.card})`, 'reconnected from his card');
     }));
     const local = fn => (req, res) => {
         const store = new Store(home);
@@ -142,25 +131,13 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
         catch (e) { res.status(e.code || 500).json({ error: e.message }); } finally { store.close(); }
     };
     app.get('/api/factory/mode', local((m, req) => req.query.project ? m.get(String(req.query.project)) : { projects: m.all(), changes: m.changes(null, 10) }));
-    // From the floor a tap only ASKS: Noam's computer and the hub are on Tailscale as him, so an agent there carries his
-    // real login. The switch moves only after his tap on the phone (one-time approval, action "mode", task = REQ-n).
-    app.post('/api/factory/mode', express_json, (req, res) => {
-        const store = new Store(home);
-        try {
-            const project = String(req.body?.project || ''), to = String(req.body?.mode || '');
-            if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project');
-            if (!MODES.includes(to)) throw new InboxError(400, `mode: one of ${MODES.join(', ')}`);
-            const inbox = new Inbox(store, inboxOptions);
-            const waiting = inbox.list({ status: 'needs-noam', project, limit: 200 }).find(r => r.decision?.kind === 'mode');
-            if (waiting) inbox.db.prepare("UPDATE requests SET status='cancelled', finished_at=? WHERE n=?").run(new Date(inbox.clock()).toISOString(), Number(waiting.id.slice(4)));
-            const asker = trustedLogin(req) || 'floor';
-            const why = String(req.body?.why || '').slice(0, 200);
-            const r = inbox.submit({ agent: 'floor', project, words: `להעביר את ${project} ל-${to}`, doing: 'self' });
-            const text = `${asker} ביקש להעביר את המפעל ב-${project} ל-"${to}". לאשר?`;
-            inbox.finish(r.id, 'floor', { status: 'needs-noam', result: text, decision: { kind: 'mode', text, to, why } });
-            res.set('Cache-Control', 'no-store').status(202).json({ pending: r.id, project, mode: to, note: 'waits for your tap on the phone' });
-        } catch (e) { res.status(e.status || e.code || 500).json({ error: e.message }); } finally { store.close(); }
-    });
+    app.post('/api/factory/mode', express_json, local((m, req) => {
+        const owners = ownerLogins();
+        const login = trustedLogin(req);   // only a login that really came through Tailscale Serve (see serve-listener.js)
+        if (!owners.length) throw Object.assign(new Error('the switch is off: no owner login set on the hub (WATCHPOST_OWNER_LOGINS)'), { code: 503 });
+        if (!login || !owners.includes(login)) throw Object.assign(new Error('only Noam, from his own devices on Tailscale, can flip the switch'), { code: 403 });
+        return m.set(String(req.body?.project || ''), String(req.body?.mode || ''), `noam (${login}, floor)`, String(req.body?.why || ''));
+    }));
 
     if (watch) {
         const tick = () => {

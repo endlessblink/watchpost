@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const { now: storeNow } = require('./store');
 
-const ACTIONS = ['release', 'recheck', 'reopen', 'limit', 'retry', 'reconnect', 'symptom', 'owner', 'mode'];
+const ACTIONS = ['release', 'recheck', 'reopen', 'limit', 'retry', 'reconnect', 'symptom', 'owner'];
 const TTL_MS = 24 * 3600 * 1000;
 const sha = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 
