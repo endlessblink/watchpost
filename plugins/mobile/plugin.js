@@ -71,6 +71,8 @@ function mount(router, ctx) {
         setTimeout(() => allTasks().catch(() => {}), 15000).unref?.();
     }
 
+    ctx.acceptWriter?.(token => (devices.check(token) || {}).name || null);
+
     // Pairing is the only route without a token.
     router.post('/v1/pair', (req, res) => {
         const r = devices.pair(req.body?.code, req.body?.deviceName);

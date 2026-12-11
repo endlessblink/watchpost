@@ -1,5 +1,4 @@
 const express = require('express');
-const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
@@ -148,8 +147,9 @@ const getMasterPlanResolution = () => resolveMasterPlanPath({
 const getMasterPlanPath = () => getMasterPlanResolution().path;
 
 
-// Enable CORS
-app.use(cors());
+// Every write needs a key or a page Watchpost served; only Watchpost's own pages may call it from a browser.
+const writeGuard = require('./modules/write-guard').createWriteGuard({ port: PORT, listProjects: () => readProjects().projects || [] });
+writeGuard.mount(app);
 
 // ============================================================================
 // LAYERED STATIC FILE SERVING (local/ overrides first, then defaults)
@@ -213,6 +213,7 @@ app.get('/favicon.ico', (req, res, next) => {
 });
 
 // 5. Serve default static files from current directory (fallback)
+app.use(writeGuard.pages(__dirname));
 app.use(express.static(__dirname));
 
 // 6. Mount Control Room routes (enriched projects, stats, summaries, covers)
@@ -555,7 +556,7 @@ require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProj
 // Optional plugins (plugins/<name>/plugin.js, off unless turned on in ~/.config/watchpost/plugins.json).
 require('./lib/plugins').loadPlugins(app, { services: require('./lib/plugins/services').createServices({
     baseUrl: `http://${['0.0.0.0', '::', ''].includes(String(HOST)) ? '127.0.0.1' : (String(HOST).includes(':') ? `[${HOST}]` : HOST)}:${PORT}`,
-    readProjects, planPathForProject, getEngineForPlan, dbFirstRoot: typeof dbFirstRoot === "function" ? dbFirstRoot : () => null,
+    acceptWriter: writeGuard.addWriter, readProjects, planPathForProject, getEngineForPlan, dbFirstRoot: typeof dbFirstRoot === "function" ? dbFirstRoot : () => null,
 }) });
 
 // GET /api/projects - List all registered projects

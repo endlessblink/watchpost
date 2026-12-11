@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseMasterPlanTasks, getMasterPlanPath } from './masterplan-parser.js';
+import writeKey from '../../../lib/write-key.js';
 
 // ── Server URL resolution ───────────────────────────────────────────
 
@@ -166,7 +167,8 @@ async function fetchJson(urlPath, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    const resp = await fetch(url, { signal: controller.signal, ...options });
+    const key = options.method && options.method !== 'GET' ? writeKey.writeHeaders() : {};
+    const resp = await fetch(url, { signal: controller.signal, ...options, headers: { ...options.headers, ...key } });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return await resp.json();
   } finally {
