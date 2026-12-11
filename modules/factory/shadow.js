@@ -14,6 +14,7 @@
 //   streak     clean replays in a row per project; any factory fault resets it to 0
 //   metrics    the 7 reliability numbers (review 08.12); a daily snapshot each, so "all met for 14 days" can be read
 //   lines      one line a day (faults, agreement) and one a week (progress), told through the hub's notify command
+//   agents     what the agents' own work cost and how it turned out, per agent + model (agent-usage.js)
 //   reconnect  at 20 clean in a row and 14 days all met: ONE question to Noam with the value numbers; his one-time token
 //              (action "reconnect") switches that project to enforce on the hub (mode.js)
 // Projects: shadow.json in the factory home: { "projects": { "<name>": { repo, line?, checks: [cmd], env?, link?,
@@ -534,6 +535,7 @@ function report(store, project, opts = {}) {
         lessons: require('./lessons').active(store, project).map(l => ({ kind: l.kind, text: l.text, since: l.first_at })),
         ...require('./watch').report(store, project),
         ledger: require('./ledger').report(store, project),
+        agents: (() => { try { return require('./agent-usage').report(store, { project }); } catch (e) { return { error: e.message }; } })(),
     };
 }
 function lowValue(v) {
@@ -683,13 +685,17 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
 
 // Work nobody registered, from anywhere (watch.js): every branch, and what is live. Every project not on 'off'.
 // Runs apart from the replay (its own lock in the CLI), so a long replay never holds it up.
-async function watchPass(store, { modeImpl = require('./mode'), notify, post } = {}) {
+async function watchPass(store, { modeImpl = require('./mode'), notify, post, usage = !process.env.VITEST } = {}) {
     ensure(store);
     const cfg = config(store);
     const followed = {};
     for (const [name, p] of Object.entries(cfg.projects)) if ((await modeImpl.readMode(name)).mode !== 'off') followed[name] = p;
     const say = (st, kind, project, line) => tell(st, kind, project, line, notify === undefined ? {} : { notify });
-    return require('./watch').pass(store, followed, { tell: say, post });
+    const out = await require('./watch').pass(store, followed, { tell: say, post });
+    // What the agents' own work cost (agent-usage.js): their CLIs' logs on this machine, numbers only. After the
+    // commits are seen, so a commit can be tied to the session that made it. Never fails the pass.
+    if (usage) { try { out.agents = require('./agent-usage').collect(store, { projects: cfg.projects }); } catch (e) { out.agents = { error: e.message }; } }
+    return out;
 }
 
 // The 6 failure drills: each is a test in the factory's own suite; the result of each is kept for failure_drills.
