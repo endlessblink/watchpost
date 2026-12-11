@@ -137,7 +137,7 @@ header{padding-bottom:12px}.station{padding:2px 4px}.station strong{font-size:10
   if(armed!==key){armed=key;note.textContent='לגעת שוב כדי לשנות את '+project+' ל"'+names[mode]+'": '+help[mode];setTimeout(()=>{if(armed===key){armed=null;note.textContent=''}},6000);return}
   armed=null;
   const r=await fetch('/api/factory/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,mode})}).catch(()=>null);
-  const d=r?await r.json().catch(()=>({})):{};note.textContent=r&&r.ok?project+' עבר ל"'+names[mode]+'"':'לא שונה: '+(d.error||'אין חיבור');load();
+  const d=r?await r.json().catch(()=>({})):{};note.textContent=r&&r.status===202?'נשלח לאישור בטלפון: '+project+' ל"'+names[mode]+'". המתג יזוז אחרי שתאשר שם.':r&&r.ok?project+' עבר ל"'+names[mode]+'"':'לא שונה: '+(d.error||'אין חיבור');load();
  }
  load();setInterval(load,30000);
 })();

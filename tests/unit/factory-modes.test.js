@@ -48,14 +48,22 @@ describe('the factory switch per project', () => {
         expect((await req('GET', '/api/factory/inbox/REQ-1', { Authorization: `Bearer ${agentKey}` })).status).toBe(200);
     });
 
-    it('flips only for Noam on his tailnet login, and logs every change', async () => {
-        expect((await req('POST', '/api/factory/mode', {}, { project: 'watchpost', mode: 'off' })).status).toBe(403);
-        expect((await viaServe('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'someone@else.com' }, { project: 'watchpost', mode: 'off' })).status).toBe(403);
-        // A program on the machine writing Noam's login itself, straight to the TCP port, is refused.
-        expect((await req('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'noam@example.com' }, { project: 'watchpost', mode: 'off' })).status).toBe(403);
-        const r = await viaServe('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'Noam@example.com' }, { project: 'watchpost', mode: 'off', why: 'pause' });
-        expect(await r.json()).toMatchObject({ project: 'watchpost', mode: 'off', by: 'noam (noam@example.com, floor)' });
+    it('a tap on the floor only asks; the switch moves after Noam taps yes on the phone, once', async () => {
+        // Anyone on the tailnet (even with Noam's real login, e.g. an agent on his PC) only creates a question.
+        const asked = await viaServe('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'noam@example.com' }, { project: 'watchpost', mode: 'off', why: 'pause' });
+        expect(asked.status).toBe(202);
+        const { pending } = await asked.json();
+        expect((await (await req('GET', '/api/factory/mode?project=watchpost')).json()).mode).toBe('shadow');
+        const r = await (await req('GET', `/api/factory/inbox/${pending}`, { Authorization: `Bearer ${runnerKey}` })).json();
+        expect(r).toMatchObject({ status: 'needs-noam', decision: { kind: 'mode', to: 'off', why: 'pause' } });
+        const auth = { Authorization: `Bearer ${runnerKey}` };
+        expect((await req('POST', '/api/factory/inbox/mode', auth, { request: pending, token: 'wpa_fake' })).status).toBe(409);
+        const t = { card: 'c-m', task: pending, action: 'mode', attempt: null, at: new Date().toISOString() };
+        const { token } = await (await req('POST', '/api/factory/approvals/mint', auth, { ...t, sig: signTap(SECRET, t) })).json();
+        expect(await (await req('POST', '/api/factory/inbox/mode', auth, { request: pending, token })).json()).toMatchObject({ project: 'watchpost', mode: 'off' });
         expect((await (await req('GET', '/api/factory/mode')).json()).changes[0]).toMatchObject({ from_mode: 'shadow', to_mode: 'off', why: 'pause' });
+        expect((await req('POST', '/api/factory/inbox/mode', auth, { request: pending, token })).status).toBe(404);
+        expect((await req('POST', '/api/factory/mode', {}, { project: 'watchpost', mode: 'loud' })).status).toBe(400);
     });
 
     it('goes to enforce from a reconnect card only with its one-time approval', async () => {
