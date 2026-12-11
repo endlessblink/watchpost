@@ -3975,6 +3975,8 @@ app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
     }
 });
 
+// Tailscale Serve reaches us on a unix socket when WATCHPOST_SERVE_SOCKET is set; only there is its login header trusted.
+require('./modules/serve-listener').listenServe(app);
 app.listen(PORT, HOST, () => {
     buildManager.start();
     const url = `http://localhost:${PORT}`;

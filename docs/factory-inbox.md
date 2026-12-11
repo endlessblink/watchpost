@@ -110,3 +110,10 @@ Work that shows up in git without a Watchpost task is recorded so it appears on 
 - VPS side: `modules/factory/github-watch.js`, timer `watchpost-github-watch.timer` every 7 minutes, agent `github-watch`.
   Off until `/var/lib/watchpost/github-watch.json` exists, e.g. `{"owners":["endlessblink"]}` (+ `repos`, `skip`).
   Private repos need `GITHUB_TOKEN` (fine-grained, Contents: read) in `/etc/watchpost/github.env`; without it public repos only.
+
+## Who is Noam (fixed 11.12.2026)
+
+The factory switch trusts the `Tailscale-User-Login` header only on requests that came in through the unix socket
+`WATCHPOST_SERVE_SOCKET` (`modules/serve-listener.js`), which only Tailscale Serve points at. A program on the
+machine that writes the header itself to port 6011 is refused. Serve on the hub:
+`tailscale serve --bg --https=8443 unix:/run/watchpost-hub/serve.sock`.

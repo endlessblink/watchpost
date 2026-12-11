@@ -10,9 +10,11 @@ const { Store } = require('../../modules/factory/store.js');
 const { addKey, Inbox } = require('../../modules/factory/inbox.js');
 const { signTap } = require('../../modules/factory/approvals.js');
 const { mountInboxRoutes } = require('../../modules/factory/inbox-api.js');
+const { listenServe } = require('../../modules/serve-listener.js');
+const http = require('node:http');
 
 const SECRET = 's';
-let root, store, server, base, runnerKey, agentKey;
+let root, store, server, serveServer, sock, base, runnerKey, agentKey;
 beforeEach(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-modes-'));
     store = new Store(root);
@@ -23,8 +25,19 @@ beforeEach(async () => {
     mountInboxRoutes(app, { home: root, tapSecret: () => SECRET, ownerLogins: () => ['noam@example.com'] });
     await new Promise(r => { server = app.listen(0, '127.0.0.1', r); });
     base = `http://127.0.0.1:${server.address().port}`;
+    sock = path.join(root, 'serve.sock');
+    serveServer = listenServe(app, sock, { log: () => {} });
+    await new Promise(r => serveServer.on('listening', r));
 });
-afterEach(() => { server.close(); store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { server.close(); serveServer.close(); store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+// A request the way Tailscale Serve sends it: through the unix socket.
+const viaServe = (method, route, headers = {}, body) => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : '';
+    const r = http.request({ socketPath: sock, method, path: route, headers: { ...headers, ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } }, res => {
+        let out = ''; res.on('data', d => { out += d; }); res.on('end', () => resolve({ status: res.statusCode, json: async () => JSON.parse(out) }));
+    });
+    r.on('error', reject); r.end(data);
+});
 const req = (method, route, headers = {}, body) => fetch(`${base}${route}`, { method, headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 
 describe('the factory switch per project', () => {
@@ -37,8 +50,10 @@ describe('the factory switch per project', () => {
 
     it('flips only for Noam on his tailnet login, and logs every change', async () => {
         expect((await req('POST', '/api/factory/mode', {}, { project: 'watchpost', mode: 'off' })).status).toBe(403);
-        expect((await req('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'someone@else.com' }, { project: 'watchpost', mode: 'off' })).status).toBe(403);
-        const r = await req('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'Noam@example.com' }, { project: 'watchpost', mode: 'off', why: 'pause' });
+        expect((await viaServe('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'someone@else.com' }, { project: 'watchpost', mode: 'off' })).status).toBe(403);
+        // A program on the machine writing Noam's login itself, straight to the TCP port, is refused.
+        expect((await req('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'noam@example.com' }, { project: 'watchpost', mode: 'off' })).status).toBe(403);
+        const r = await viaServe('POST', '/api/factory/mode', { 'Tailscale-User-Login': 'Noam@example.com' }, { project: 'watchpost', mode: 'off', why: 'pause' });
         expect(await r.json()).toMatchObject({ project: 'watchpost', mode: 'off', by: 'noam (noam@example.com, floor)' });
         expect((await (await req('GET', '/api/factory/mode')).json()).changes[0]).toMatchObject({ from_mode: 'shadow', to_mode: 'off', why: 'pause' });
     });

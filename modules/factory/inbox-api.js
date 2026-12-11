@@ -1,4 +1,5 @@
 'use strict';
+const { trustedLogin } = require('../serve-listener.js');
 // HTTP door of the factory inbox (see inbox.js). Every call carries "Authorization: Bearer <key>"; keys are made with
 // `watchpost-factory key add NAME [--runner]`. GET /api/factory/inbox/how needs no key: it is the contract any agent
 // reads to learn how to hand in work.
@@ -132,7 +133,7 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
     app.get('/api/factory/mode', local((m, req) => req.query.project ? m.get(String(req.query.project)) : { projects: m.all(), changes: m.changes(null, 10) }));
     app.post('/api/factory/mode', express_json, local((m, req) => {
         const owners = ownerLogins();
-        const login = String(req.get('tailscale-user-login') || '').toLowerCase();
+        const login = trustedLogin(req);   // only a login that really came through Tailscale Serve (see serve-listener.js)
         if (!owners.length) throw Object.assign(new Error('the switch is off: no owner login set on the hub (WATCHPOST_OWNER_LOGINS)'), { code: 503 });
         if (!login || !owners.includes(login)) throw Object.assign(new Error('only Noam, from his own devices on Tailscale, can flip the switch'), { code: 403 });
         return m.set(String(req.body?.project || ''), String(req.body?.mode || ''), `noam (${login}, floor)`, String(req.body?.why || ''));
