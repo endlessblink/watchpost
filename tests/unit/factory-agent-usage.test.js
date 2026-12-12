@@ -106,6 +106,9 @@ describe('agent usage from the CLIs\' own logs', () => {
         const ins = store.db.prepare("INSERT INTO seen_commits(project,sha,branch,message,committed_at,registered,at) VALUES('desk',?,'main','m',?,0,'2026-12-10T14:00:00Z')");
         ins.run('1'.repeat(40), '2026-12-10T10:30:00Z');
         ins.run('2'.repeat(40), '2026-12-10T12:45:00Z');
+        // A session left open for days ties nothing by time.
+        w(path.join(root, 'claude', 'p', 'd.jsonl'), at('d', '2026-12-08T00:00:00Z', '2026-12-10T23:00:00Z').map(r => ({ ...r, cwd: path.join(repo, 'x') })));
+        ins.run('3'.repeat(40), '2026-12-09T10:00:00Z');
         expect(usage.collect(store, { projects: { desk: { repo } }, rootsOf, nowMs: Date.parse('2026-12-11T00:00:00Z') }).linked_by_time).toBe(1);
         expect(store.db.prepare('SELECT session, sha, how FROM agent_commits').all()).toEqual([{ session: 'p/a', sha: '1'.repeat(40), how: 'time' }]);
     });

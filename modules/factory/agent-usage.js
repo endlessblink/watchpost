@@ -12,7 +12,8 @@
 //                       cache_read_tokens?, cache_write_tokens?, commits?: [sha]}  (turns of one session add up)
 //   project   the session's folder inside a project's repo (shadow.json projects[].repo, its worktrees included)
 //   commits   commits the session made: git's own "[branch abc1234] subject" in a tool result (or the drop line's
-//             commits); else a commit of that project (seen_commits) made while only that one session was active
+//             commits); else a commit of that project (seen_commits) made while only that one session (of 3 hours at
+//             most) was active
 //   quality   free signals the factory already has, per commit: the shadow replay (passed / would have blocked) and
 //             what really happened later (outcome bad = reverted or fixed within 3 days, fine = 7 quiet days)
 //   report    per agent + model: sessions, tokens, tokens per commit, replayed, passed share, shipped bugs; per project;
@@ -26,6 +27,8 @@ const path = require('path');
 const { now } = require('./store');
 
 const DAYS = 30;
+// A session open for days would sweep up every commit made meanwhile: only a short one (3 hours) is tied by time.
+const MAX_HOURS_BY_TIME = 3;
 const MAX_FILE = 100 * 1024 * 1024;
 const COMMIT = /\[([^\]\s"\\]+)(?: \(root-commit\))? ([0-9a-f]{7,40})\] /g;
 const TASK_ID = /\b(?:REQ-\d+|[A-Z][A-Z0-9]*-\d+)\b/g;
@@ -169,13 +172,14 @@ function save(store, source, s, projects) {
 
 // A commit of a project nobody's log names: the one session of that project that was active then made it.
 function linkByTime(store, { since }) {
+    store.db.prepare("DELETE FROM agent_commits WHERE how='time'").run();
     const rows = store.db.prepare(`SELECT project, sha, committed_at FROM seen_commits c WHERE committed_at>=? AND NOT EXISTS
         (SELECT 1 FROM agent_commits a WHERE c.sha LIKE a.sha || '%')`).all(since);
     let linked = 0;
     for (const c of rows) {
         const t = new Date(c.committed_at).toISOString();
         const active = store.db.prepare(`SELECT source, session FROM agent_sessions WHERE project=? AND started_at<=? AND
-            datetime(ended_at, '+2 minutes')>=datetime(?)`).all(c.project, t, t);
+            datetime(ended_at, '+2 minutes')>=datetime(?) AND (julianday(ended_at)-julianday(started_at))*24<=?`).all(c.project, t, t, MAX_HOURS_BY_TIME);
         if (active.length !== 1) continue;
         store.db.prepare("INSERT OR IGNORE INTO agent_commits(source,session,sha,how) VALUES(?,?,?,'time')").run(active[0].source, active[0].session, c.sha);
         linked++;
