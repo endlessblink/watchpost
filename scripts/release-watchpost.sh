@@ -175,10 +175,16 @@ fi
 # Heavy: one at a time on the whole machine (the factory's lock), low CPU and disk priority.
 LOW=(nice -n 10); command -v ionice >/dev/null && LOW+=(ionice -c3)
 TREE_BEFORE="$(bash -c "$CODE_TREE" 2>/dev/null || true)"
-if ! flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK"; then
-  trial_log stopped-tests sha "${SHA:0:10}" why "checks failed or the machine stayed busy"
+# The checks' output is kept, so a failure names the test (and a test that fails only sometimes can be told apart).
+CHECK_LOG="$STATE/checks-${SHA:0:10}-$((N + 1)).log"
+if ! flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK" >"$CHECK_LOG" 2>&1; then
+  tail -n 40 "$CHECK_LOG"
+  FAILED_TESTS="$( (grep -E '(FAIL|×|✗) ' "$CHECK_LOG" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | sort -u | head -5 | tr '\n' '|') || true)"
+  echo "check output kept in $CHECK_LOG"
+  trial_log stopped-tests sha "${SHA:0:10}" why "${FAILED_TESTS:-checks failed or the machine stayed busy}" log "$CHECK_LOG"
   fail "checks failed (or the machine stayed busy for 30 minutes)"
 fi
+tail -n 4 "$CHECK_LOG"
 if [ -n "$SYMPTOM" ]; then
   SYMPTOM_CHECK="${WATCHPOST_SYMPTOM_CHECK:-bash $W/scripts/trial/symptom-check.sh $W $LIVE_NOW}"
   if OUT="$(flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$SYMPTOM_CHECK \"\$1\"" _ "$SYMPTOM" 2>&1)"; then
