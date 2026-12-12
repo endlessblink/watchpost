@@ -79,6 +79,21 @@ describe('shadow replay', () => {
         expect(shadow.report(store, 'demo').value.faults).toBe(1);
     });
 
+    it('the check is told the change\'s files, and the version before runs only the checks that failed (12.12.2026: 69 minutes a Desk replay)', () => {
+        const seen = path.join(root, 'seen.txt');
+        // A check list that says which checks failed the way factory-release-checks-run.py does, and records what it was told.
+        const cmd = `bash -c 'echo "files=$(cat "$FACTORY_CHANGED" | tr "\\n" " ") only=$FACTORY_ONLY" >> ${seen}; if grep -q bad src/value.txt; then printf "check \\x27ring\\x27 failed: log\\ncheck \\x27tap\\x27 failed: log\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'bad\n', 'break it');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'failed' });
+        const lines = fs.readFileSync(seen, 'utf8').trim().split('\n');
+        expect(lines[0]).toBe('files=src/value.txt  only=');
+        expect(lines[1]).toBe('files=src/value.txt  only=ring,tap');
+    });
+
     it('a replay cut off when the machine went off goes back in the queue and runs again', async () => {
         fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: project() } }));
         shadow.scan(store, 'demo', project());

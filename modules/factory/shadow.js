@@ -144,19 +144,24 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
         store.db.prepare('UPDATE shadow_tasks SET status=?, reasons=?, minutes=?, finished_at=?, peak_load=? WHERE id=?').run(status, reasons.join('\n').slice(0, 4000), m, now(), peak, row.id);
         if (status === 'fault') store.event(project, row.task, 'shadow-fault', `${row.sha.slice(0, 10)}: ${reasons.join('; ').slice(0, 1000)}`);
         fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(path.join(store.home, 'shadow', project, `${row.id}.changed`), { force: true });
         return store.db.prepare('SELECT * FROM shadow_tasks WHERE id=?').get(row.id);
     };
     store.db.prepare("UPDATE shadow_tasks SET status='running' WHERE id=?").run(row.id);
     const checks = p.checks || [];
     if (!checks.length) return finish('fault', ['the project has no shadow checks (shadow.json checks)']);
     let env;
-    const run = (cwd, command) => {
+    // The change's files, for a check list that leaves out the slow checks it does not touch (12.12.2026: a Desk
+    // replay ran 119 checks in 69 minutes); the version before runs only the checks that failed on the change.
+    const changedFile = path.join(store.home, 'shadow', project, `${row.id}.changed`);
+    let extra = {};
+    const run = (cwd, command, more = extra) => {
         const lockFile = checkerMod.heavyLock(store.home);
         const yieldTo = [lockFile, ...(p.releaseLock ? [p.releaseLock.replace(/^~(?=\/)/, os.homedir())] : [])];
         fs.mkdirSync(path.dirname(peakFile), { recursive: true });
         const guarded = [process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(loadLimit), '--every', String(guardEvery),
             '--max-pause', String(maxPauseSeconds), '--peak', peakFile, ...yieldTo.flatMap(f => ['--yield-lock', f]), '--', ...toArgv(command)];
-        const r = checkerMod.runCommand(checkerMod.heavyArgv(guarded, { lockFile, waitSeconds }), cwd, env, waitSeconds + 60 * minutes + maxPauseSeconds + 120);
+        const r = checkerMod.runCommand(checkerMod.heavyArgv(guarded, { lockFile, waitSeconds }), cwd, { ...env, ...more }, waitSeconds + 60 * minutes + maxPauseSeconds + 120);
         readPeak();
         return r;
     };
@@ -170,6 +175,10 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
         fs.mkdirSync(storeDir, { recursive: true });
         const port = String(freePort());
         env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...Object.fromEntries(Object.entries(p.env || {}).map(([k, v]) => [k, String(v).replace(/\{port\}/g, port).replace(/\{store\}/g, storeDir)])) };
+        if (row.base) {
+            const files = git(repo, 'diff', '--name-only', row.base, row.sha);
+            if (files !== null) { fs.writeFileSync(changedFile, files ? `${files}\n` : ''); extra = { FACTORY_CHANGED: changedFile }; }
+        }
     } catch (e) { return finish('fault', [`factory: could not make the private copy: ${e.message}`]); }
     for (const command of checks) {
         const r = run(dir, command);
@@ -182,7 +191,8 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
                 copyAt(repo, row.base, dir);
                 for (const l of p.link || []) { const from = path.join(repo, l); if (fs.existsSync(from) && !fs.existsSync(path.join(dir, l))) fs.symlinkSync(from, path.join(dir, l)); }
                 fs.mkdirSync(path.join(dir, '.shadow-store'), { recursive: true });
-                const b = run(dir, command);
+                const failed = [...new Set([...`${r.stdout || ''}\n${r.tail || ''}`.matchAll(/check '([^']+)' failed/g)].map(m => m[1]))];
+                const b = run(dir, command, failed.length ? { ...extra, FACTORY_ONLY: failed.join(',') } : extra);
                 if (b.exit === checkerMod.BUSY) { store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE id=?").run(row.id); fs.rmSync(dir, { recursive: true, force: true }); return { busy: true }; }
                 if (!b.ok) {
                     // Stop and ask once (12.12.2026: 51 Desk replays in a row failed this way, an hour each): the project is

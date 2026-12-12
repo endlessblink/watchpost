@@ -9,15 +9,21 @@
 # skipped here: the release itself runs it. --repeat runs a check N times (a check that fails one time in three fails).
 # --swap NAME:FROM=TO runs check NAME with the word FROM replaced by TO (12.12.2026, the shadow learner: the Desk's gate
 # --gate wants live model runs; replays run it as --playback, the saved answers with no model, and judge touched cases apart).
+# --narrow REGEX --when 'GLOB GLOB' (12.12.2026, a Desk replay took 69 minutes on 119 checks): when FACTORY_CHANGED names a
+# file listing the change's files, a check whose command matches REGEX (the slow browser checks) runs only when a changed
+# file matches a glob, its own test file (same name, any ending) or the release script. Without FACTORY_CHANGED (the
+# release itself) every check runs. FACTORY_ONLY=a,b runs only the named checks (the version before, for the failed ones).
 # Exit 0 only when every check passed.
 set -euo pipefail
-SCRIPT=scripts/release.sh; JOBS=4
+SCRIPT=scripts/release.sh; JOBS=4; NARROW=""; WHEN=()
 declare -A REPEAT=() SWAP=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --script) SCRIPT="$2"; shift 2 ;;
     --repeat) REPEAT["${2%%=*}"]="${2#*=}"; shift 2 ;;
     --swap) SWAP["${2%%:*}"]="${2#*:}"; shift 2 ;;
+    --narrow) NARROW="$2"; shift 2 ;;
+    --when) read -r -a _w <<< "$2"; WHEN+=("${_w[@]}"); shift 2 ;;
     --jobs) JOBS="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -34,10 +40,23 @@ PY="${FACTORY_PY:-$ROOT/.venv/bin/python}"
 LOGS="$(mktemp -d)"; SHA=factory
 QUEUE="$LOGS/queue.jsonl"; : > "$QUEUE"
 HOME_DIR="/nonexistent-factory-live-install"  # any check that names it is skipped
-SKIPPED=(); SWAPPED=()
+SKIPPED=(); SWAPPED=(); LEFT=()
+CHANGED=()
+if [ -n "$NARROW" ] && [ -n "${FACTORY_CHANGED:-}" ] && [ -f "$FACTORY_CHANGED" ]; then mapfile -t CHANGED < <(grep -v '^$' "$FACTORY_CHANGED"); fi
+touches() {  # does the change touch this check? (its globs, its own test file, the release script)
+  local f g a
+  for f in "${CHANGED[@]}"; do
+    [ "$f" = "$SCRIPT" ] && return 0
+    for g in "${WHEN[@]}"; do [[ "$f" == $g ]] && return 0; done
+    for a in "$@"; do [[ "$a" == */* && "$a" != -* ]] && [[ "$f" == "${a%.*}".* ]] && return 0; done
+  done
+  return 1
+}
 check() {
   local name="$1"; shift
   local a; for a in "$@"; do if [[ "$a" == *"$HOME_DIR"* ]]; then SKIPPED+=("$name"); return 0; fi; done
+  if [ -n "${FACTORY_ONLY:-}" ] && [[ ",$FACTORY_ONLY," != *",$name,"* ]]; then LEFT+=("$name"); return 0; fi
+  if [ -z "${FACTORY_ONLY:-}" ] && (( ${#CHANGED[@]} > 0 )) && [[ "$*" =~ $NARROW ]] && ! touches "$@"; then LEFT+=("$name"); return 0; fi
   if [ -n "${SWAP[$name]:-}" ]; then
     local from="${SWAP[$name]%%=*}" to="${SWAP[$name]#*=}" args=()
     for a in "$@"; do if [ "$a" = "$from" ]; then args+=("$to"); else args+=("$a"); fi; done
@@ -54,6 +73,7 @@ source <(grep -E '^check [A-Za-z0-9_.-]+ ' "$SCRIPT")
 COUNT=$(wc -l < "$QUEUE")
 (( COUNT > 0 )) || { echo "the release script names no check" >&2; exit 2; }
 echo "release checks: $COUNT run(s) from $SCRIPT${SKIPPED:+; skipped as release-moment only: ${SKIPPED[*]}}${SWAPPED:+; swapped: ${SWAPPED[*]}}"
+(( ${#LEFT[@]} > 0 )) && echo "left out, the change does not touch them: ${LEFT[*]}"
 export DESK_TESTS=1
 GUARD=""
 if [ -f scripts/his_folder.py ]; then GUARD="$(mktemp)"; "$PY" scripts/his_folder.py take "$GUARD"; fi
