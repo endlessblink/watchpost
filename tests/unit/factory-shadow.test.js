@@ -121,6 +121,19 @@ describe('shadow replay', () => {
         expect(fs.readFileSync(count, 'utf8').trim()).toBe('4');
     });
 
+    it('the change that waited longest replays first, whatever its project (12.12.2026: the Desk waited hours behind Watchpost)', async () => {
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { first: project(), later: project() } }));
+        shadow.scan(store, 'later', project());
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'later', project());       // 'later' queued first
+        shadow.scan(store, 'first', project());
+        commit('src/value.txt', 'fine again\n', 'another');
+        shadow.scan(store, 'first', project());
+        shadow.scan(store, 'later', project());
+        const out = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity });
+        expect(out.replayed).toMatchObject({ project: 'later' });
+    });
+
     it('a replay cut off when the machine went off goes back in the queue and runs again', async () => {
         fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: project() } }));
         shadow.scan(store, 'demo', project());

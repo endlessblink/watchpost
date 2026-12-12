@@ -636,7 +636,10 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
     else {
         // A replay cut off (the machine went off, the timer was killed) holds no lock any more: it goes back in the queue.
         store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE status='running'").run();
-        for (const name of shadowed) {
+        // The change that waited longest goes first, whatever its project (12.12.2026: Watchpost's own commits kept
+        // coming, so the Desk, listed after it, waited hours with 34 changes queued).
+        const oldest = name => store.db.prepare("SELECT MIN(id) m FROM shadow_tasks WHERE project=? AND status='queued'").get(name).m ?? Infinity;
+        for (const name of [...shadowed].sort((a, b) => oldest(a) - oldest(b))) {
             const p = cfg.projects[name];
             const row = store.db.prepare("SELECT * FROM shadow_tasks WHERE project=? AND status='queued' ORDER BY id LIMIT 1").get(name);
             if (!row) continue;
