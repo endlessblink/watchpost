@@ -1,0 +1,29 @@
+# Shadow learner: the Desk's settings once this branch is live (12.12.2026)
+
+The live `shadow.json` (factory home) is not changed by this branch: the code that reads these fields must be live first.
+After the merge, the Desk entry becomes (only `checks` and the new `touched` differ; the script path is the main checkout's):
+
+```json
+"desk": {
+  "repo": "/media/endlessblink/data/my-projects/ai-development/bots+automation/desk",
+  "line": "main",
+  "checks": [
+    "FACTORY_PY=$HOME/.local/share/desk/venv/bin/python bash /media/endlessblink/data/my-projects/ai-development/devops/watchpost/scripts/factory-release-checks.sh --jobs 1 --swap gate:--gate=--playback"
+  ],
+  "touched": {
+    "command": "$HOME/.local/share/desk/venv/bin/python -m tests.replay --changed",
+    "cases": "tests/cases",
+    "budget": "tests/replay_budget.json",
+    "ledger": "tests/replay-ledger.json"
+  },
+  "env": { "DESK_DATA": "{store}", "DESK_PORT": "{port}", "DESK_TESTS": "1" },
+  "releaseLock": "~/.local/share/desk/release-logs/activation.lock",
+  "backfill": 0,
+  "checkMinutes": 90
+}
+```
+
+- `--swap gate:--gate=--playback`: the release's gate runs on the saved answers only (no model, no ledger).
+- `touched`: `--changed` on the change and on its base (no model); only cases the change newly touches would wait for a
+  live run. `budget` and `ledger` are read in the real repo (a private copy's ledger always reads 0 used).
+- Then resume: `systemctl --user enable --now watchpost-factory-shadow.timer`.
