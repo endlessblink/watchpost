@@ -16,7 +16,7 @@ After the merge, the Desk entry becomes (only `checks` and the new `touched` dif
     "budget": "tests/replay_budget.json",
     "ledger": "tests/replay-ledger.json"
   },
-  "env": { "DESK_DATA": "{store}", "DESK_PORT": "{port}", "DESK_TESTS": "1" },
+  "env": { "DESK_TESTS": "1" },
   "releaseLock": "~/.local/share/desk/release-logs/activation.lock",
   "backfill": 0,
   "checkMinutes": 90

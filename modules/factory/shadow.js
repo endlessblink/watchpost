@@ -176,7 +176,7 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
         const storeDir = path.join(dir, '.shadow-store');
         fs.mkdirSync(storeDir, { recursive: true });
         const port = String(freePort());
-        env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...Object.fromEntries(Object.entries(p.env || {}).map(([k, v]) => [k, String(v).replace(/\{port\}/g, port).replace(/\{store\}/g, storeDir)])) };
+        env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...shadowEnv(p, port, storeDir) };
         if (row.base) {
             const files = git(repo, 'diff', '--name-only', row.base, row.sha);
             if (files !== null) { fs.writeFileSync(changedFile, files ? `${files}\n` : ''); extra = { FACTORY_CHANGED: changedFile }; }
@@ -370,6 +370,16 @@ function openHold(store, project) {
     return store.db.prepare('SELECT * FROM shadow_holds WHERE project=? AND released_at IS NULL ORDER BY id LIMIT 1').get(project);
 }
 // Once a day: the held check on the line's tip, alone. Passes = the hold, its lesson and its card go.
+// The project's env for a shadow run. A check list run like the release (scripts/factory-release-checks.sh) gets no
+// shared {store} or {port}: the release sets neither, each test makes its own (12.12.2026: DESK_DATA={store} gave every
+// Desk check one data folder, test_voice counted another test's file, "2 != 1", and the Desk was held on its tip).
+function shadowEnv(p, port, storeDir) {
+    const releaseList = (p.checks || []).some(c => /factory-release-checks\.sh/.test(String(c)));
+    return Object.fromEntries(Object.entries(p.env || {})
+        .filter(([, v]) => !(releaseList && /\{(store|port)\}/.test(String(v))))
+        .map(([k, v]) => [k, String(v).replace(/\{port\}/g, port).replace(/\{store\}/g, storeDir)]));
+}
+
 function probeHold(store, project, p, h, { checkerMod = require('./checker'), day = new Date().toISOString().slice(0, 10), minutes = p.checkMinutes || 30, waitSeconds = 60 } = {}) {
     if (h.probed_at && h.probed_at.slice(0, 10) >= day) return { held: true, probed: false };
     const repo = path.resolve(p.repo);
@@ -381,7 +391,7 @@ function probeHold(store, project, p, h, { checkerMod = require('./checker'), da
         const storeDir = path.join(dir, '.shadow-store');
         fs.mkdirSync(storeDir, { recursive: true });
         const port = String(freePort());
-        const env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...Object.fromEntries(Object.entries(p.env || {}).map(([k, v]) => [k, String(v).replace(/\{port\}/g, port).replace(/\{store\}/g, storeDir)])) };
+        const env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...shadowEnv(p, port, storeDir) };
         const lockFile = checkerMod.heavyLock(store.home);
         const r = checkerMod.runCommand(checkerMod.heavyArgv([process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(os.cpus().length), '--', ...toArgv(h.command)], { lockFile, waitSeconds }), dir, env, waitSeconds + 60 * minutes + 1920);
         if (r.exit === checkerMod.BUSY) return { held: true, probed: false, busy: true };
@@ -716,4 +726,4 @@ function runDrills(store, { cwd = path.join(__dirname, '..', '..') } = {}) {
 
 module.exports = { STREAK_TO_ASK, DAYS_ALL_MET, METRICS, DRILLS, ensure, config, scan, replay, reconcile, value, streak, metrics, snapshot,
     daysAllMet, report, lowValue, tell, watchPass, dailyLine, weeklyLine, reconnectCard, answerReconnect, tick, runDrills, copyAt, quiet,
-    parseTouched, touchedDiff, quota, card, hold, openHold, probeHold, checkSignature, localDate };
+    parseTouched, touchedDiff, quota, card, hold, openHold, probeHold, checkSignature, localDate, shadowEnv };

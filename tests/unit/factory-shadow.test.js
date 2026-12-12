@@ -121,6 +121,14 @@ describe('shadow replay', () => {
         expect(fs.readFileSync(count, 'utf8').trim()).toBe('4');
     });
 
+    it('a check list run like the release gets no shared {store} or {port}: each test makes its own (12.12.2026: test_voice, "2 != 1")', () => {
+        const env = { DESK_DATA: '{store}', DESK_PORT: '{port}', DESK_TESTS: '1' };
+        const release = shadow.shadowEnv({ checks: ['FACTORY_PY=x bash /w/scripts/factory-release-checks.sh --jobs 2'], env }, '4000', '/s');
+        expect(release).toEqual({ DESK_TESTS: '1' });
+        const single = shadow.shadowEnv({ checks: ['npm test'], env }, '4000', '/s');
+        expect(single).toEqual({ DESK_DATA: '/s', DESK_PORT: '4000', DESK_TESTS: '1' });
+    });
+
     it('the change that waited longest replays first, whatever its project (12.12.2026: the Desk waited hours behind Watchpost)', async () => {
         fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { first: project(), later: project() } }));
         shadow.scan(store, 'later', project());
