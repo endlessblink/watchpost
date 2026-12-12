@@ -226,10 +226,13 @@ function touchedDiff(store, project, p, row, { repo, dir, run, link }) {
     const after = parseTouched(r.stdout || r.tail);
     if (!r.ok || after === null) return { fault: [`factory: could not read the touched cases: ${String(command).slice(0, 200)}`, (r.tail || '').slice(-1000)] };
     // Turns a live run of each case would take (its turns times its runs), read from the change's own case files.
+    // A case file is named by its id and words (the Desk: A1-asked-which-day.json); its "id" field is what counts.
     const turnsOf = {};
-    for (const id of after) {
-        try { const c = JSON.parse(fs.readFileSync(path.join(dir, casesDir, `${id}.json`), 'utf8')); turnsOf[id] = (c.turns || []).length * (c.runs || 1); } catch { turnsOf[id] = 0; }
-    }
+    try {
+        for (const f of fs.readdirSync(path.join(dir, casesDir)).filter(f => f.endsWith('.json'))) {
+            try { const c = JSON.parse(fs.readFileSync(path.join(dir, casesDir, f), 'utf8')); if (c.id) turnsOf[c.id] = (c.turns || []).length * (c.runs || 1); } catch { /* not a case */ }
+        }
+    } catch { /* no cases folder: 0 turns each */ }
     let before = [];
     if (row.base && after.length) {
         try {

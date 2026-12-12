@@ -223,7 +223,7 @@ describe('the switch, the threshold and the lines to Noam', () => {
 describe('the shadow learner: no model, ask once, learn', () => {
     const lessons = require('../../modules/factory/lessons.js');
     const touchedLine = ids => ids.length ? `the model is given something else on ${ids.length} of 9 cases; only these need a live run: ${ids.join(' ')}\n` : 'the model is given the same as before on every case: no live run is needed\n';
-    const cases = (ids) => { for (const [id, turns] of ids) { fs.mkdirSync(path.join(repo, 'tests/cases'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests/cases', `${id}.json`), JSON.stringify({ id, turns: Array(turns).fill({}), runs: 1 })); } };
+    const cases = (ids) => { for (const [id, turns] of ids) { fs.mkdirSync(path.join(repo, 'tests/cases'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests/cases', `${id}-what-it-checks.json`), JSON.stringify({ id, turns: Array(turns).fill({}), runs: 1 })); } };  // named as the Desk names them
     const gated = (extra = {}) => project({ touched: { command: 'cat touched.txt', cases: 'tests/cases', budget: 'budget.json', ledger: 'ledger.json' }, ...extra });
     const day = shadow.localDate();
     const budget = (cap, used) => { fs.writeFileSync(path.join(repo, 'budget.json'), JSON.stringify({ turns_per_day: cap })); fs.writeFileSync(path.join(repo, 'ledger.json'), JSON.stringify({ [day]: used })); };
