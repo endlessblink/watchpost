@@ -90,9 +90,9 @@ describe('git-safety-hook.mjs', () => {
         const { risky } = await import(path.join(T, 'git-safety-hook.mjs'));
         for (const c of ['git reset --hard', 'git reset --hard HEAD~1', 'git checkout -- .', 'git checkout .', 'git checkout -f main', 'git restore src/a.js',
             'git clean -fd', 'git clean -xdf', 'git stash', 'git stash -u', 'git switch -f main', 'git rebase main', 'git push --force', 'git push -f origin x',
-            'cd /x && git reset --hard']) expect(risky(c), c).toBe(true);
+            'cd /x && git reset --hard', 'git -C /x checkout -- .', 'sudo git clean -fd']) expect(risky(c), c).toBe(true);
         for (const c of ['git status', 'git log --oneline', 'git checkout -b new', 'git checkout main', 'git diff', 'git push origin main', 'git reset HEAD a.js',
-            'git clean -n', 'echo reset --hard']) expect(risky(c), c).toBe(false);
+            'git clean -n', 'echo reset --hard', 'grep "git checkout -- ." notes.md', "echo 'git reset --hard'", 'rg -n "git stash" docs']) expect(risky(c), c).toBe(false);
     });
     it('never blocks: bad input still exits 0', () => {
         const r = spawnSync('node', [path.join(T, 'git-safety-hook.mjs')], { input: 'not json', encoding: 'utf8' });

@@ -129,6 +129,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 SNAPSHOT="${WATCHPOST_TRIAL_SNAPSHOT:-bash $W/scripts/trial/snapshot.sh snap $W release}"
+# Test runs never snapshot the real folder unless they ask to.
+[ -z "${VITEST:-}" ] || [ -n "${WATCHPOST_TRIAL_SNAPSHOT:-}" ] || SNAPSHOT=true
 CODE_TREE="${WATCHPOST_TRIAL_TREE:-bash $W/scripts/trial/snapshot.sh tree $W}"
 STATE="${WATCHPOST_RELEASE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/watchpost-release}"
 HOME_F="${FACTORY_HOME:-$HOME/.local/share/watchpost-factory}"
