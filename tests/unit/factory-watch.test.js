@@ -62,7 +62,13 @@ describe('commit catcher', () => {
         const before = realState();
         expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 4, unregistered: 1 });
         expect(realState()).toBe(before);
-        expect(store.db.prepare("SELECT sha, task FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: stray, task: '' }]);
+        // Seen and sent to the hub, but only the project's line joins the shadow queue (12.12.2026: 415 Desk items from
+        // every branch); a branch is replayed once it lands on the line.
+        expect(store.db.prepare("SELECT sha, task FROM shadow_tasks WHERE project='demo'").all()).toEqual([]);
+        const onLine = commit('quick fix straight on main');
+        expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 1, unregistered: 1 });
+        expect(store.db.prepare("SELECT sha FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: onLine }]);
+        store.db.prepare("DELETE FROM seen_commits WHERE sha=?").run(onLine);   // the rest of this test is about the branch commit
 
         const h = hub();
         expect(await watch.postSeen(store, h.post)).toEqual({ sent: 1, failed: 0 });

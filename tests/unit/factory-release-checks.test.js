@@ -76,6 +76,17 @@ describe('the project release check list, run by the factory', () => {
             expect(r2.stdout).toMatch(/check 'bad' failed/);
         } finally { for (const d of [dir, other]) fs.rmSync(d, { recursive: true, force: true }); }
     });
+    it('--swap runs one check with a word replaced: the shadow runs the gate on saved answers, no model (12.12.2026)', () => {
+        const dir = project(['check gate bash -c \'echo "$1" > gate-mode; [ "$1" = --playback ]\' _ --gate', 'check other bash -c "echo --gate > other"']);
+        try {
+            expect(run(dir).status).not.toBe(0);                     // as the release runs it: --gate
+            const r = run(dir, '--swap', 'gate:--gate=--playback');
+            expect(r.status, r.stdout).toBe(0);
+            expect(r.stdout).toMatch(/swapped: gate: --gate -> --playback/);
+            expect(fs.readFileSync(path.join(dir, 'gate-mode'), 'utf8').trim()).toBe('--playback');
+            expect(fs.readFileSync(path.join(dir, 'other'), 'utf8').trim()).toBe('--gate');   // other checks untouched
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
     it('a busy machine runs at most 2 checks at once (9.12.2026)', () => {
         const dir = project(['check one bash -c "echo 1 >> ran"', 'check two bash -c "echo 2 >> ran"', 'check three bash -c "echo 3 >> ran"']);
         try {

@@ -64,6 +64,9 @@ function catchCommits(store, project, p) {
                 out.new++;
                 if (reg) continue;
                 out.unregistered++;
+                // Only the project's line joins the shadow queue (12.12.2026: every branch's commits made the Desk's queue
+                // 415 long); a branch's work is replayed when it lands on the line (shadow.js scan).
+                if (spawnSync('git', ['merge-base', '--is-ancestor', sha, p.line || 'main'], { cwd: repo }).status !== 0) continue;
                 const parent = git(repo, ['rev-parse', `${sha}^`]);
                 store.db.prepare('INSERT OR IGNORE INTO shadow_tasks(project,sha,base,task,words,at) VALUES(?,?,?,?,?,?)')
                     .run(project, sha, parent, '', message.slice(0, 2000), now());

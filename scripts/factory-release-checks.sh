@@ -7,14 +7,17 @@
 # (factory-release-checks-run.py): no stop at the first failure, and a failed check runs once more alone before it counts
 # (a check repeated with --repeat gets no second chance: all its runs must pass). Logs go to a throwaway folder. A check whose command names the live install (HOME_DIR) is about the moment of release and is
 # skipped here: the release itself runs it. --repeat runs a check N times (a check that fails one time in three fails).
+# --swap NAME:FROM=TO runs check NAME with the word FROM replaced by TO (12.12.2026, the shadow learner: the Desk's gate
+# --gate wants live model runs; replays run it as --playback, the saved answers with no model, and judge touched cases apart).
 # Exit 0 only when every check passed.
 set -euo pipefail
 SCRIPT=scripts/release.sh; JOBS=4
-declare -A REPEAT=()
+declare -A REPEAT=() SWAP=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --script) SCRIPT="$2"; shift 2 ;;
     --repeat) REPEAT["${2%%=*}"]="${2#*=}"; shift 2 ;;
+    --swap) SWAP["${2%%:*}"]="${2#*:}"; shift 2 ;;
     --jobs) JOBS="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -31,10 +34,15 @@ PY="${FACTORY_PY:-$ROOT/.venv/bin/python}"
 LOGS="$(mktemp -d)"; SHA=factory
 QUEUE="$LOGS/queue.jsonl"; : > "$QUEUE"
 HOME_DIR="/nonexistent-factory-live-install"  # any check that names it is skipped
-SKIPPED=()
+SKIPPED=(); SWAPPED=()
 check() {
   local name="$1"; shift
   local a; for a in "$@"; do if [[ "$a" == *"$HOME_DIR"* ]]; then SKIPPED+=("$name"); return 0; fi; done
+  if [ -n "${SWAP[$name]:-}" ]; then
+    local from="${SWAP[$name]%%=*}" to="${SWAP[$name]#*=}" args=()
+    for a in "$@"; do if [ "$a" = "$from" ]; then args+=("$to"); else args+=("$a"); fi; done
+    set -- "${args[@]}"; SWAPPED+=("$name: $from -> $to")
+  fi
   local n="${REPEAT[$name]:-1}" i label
   for ((i = 1; i <= n; i++)); do
     label="$name"; (( n > 1 )) && label="$name-$i"
@@ -45,7 +53,7 @@ check() {
 source <(grep -E '^check [A-Za-z0-9_.-]+ ' "$SCRIPT")
 COUNT=$(wc -l < "$QUEUE")
 (( COUNT > 0 )) || { echo "the release script names no check" >&2; exit 2; }
-echo "release checks: $COUNT run(s) from $SCRIPT${SKIPPED:+; skipped as release-moment only: ${SKIPPED[*]}}"
+echo "release checks: $COUNT run(s) from $SCRIPT${SKIPPED:+; skipped as release-moment only: ${SKIPPED[*]}}${SWAPPED:+; swapped: ${SWAPPED[*]}}"
 export DESK_TESTS=1
 GUARD=""
 if [ -f scripts/his_folder.py ]; then GUARD="$(mktemp)"; "$PY" scripts/his_folder.py take "$GUARD"; fi

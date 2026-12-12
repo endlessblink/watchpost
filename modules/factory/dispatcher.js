@@ -126,6 +126,7 @@ class Dispatcher {
             `Record progress in the JSON file named by FACTORY_PROGRESS${runDir ? ` (${path.join(runDir, 'progress.json')})` : ''}: {"note": "...", "spentUsd": <cost so far>, "done": true when finished}.`,
             `Update that progress note at least every 5 minutes while you work: a builder with no progress note, no saved file and no commit for ${this.stallMinutes(task)} minutes is stopped as stalled.`,
             'Stop and say so instead of: spending money, anything public, messaging people, deleting data, touching secrets.',
+            ...require('./lessons').forPrompt(this.store, this.project),
             ...this.lessons(task),
         ].join('\n');
     }
