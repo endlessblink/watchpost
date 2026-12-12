@@ -1,10 +1,12 @@
 [Unit]
-Description=Watchpost factory nightly backup: online SQLite copy of the factory's databases, checked, 14 days kept (Noam 09.12.2026)
+Description=Watchpost nightly backup: online SQLite copy of the factory's databases and every project's task database, checked, 14 days kept (Noam 09.12.2026)
 
 [Service]
 Type=oneshot
 Environment=NODE=%h/.local/bin/node
 WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
-ExecStart=/bin/bash -c 'exec "$NODE" bin/watchpost-factory backup --keep 14'
+ExecStart=-/bin/bash -c 'exec "$NODE" bin/watchpost-factory backup --keep 14'
+# Trial (Noam 12.12.2026): also every project's task database and the changelog, each copy checked.
+ExecStart=/bin/bash -c 'exec "$NODE" scripts/trial/backup-task-dbs.js --keep 14'
 Nice=10
 IOSchedulingClass=idle

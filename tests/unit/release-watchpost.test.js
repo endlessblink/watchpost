@@ -10,7 +10,9 @@ const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'release-watchpost.sh
 let dir;
 const run = (env = {}) => spawnSync('bash', [SCRIPT], { encoding: 'utf8', env: { ...process.env, WATCHPOST_RELEASE_STATE: path.join(dir, 'state'),
     FACTORY_HOME: path.join(dir, 'home'), FACTORY_MODE_READER: 'echo {"mode":"shadow"}', WATCHPOST_RELEASE_CHECK: 'true',
-    WATCHPOST_RELEASE_RESTART: 'true', WATCHPOST_RELEASE_HEALTH: 'true', WATCHPOST_RELEASE_HEALTH_WAIT: '0', ...env } });
+    WATCHPOST_RELEASE_RESTART: 'true', WATCHPOST_RELEASE_HEALTH: 'true', WATCHPOST_RELEASE_HEALTH_WAIT: '0',
+    WATCHPOST_TRIAL_LOG: path.join(dir, 'trial.jsonl'), WATCHPOST_TRIAL_SNAPSHOT: 'true', WATCHPOST_TRIAL_TREE: 'echo same',
+    WATCHPOST_RELEASE_SUBJECTS: '', ...env } });
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-watchpost-')); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -43,4 +45,37 @@ describe('release-watchpost.sh', () => {
         expect(r.status).toBe(0);
         expect(Number(fs.readFileSync(path.join(dir, 'nice'), 'utf8'))).toBeGreaterThanOrEqual(10);
     });
+
+    // Trial (Noam 12.12.2026): regressions and lost work.
+    const trial = () => { try { return fs.readFileSync(path.join(dir, 'trial.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+    it('a bug fix does not ship without a symptom test; --not-a-bug-fix lets a non-fix through', () => {
+        const r = run({ WATCHPOST_RELEASE_SUBJECTS: 'Fix the board losing tasks' });
+        expect(r.status).toBe(1);
+        expect(r.stdout).toMatch(/fixes a bug.*--symptom/s);
+        expect(fs.existsSync(path.join(dir, 'state', `failed-${spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()}`))).toBe(false);
+        expect(trial().map(e => e.kind)).toContain('stopped-no-symptom');
+        expect(run({ WATCHPOST_RELEASE_SUBJECTS: 'תיקון באג בלוח' }).status).toBe(1);
+        expect(run({ WATCHPOST_RELEASE_SUBJECTS: 'Fix wording', WATCHPOST_NOT_A_FIX: 'only text' }).status).toBe(0);
+    });
+    it('a bug fix ships only when its symptom check proves it; a failing proof counts as a failed release', () => {
+        const ok = run({ WATCHPOST_RELEASE_SUBJECTS: 'fix: x', WATCHPOST_SYMPTOM_TEST: 'tests/unit/x.test.js', WATCHPOST_SYMPTOM_CHECK: 'echo proved;true' });
+        expect(ok.status).toBe(0);
+        const bad = run({ FACTORY_HOME: path.join(dir, 'home2'), WATCHPOST_RELEASE_SUBJECTS: 'fix: x', WATCHPOST_SYMPTOM_TEST: 'tests/unit/x.test.js', WATCHPOST_SYMPTOM_CHECK: 'echo "it also passes on the live version"; false' });
+        expect(bad.status).toBe(1);
+        expect(bad.stdout).toMatch(/FAILED \(1\/2\).*symptom check: it also passes/s);
+        expect(trial().map(e => e.kind)).toEqual(expect.arrayContaining(['symptom-proved', 'released', 'stopped-symptom']));
+    });
+    it('what starts is what was tested: code that changes during the checks stops the release; the tested code is recorded', () => {
+        const flip = path.join(dir, 'flip');
+        const r = run({ WATCHPOST_TRIAL_TREE: `if [ -e ${flip} ]; then echo b; else touch ${flip}; echo a; fi` });
+        expect(r.status).toBe(1);
+        expect(r.stdout).toMatch(/changed while the checks ran/);
+        expect(run({ WATCHPOST_TRIAL_TREE: 'echo tree1' }).status).toBe(0);
+        expect(fs.readFileSync(path.join(dir, 'state', 'tested-tree'), 'utf8').trim()).toBe('tree1');
+    });
+    it('failed checks are written to the trial log', () => {
+        run({ WATCHPOST_RELEASE_CHECK: 'false' });
+        expect(trial().map(e => e.kind)).toContain('stopped-tests');
+    });
 });
+

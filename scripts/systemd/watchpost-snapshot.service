@@ -1,0 +1,11 @@
+[Unit]
+Description=Watchpost trial: snapshot unsaved work in every Watchpost working folder (never touches the files; Noam 12.12.2026)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=/bin/bash scripts/trial/snapshot.sh snap /media/endlessblink/data/my-projects/ai-development/devops/watchpost timer
+ExecStartPost=/bin/bash scripts/trial/snapshot.sh prune /media/endlessblink/data/my-projects/ai-development/devops/watchpost 14
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

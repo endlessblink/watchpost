@@ -110,9 +110,26 @@ if [[ "${1:-}" =~ ^(release|rollback|health)$ ]]; then
   exit 0
 fi
 
-# An agent's release of what is saved (no arguments).
+# An agent's release of what is in the working folder (Watchpost runs straight from it).
+#   release-watchpost.sh [--symptom TEST_FILE] [--not-a-bug-fix "why"]
+# Trial (Noam 12.12.2026), two problems only:
+#   regressions: the checks run on exactly the code that will start, and that code must not change before the restart;
+#     a bug fix ships only with a symptom test that fails on the live version and passes on the new one (--symptom);
+#   lost work: every working folder's unsaved changes are snapshotted before anything runs (scripts/trial/snapshot.sh).
+# Each step writes to the trial log (scripts/trial/report.js gives the week's answer).
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$W"
+. "$W/scripts/trial/lib.sh"
+SYMPTOM="${WATCHPOST_SYMPTOM_TEST:-}"; NOT_A_FIX="${WATCHPOST_NOT_A_FIX:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --symptom) SYMPTOM="${2:?--symptom needs a test file}"; shift 2 ;;
+    --not-a-bug-fix) NOT_A_FIX="${2:?--not-a-bug-fix needs a reason}"; shift 2 ;;
+    *) echo "usage: $0 [--symptom TEST_FILE] [--not-a-bug-fix \"why\"]" >&2; exit 2 ;;
+  esac
+done
+SNAPSHOT="${WATCHPOST_TRIAL_SNAPSHOT:-bash $W/scripts/trial/snapshot.sh snap $W release}"
+CODE_TREE="${WATCHPOST_TRIAL_TREE:-bash $W/scripts/trial/snapshot.sh tree $W}"
 STATE="${WATCHPOST_RELEASE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/watchpost-release}"
 HOME_F="${FACTORY_HOME:-$HOME/.local/share/watchpost-factory}"
 mkdir -p "$STATE" "$HOME_F"
@@ -139,10 +156,44 @@ fail() { echo $((N + 1)) > "$FAILS"; echo "$1" >> "$STATE/last-failure-$SHA"; ec
 # Already live (what runs now is this commit): nothing to do, nothing runs again.
 if [ "$($FACTORY_CLI ledger live watchpost 2>/dev/null)" = "$SHA" ]; then echo "already live: ${SHA:0:10}"; exit 0; fi
 echo "release of ${SHA:0:10} (attempt $((N + 1)) of 2)"
+# Lost work: keep a copy of every unsaved change before anything runs.
+bash -c "$SNAPSHOT" >/dev/null 2>&1 || echo "note: the snapshot of unsaved work failed; the release goes on"
+# The version live now (the ledger), else the commit before this one: a bug fix is proved against it.
+LIVE_NOW="$($FACTORY_CLI ledger live watchpost 2>/dev/null || true)"
+[[ "$LIVE_NOW" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${LIVE_NOW}^{commit}" 2>/dev/null || LIVE_NOW="$(git rev-parse -q --verify "${SHA}^" || true)"
+SUBJECTS="$(if [ -n "${WATCHPOST_RELEASE_SUBJECTS+x}" ]; then printf '%s' "$WATCHPOST_RELEASE_SUBJECTS"; elif [ -n "$LIVE_NOW" ]; then git log --format=%s "$LIVE_NOW..$SHA"; else git log -1 --format=%s; fi)"
+if [ -z "$SYMPTOM" ] && [ -z "$NOT_A_FIX" ] && printf '%s' "$SUBJECTS" | grep -qiE '(^|[^a-z])(fix|fixes|fixed|hotfix|bug|bugs|regression|broken)([^a-z]|$)|תיקון|באג|תקלה'; then
+  trial_log stopped-no-symptom sha "${SHA:0:10}" subjects "$(printf '%s' "$SUBJECTS" | head -3 | tr '\n' '|')"
+  echo "STOP (not counted as a failure): this release fixes a bug. Add a test that shows what Noam saw, in his words, and release with"
+  echo "  scripts/release-watchpost.sh --symptom tests/unit/<that test>.test.js"
+  echo "The test must fail on the live version and pass on yours. If this is not a bug fix: --not-a-bug-fix \"why\"."
+  exit 1
+fi
+[ -z "$NOT_A_FIX" ] || trial_log not-a-fix sha "${SHA:0:10}" why "$NOT_A_FIX"
 # Heavy: one at a time on the whole machine (the factory's lock), low CPU and disk priority.
 LOW=(nice -n 10); command -v ionice >/dev/null && LOW+=(ionice -c3)
-flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK" || fail "checks failed (or the machine stayed busy for 30 minutes)"
+TREE_BEFORE="$(bash -c "$CODE_TREE" 2>/dev/null || true)"
+if ! flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$CHECK"; then
+  trial_log stopped-tests sha "${SHA:0:10}" why "checks failed or the machine stayed busy"
+  fail "checks failed (or the machine stayed busy for 30 minutes)"
+fi
+if [ -n "$SYMPTOM" ]; then
+  SYMPTOM_CHECK="${WATCHPOST_SYMPTOM_CHECK:-bash $W/scripts/trial/symptom-check.sh $W $LIVE_NOW}"
+  if OUT="$(flock -w 1800 "$HOME_F/heavy.lock" "${LOW[@]}" bash -c "$SYMPTOM_CHECK \"\$1\"" _ "$SYMPTOM" 2>&1)"; then
+    echo "$OUT" | tail -1; trial_log symptom-proved sha "${SHA:0:10}" test "$SYMPTOM"
+  else
+    echo "$OUT" | tail -15; trial_log stopped-symptom sha "${SHA:0:10}" test "$SYMPTOM" why "$(echo "$OUT" | head -1)"
+    fail "symptom check: $(echo "$OUT" | head -1)"
+  fi
+fi
+TREE_AFTER="$(bash -c "$CODE_TREE" 2>/dev/null || true)"
+if [ "$TREE_BEFORE" != "$TREE_AFTER" ]; then
+  trial_log stopped-changed sha "${SHA:0:10}"
+  echo "STOP (not counted as a failure): code in the working folder changed while the checks ran, so what would start is not what was tested. Run the release again."
+  exit 1
+fi
 lease_guard
+[ -z "$TREE_AFTER" ] || echo "$TREE_AFTER" > "$STATE/tested-tree"
 bash -c "$RESTART" || fail "restart failed"
-for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; echo "$SHA $(date -Iseconds) $(release_how release-watchpost.sh | tr ' ' '_') $(release_who)" >> "$STATE/released"; ledger_record "$SHA" "$(release_how release-watchpost.sh)"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
+for i in 1 2 3 4 5 6; do bash -c "$HEALTH" && { echo "released ${SHA:0:10}: Watchpost is up"; rm -f "$FAILS"; trial_log released sha "${SHA:0:10}" symptom "${SYMPTOM:-none}"; echo "$SHA $(date -Iseconds) $(release_how release-watchpost.sh | tr ' ' '_') $(release_who)" >> "$STATE/released"; ledger_record "$SHA" "$(release_how release-watchpost.sh)"; exit 0; }; sleep "${WATCHPOST_RELEASE_HEALTH_WAIT:-5}"; done
 fail "Watchpost did not answer after the restart"
