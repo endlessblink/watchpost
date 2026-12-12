@@ -48,7 +48,7 @@ snap_one() { # DIR MAIN WHY
   name="$(slug "$dir" "$main")"
   tree="$(build_tree "$dir" all)" || { echo "snapshot of $dir failed" >&2; return 1; }
   last="$(git -C "$main" for-each-ref --sort=-refname --count=1 --format='%(objectname)' "$NS/$name/")"
-  if [ -n "$last" ]; then lasttree="$(git -C "$main" rev-parse "$last^{tree}" 2>/dev/null)"; [ "$lasttree" = "$tree" ] && return 0; fi
+  if [ -n "$last" ]; then lasttree="$(git -C "$main" rev-parse "$last^{tree}" 2>/dev/null)"; [ "$lasttree" = "$tree" ] && { echo "unchanged $name (already in a snapshot)"; return 0; }; fi
   head="$(git -C "$dir" rev-parse -q --verify HEAD)"
   commit="$(git -C "$dir" -c user.name='Watchpost snapshot' -c user.email='snapshot@localhost' commit-tree "$tree" ${head:+-p "$head"} -m "snapshot of unsaved work in $dir ($why)")" || return 1
   ref="$NS/$name/$(date +%Y%m%d-%H%M%S)"

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
-const RISKY = /\bgit\b[^;&|]*?\s(reset\s[^;&|]*--hard|checkout\b[^;&|]*?(\s--(\s|$)|\s\.(\s|$)|\s-f\b|--force)|restore\b|clean\s[^;&|]*-[a-zA-Z]*f|stash\b|switch\s[^;&|]*(-f\b|--force|--discard-changes)|rebase\b|push\s[^;&|]*(--force\b|-f\b|\s\+))/;
+const RISKY = /(?:^|[;&|(]\s*|\b(?:then|do|else)\s+)(?:sudo\s+|env\s+\S+=\S+\s+)*git\b[^;&|'"]*?\s(reset\s[^;&|]*--hard|checkout\b[^;&|]*?(\s--(\s|$)|\s\.(\s|$)|\s-f\b|--force)|restore\b|clean\s[^;&|]*-[a-zA-Z]*f|stash\b|switch\s[^;&|]*(-f\b|--force|--discard-changes)|rebase\b|push\s[^;&|]*(--force\b|-f\b|\s\+))/;
 
 export function risky(command) { return RISKY.test(command || ''); }
 
@@ -36,8 +36,10 @@ function main() {
     const command = j.tool_input?.command || '';
     if (!risky(command) || !touchesRepo(command, j.cwd)) return;
     const r = spawnSync('bash', [path.join(HERE, 'snapshot.sh'), 'snap', REPO, 'before: ' + command.slice(0, 120)], { encoding: 'utf8', timeout: 60000 });
-    const made = (r.stdout || '').trim();
-    spawnSync('bash', ['-c', `. "${path.join(HERE, 'lib.sh')}"; trial_log risky-git command "$1" saved "$2"`, '_', command.slice(0, 200), made ? 'yes' : 'nothing unsaved'], { timeout: 10000 });
+    const out = (r.stdout || '').trim();
+    const made = out.split('\n').filter(l => l && !l.startsWith('unchanged ')).join('\n');
+    const saved = made ? 'yes' : out ? 'already' : 'nothing unsaved';
+    spawnSync('bash', ['-c', `. "${path.join(HERE, 'lib.sh')}"; trial_log risky-git command "$1" saved "$2"`, '_', command.slice(0, 200), saved], { timeout: 10000 });
     if (made) process.stderr.write(`Unsaved work in Watchpost was snapshotted first (${made.split('\n').length} folder(s)); bring it back with: bash scripts/trial/snapshot.sh list ${REPO}\n`);
 }
 

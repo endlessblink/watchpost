@@ -8,9 +8,11 @@ const path = require('path');
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const LOG = process.env.WATCHPOST_TRIAL_LOG || path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'watchpost-trial', 'events.jsonl');
-const since = arg('--since', '');
 let ev = [];
 try { ev = fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { /* none yet */ }
+// The week counts from the last "trial-start" line (written when the trial began), unless --since says otherwise.
+const starts = ev.filter(e => e.kind === 'trial-start');
+const since = arg('--since', starts.length ? starts[starts.length - 1].at : '');
 ev = ev.filter(e => !since || e.at >= since);
 const of = k => ev.filter(e => e.kind === k);
 
@@ -25,8 +27,8 @@ const r = {
     changedDuringChecks: of('stopped-changed').length,
     untestedStarts: of('untested-start'),
     // Deletions: unsaved work that a wiping command would have destroyed, now kept.
-    riskyGitSaved: of('risky-git').filter(e => e.saved === 'yes'),
-    riskyGitNothing: of('risky-git').filter(e => e.saved !== 'yes').length,
+    riskyGitSaved: of('risky-git').filter(e => e.saved === 'yes' || e.saved === 'already'),
+    riskyGitNothing: of('risky-git').filter(e => e.saved === 'nothing unsaved').length,
     snapshots: of('snapshot').length,
     restores: of('restored'),
     backupsOk: of('backup').length,
