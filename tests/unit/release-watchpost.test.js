@@ -74,8 +74,10 @@ describe('release-watchpost.sh', () => {
         expect(fs.readFileSync(path.join(dir, 'state', 'tested-tree'), 'utf8').trim()).toBe('tree1');
     });
     it('failed checks are written to the trial log', () => {
-        run({ WATCHPOST_RELEASE_CHECK: 'false' });
-        expect(trial().map(e => e.kind)).toContain('stopped-tests');
+        run({ WATCHPOST_RELEASE_CHECK: "echo ' FAIL  tests/unit/x.test.js > it breaks'; false" });
+        const e = trial().find(x => x.kind === 'stopped-tests');
+        expect(e.why).toMatch(/x\.test\.js > it breaks/);
+        expect(fs.readFileSync(e.log, 'utf8')).toMatch(/FAIL/);
     });
 });
 
