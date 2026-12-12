@@ -81,6 +81,19 @@ describe('commit catcher', () => {
         expect(watch.report(store, 'demo').unregistered).toMatchObject({ seen: 1, on_hub: 1, waiting: 0, recent: [{ sha: stray, req: 'REQ-1', branch: 'phone-fix' }] });
     });
 
+    it('a commit that landed on the remote line is on the line, even when the local branch of that name is behind', () => {
+        // 12.12.2026: the Desk's local main stood 216 commits behind origin/main, and 115 commits on origin/main were
+        // taken for branch work and pruned from the queue.
+        const p = { repo };
+        watch.catchCommits(store, 'demo', p);
+        const landed = commit('merged on the server');
+        git('update-ref', 'refs/remotes/origin/main', landed);
+        git('reset', '-q', '--hard', 'HEAD~1');
+        expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 1, unregistered: 1 });
+        expect(store.db.prepare("SELECT sha FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: landed }]);
+        expect(watch.onLine(repo, landed, 'main')).toBe(true);
+    });
+
     it("uses the hub's own rule for a task id and skips merge commits", () => {
         for (const [msg, yes] of [['REQ-3 done', true], ['FEAT2-15 x', true], ['fix bug-3', false], ['A1-9', true], ['nothing', false]]) expect(watch.registered(msg, 'main')).toBe(yes);
         const p = { repo };

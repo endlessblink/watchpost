@@ -42,6 +42,13 @@ function refs(repo) {
     return out.split('\n').filter(Boolean).map(l => l.split(' ')).filter(([ref]) => !/\/HEAD$/.test(ref) && ref !== 'HEAD');
 }
 
+// On the line: in the local branch of that name or in its remote copy (12.12.2026: the Desk's local main stood 216
+// commits behind origin/main, and commits that had landed were taken for branch work).
+function onLine(repo, sha, line) {
+    const names = line.includes('/') ? [line] : [line, `refs/remotes/origin/${line}`];
+    return names.some(ref => spawnSync('git', ['merge-base', '--is-ancestor', sha, ref], { cwd: repo }).status === 0);
+}
+
 // New commits on every branch since the last look; unregistered ones go to the hub and the shadow queue.
 function catchCommits(store, project, p) {
     ensure(store);
@@ -66,7 +73,7 @@ function catchCommits(store, project, p) {
                 out.unregistered++;
                 // Only the project's line joins the shadow queue (12.12.2026: every branch's commits made the Desk's queue
                 // 415 long); a branch's work is replayed when it lands on the line (shadow.js scan).
-                if (spawnSync('git', ['merge-base', '--is-ancestor', sha, p.line || 'main'], { cwd: repo }).status !== 0) continue;
+                if (!onLine(repo, sha, p.line || 'main')) continue;
                 const parent = git(repo, ['rev-parse', `${sha}^`]);
                 store.db.prepare('INSERT OR IGNORE INTO shadow_tasks(project,sha,base,task,words,at) VALUES(?,?,?,?,?,?)')
                     .run(project, sha, parent, '', message.slice(0, 2000), now());
@@ -200,4 +207,4 @@ function report(store, project) {
     };
 }
 
-module.exports = { TASK_ID, ensure, registered, catchCommits, postSeen, liveSha, headAt, watchLive, pass, report };
+module.exports = { TASK_ID, ensure, registered, onLine, catchCommits, postSeen, liveSha, headAt, watchLive, pass, report };

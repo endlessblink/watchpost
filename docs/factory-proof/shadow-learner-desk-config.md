@@ -23,6 +23,9 @@ After the merge, the Desk entry becomes (only `checks` and the new `touched` dif
 }
 ```
 
+- `line`: the local `main` of the Desk's main checkout stood 216 commits behind `origin/main` on 12.12. The commit catcher
+  now also counts `origin/main` as the line; the replay picks its tip from `line`, so either keep the local `main` up to
+  date or set `"line": "origin/main"` (the catcher accepts both).
 - `--swap gate:--gate=--playback`: the release's gate runs on the saved answers only (no model, no ledger).
 - `touched`: `--changed` on the change and on its base (no model); only cases the change newly touches would wait for a
   live run. `budget` and `ledger` are read in the real repo (a private copy's ledger always reads 0 used).
