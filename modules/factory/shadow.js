@@ -149,6 +149,7 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
     };
     store.db.prepare("UPDATE shadow_tasks SET status='running' WHERE id=?").run(row.id);
     const checks = p.checks || [];
+    const flaky = [];
     if (!checks.length) return finish('fault', ['the project has no shadow checks (shadow.json checks)']);
     let env;
     // The change's files, for a check list that leaves out the slow checks it does not touch (12.12.2026: a Desk
@@ -185,14 +186,28 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
         if (r.exit === checkerMod.BUSY) { store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE id=?").run(row.id); fs.rmSync(dir, { recursive: true, force: true }); return { busy: true }; }
         if (r.ok) continue;
         if (r.exit === null || r.exit === 126 || r.exit === 127) return finish('fault', [`factory: check did not run (${r.exit === null ? 'timed out' : `exit ${r.exit}`}): ${String(command).slice(0, 200)}`, r.tail.slice(-1500)]);
+        const failed = [...new Set([...`${r.stdout || ''}\n${r.tail || ''}`.matchAll(/check '([^']+)' failed/g)].map(m => m[1]))];
+        const only = failed.length ? { ...extra, FACTORY_ONLY: failed.join(',') } : extra;
+        // A failure counts only when it happens twice (12.12.2026: factory-stage1 failed once under the shadow's load and
+        // passed 9/9 alone): the checks that failed run once more on the change; passing then is a flaky check, noted, no block.
+        const again = run(dir, command, only);
+        if (again.exit === checkerMod.BUSY) { store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE id=?").run(row.id); fs.rmSync(dir, { recursive: true, force: true }); return { busy: true }; }
+        if (again.ok) {
+            const why = firstFailing(r.tail);
+            flaky.push(`flaky: failed once and passed when run again (${failed.join(', ') || String(command).slice(0, 120)}): ${why}`);
+            store.event(project, row.task, 'shadow-flaky', `${row.sha.slice(0, 10)}: ${why}`.slice(0, 1000));
+            continue;
+        }
         // Fails on the change: does it fail before it too? Then the check is broken (the factory's side), not the change.
         if (row.base) {
             try {
                 copyAt(repo, row.base, dir);
                 for (const l of p.link || []) { const from = path.join(repo, l); if (fs.existsSync(from) && !fs.existsSync(path.join(dir, l))) fs.symlinkSync(from, path.join(dir, l)); }
                 fs.mkdirSync(path.join(dir, '.shadow-store'), { recursive: true });
-                const failed = [...new Set([...`${r.stdout || ''}\n${r.tail || ''}`.matchAll(/check '([^']+)' failed/g)].map(m => m[1]))];
-                const b = run(dir, command, failed.length ? { ...extra, FACTORY_ONLY: failed.join(',') } : extra);
+                let b = run(dir, command, only);
+                if (b.exit === checkerMod.BUSY) { store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE id=?").run(row.id); fs.rmSync(dir, { recursive: true, force: true }); return { busy: true }; }
+                // A broken check holds the project and teaches a lesson only when the version before fails it twice.
+                if (!b.ok) b = run(dir, command, only);
                 if (b.exit === checkerMod.BUSY) { store.db.prepare("UPDATE shadow_tasks SET status='queued' WHERE id=?").run(row.id); fs.rmSync(dir, { recursive: true, force: true }); return { busy: true }; }
                 if (!b.ok) {
                     // Stop and ask once (12.12.2026: 51 Desk replays in a row failed this way, an hour each): the project is
@@ -214,9 +229,9 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
             const q = quota(store, project, p, row, t);
             return finish(q.short ? 'quota' : 'failed', [`would wait for a live run: ${t.added.length} case(s) this change touches (${t.added.join(' ')}), ${t.turns} turns; ${q.said}`]);
         }
-        return finish('passed', [`every shadow check passed (saved answers, no model); no case newly touched${t.before.length ? ` (${t.before.length} already waited before it)` : ''}`]);
+        return finish('passed', [`every shadow check passed (saved answers, no model); no case newly touched${t.before.length ? ` (${t.before.length} already waited before it)` : ''}`, ...flaky]);
     }
-    return finish('passed', ['every shadow check passed']);
+    return finish('passed', ['every shadow check passed', ...flaky]);
 }
 
 // Which cases a build touches, from p.touched.command's output ("... only these need a live run: A1 B2" or "... no live

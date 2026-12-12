@@ -91,7 +91,34 @@ describe('shadow replay', () => {
         expect(r).toMatchObject({ status: 'failed' });
         const lines = fs.readFileSync(seen, 'utf8').trim().split('\n');
         expect(lines[0]).toBe('files=src/value.txt  only=');
-        expect(lines[1]).toBe('files=src/value.txt  only=ring,tap');
+        expect(lines[1]).toBe('files=src/value.txt  only=ring,tap'); // the change again, only what failed
+        expect(lines[2]).toBe('files=src/value.txt  only=ring,tap'); // the version before, only what failed
+    });
+
+    it('a check that fails once and passes when run again is flaky: no block, no hold, no lesson (12.12.2026: factory-stage1 under load)', () => {
+        const count = path.join(root, 'count.txt');
+        // Fails on its first run only.
+        const cmd = `bash -c 'n=$(cat ${count} 2>/dev/null || echo 0); echo $((n+1)) > ${count}; if [ "$n" = 0 ]; then printf "check \\x27lease\\x27 failed: flake\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'passed', reasons: expect.stringContaining('flaky: failed once') });
+        expect(require('../../modules/factory/lessons').active(store, 'demo')).toEqual([]);
+    });
+
+    it('the version before must fail twice before the project is held and a lesson is written', () => {
+        const count = path.join(root, 'count-base.txt');
+        // Fails on the change (both runs) and on the first run of the version before; passes on its second.
+        const cmd = `bash -c 'n=$(cat ${count} 2>/dev/null || echo 0); echo $((n+1)) > ${count}; if [ "$n" -lt 3 ]; then printf "check \\x27lease\\x27 failed: flake\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'failed', reasons: expect.stringContaining('would have blocked') });
+        expect(fs.readFileSync(count, 'utf8').trim()).toBe('4');
     });
 
     it('a replay cut off when the machine went off goes back in the queue and runs again', async () => {
