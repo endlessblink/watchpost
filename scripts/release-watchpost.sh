@@ -163,6 +163,8 @@ bash -c "$SNAPSHOT" >/dev/null 2>&1 || echo "note: the snapshot of unsaved work 
 # The version live now (the ledger), else the commit before this one: a bug fix is proved against it.
 LIVE_NOW="$($FACTORY_CLI ledger live watchpost 2>/dev/null || true)"
 [[ "$LIVE_NOW" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${LIVE_NOW}^{commit}" 2>/dev/null || LIVE_NOW="$(git rev-parse -q --verify "${SHA}^" || true)"
+# Test runs do not depend on the words of the repo's own latest commit unless they name the words.
+[ -z "${VITEST:-}" ] || [ -n "${WATCHPOST_RELEASE_SUBJECTS+x}" ] || WATCHPOST_RELEASE_SUBJECTS=""
 SUBJECTS="$(if [ -n "${WATCHPOST_RELEASE_SUBJECTS+x}" ]; then printf '%s' "$WATCHPOST_RELEASE_SUBJECTS"; elif [ -n "$LIVE_NOW" ]; then git log --format=%s "$LIVE_NOW..$SHA"; else git log -1 --format=%s; fi)"
 if [ -z "$SYMPTOM" ] && [ -z "$NOT_A_FIX" ] && printf '%s' "$SUBJECTS" | grep -qiE '(^|[^a-z])(fix|fixes|fixed|hotfix|bug|bugs|regression|broken)([^a-z]|$)|תיקון|באג|תקלה'; then
   trial_log stopped-no-symptom sha "${SHA:0:10}" subjects "$(printf '%s' "$SUBJECTS" | head -3 | tr '\n' '|')"
