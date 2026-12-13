@@ -914,6 +914,8 @@ app.post('/api/task/:id/status', (req, res) => {
         let result;
         try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
         if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
+        // Never say it worked when the board would still show the old status (nothing is written then).
+        if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
         if (!result.changed) return res.json({ success: true, message: 'Status already set' });
         fs.writeFile(masterPlanPath, result.text, 'utf8', (err) => {
             if (err) return res.status(500).json({ error: 'Failed to write file' });

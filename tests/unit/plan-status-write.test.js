@@ -83,6 +83,51 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     expect(b.status('TASK-283')).toBe('done');
   });
 
+  // Review of the first fix: moving a task to any other status could answer "updated" while the board kept the old one.
+  it.each(Object.entries(SHAPES))('%s: every status, in a row, is what the board then shows', (id, plan) => {
+    const b = board(plan);
+    for (const status of ['done', 'in_progress', 'review', 'paused', 'done', 'planned', 'review']) {
+      const r = engine.writeBackStatus(b.file, id, status);
+      expect(r.ok, `${id} -> ${status}`).toBe(true);
+      b.resync();
+      expect(b.status(id), `${id} -> ${status}`).toBe(status);
+    }
+  });
+
+  it.each([
+    ['| T-1 | Title | ✅ DONE |\n', 'review'],
+    ['| ~~T-1~~ | Title | ✅ DONE |\n', 'in_progress'],
+    ['| ~~T-1~~ | DONE — shipped |\n', 'planned'],
+  ])('a status word in a free-text cell changes too: %s -> %s', (plan, status) => {
+    const b = board(plan);
+    expect(engine.writeBackStatus(b.file, 'T-1', status).ok).toBe(true);
+    b.resync();
+    expect(b.status('T-1')).toBe(status);
+  });
+
+  it('when the board would not show the new status, nothing is written and it is not reported as done', () => {
+    // The board reads "done" out of this title's words; there is no status cell to change.
+    const plan = '| T-1 | Mark done tasks grey | P1 |\n';
+    const b = board(plan);
+    expect(b.status('T-1')).toBe('done');
+    const r = engine.writeBackStatus(b.file, 'T-1', 'review');
+    expect(r.found).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(fs.readFileSync(b.file, 'utf8')).toBe(plan);
+  });
+
+  it('only real status names are accepted', () => {
+    for (const bad of ['constructor', '__proto__', 'toString', 'shipped']) expect(() => setPlanStatus('| T-1 | t | P1 | DONE |\n', 'T-1', bad)).toThrow(/Unknown status/);
+  });
+
+  it('keeps what is not the status: table headers inside the section, \\r\\n endings, a title ending in (words)', () => {
+    const table = '### T-1: A\n| Item | **Status** | **Owner** |\n|---|---|---|\n';
+    expect(setPlanStatus(table, 'T-1', 'done').text).toContain('| Item | **Status** | **Owner** |');
+    const crlf = setPlanStatus('| T-1 | t | P1 | TODO |\r\n### T-1: A\r\n**Status**: Todo\r\n', 'T-1', 'done').text;
+    expect(crlf.split('\n').slice(0, -1).every(l => l.endsWith('\r'))).toBe(true);
+    expect(setPlanStatus('### T-1: Clean up the (Review flow)\n', 'T-1', 'done').text).toContain('(Review flow) (✅ DONE)');
+  });
+
   it('the task with no table row and no status field gets one written under its header', () => {
     const r = setPlanStatus('### ARTH-140 — Close button does nothing\nText.\n', 'ARTH-140', 'done');
     expect(r.text).toBe('### ~~ARTH-140~~ — Close button does nothing (✅ DONE)\n**Status**: Done\nText.\n');

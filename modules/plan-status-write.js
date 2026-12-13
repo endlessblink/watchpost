@@ -17,7 +17,11 @@ const SUFFIX = { planned: '', in_progress: '(🔄 IN PROGRESS)', paused: '(⏸�
 const HUMAN = { planned: 'Todo', in_progress: 'In Progress', paused: 'Paused', review: 'Review', done: 'Done' };
 const TABLE = { planned: 'PENDING', in_progress: 'IN PROGRESS', paused: 'PAUSED', review: 'REVIEW', done: 'DONE' };
 // A header's trailing "( ... )" is a status only when it starts with one of these words or marks.
-const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b/i;
+// "(Review flow)" or "(open questions)" are words of the title, not a status: the word must end the suffix or be
+// followed by a date, a dash or punctuation.
+const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b\s*(?:$|[-–—:,;/(\d])/i;
+// A status word at the start of a free-text cell (a row with no status cell), e.g. "✅ DONE" or "REVIEW — shipped".
+const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b/i;
 const P_RE = /^P[0-4]$/i;
 const clean = s => s.replace(/\*\*|~~|`/g, '').trim();
 
@@ -51,10 +55,14 @@ function statusCellIndex(cells, columns) {
 const STATUS_FIELD_RE = /((?:^|\|)\s*(?:[-*]\s+)?(?:\*\*Status:?\*\*:?|Status:))(\s*)([^|]*?)(\s*(?=\|\s*\*\*[\w /]+:?\*\*)|\s*$)/;
 
 function setPlanStatus(text, id, rawStatus) {
-    const status = STATUS_ALIASES[String(rawStatus || '').toLowerCase()];
+    const key = String(rawStatus || '').toLowerCase();
+    const status = Object.hasOwn(STATUS_ALIASES, key) ? STATUS_ALIASES[key] : null;
     if (!status) throw new Error(`Unknown status: ${rawStatus}`);
     const isDone = status === 'done';
-    const lines = text.split('\n');
+    // Lines keep their own ending: a file written with \r\n stays that way.
+    const raw = text.split('\n');
+    const cr = raw.map(l => l.endsWith('\r'));
+    const lines = raw.map((l, i) => (cr[i] ? l.slice(0, -1) : l));
     let changed = 0, found = false, fence = null, columns = null, section = null;
     const inserts = [];
 
@@ -104,7 +112,14 @@ function setPlanStatus(text, id, rawStatus) {
             const k = statusCellIndex(parts, columns);
             const next = parts.slice();
             if (k > 0 && k < parts.length) next[k] = ` ${parts[k].includes('**') ? `**${TABLE[status]}**` : TABLE[status]} `;
-            if (isDone && k <= 0) next[0] = ` ~~${clean(parts[0])}~~ `; // no status cell: a struck-through id reads as done
+            if (k <= 0) {
+                if (isDone) next[0] = ` ~~${clean(parts[0])}~~ `; // no status cell: a struck-through id reads as done
+                // ...and a status word that opens a free-text cell is the row's status: it changes too.
+                for (let j = 1; j < next.length; j++) {
+                    const m = next[j].match(LEADING_STATUS_RE);
+                    if (m) { next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`; break; }
+                }
+            }
             // A struck-through row reads as done whatever its status cell says, so other statuses remove it.
             if (!isDone) for (let j = 0; j < next.length; j++) next[j] = next[j].replace(/~~/g, '');
             const rebuilt = `${line.match(/^\s*/)[0]}|${next.join('|')}|`;
@@ -112,7 +127,8 @@ function setPlanStatus(text, id, rawStatus) {
             continue;
         }
 
-        if (section && STATUS_FIELD_RE.test(line)) {
+        // A table row inside the section (e.g. a "| Item | **Status** |" header) is not a Status field.
+        if (section && !/^\s*\|/.test(line) && STATUS_FIELD_RE.test(line)) {
             section.statusSeen = true;
             const next = line.replace(STATUS_FIELD_RE, (all, label, sp, _old, end) => `${label}${sp || ' '}${HUMAN[status]}${end}`);
             if (next !== line) { lines[i] = next; changed++; }
@@ -123,9 +139,14 @@ function setPlanStatus(text, id, rawStatus) {
         let at = idx + 1;
         while (at < lines.length && (lines[at].trim() === '' || /^\*\*Priority\*\*:/.test(lines[at].trim()))) at++;
         lines.splice(at, 0, `**Status**: ${HUMAN[status]}`);
+        cr.splice(at, 0, cr[idx]);
         changed++;
     }
-    return { text: lines.join('\n'), changed, found };
+    const out = lines.map((l, i) => (cr[i] ? l + '\r' : l)).join('\n');
+    // Success means the board, reading the new text its own way, shows the new status. Otherwise the caller must
+    // not write it and must not say it worked (the plan words this task in a way we cannot change safely).
+    const ok = found && require('./task-engine').readPlanStatus(out, id) === status;
+    return { text: out, changed, found, ok };
 }
 
 module.exports = { setPlanStatus, splitRow, STATUS_ALIASES };

@@ -349,9 +349,8 @@ function parseMarkdown(mdContent) {
 
 // ── MASTER_PLAN.md sync ─────────────────────────────────────────────
 
-function syncFromMarkdown(mdPath) {
-  const content = fs.readFileSync(mdPath, 'utf8');
-  const parsedTasks = parseMarkdown(content);
+// A task can appear several times in a plan (summary row, detail header, update log); later explicit status wins.
+function mergeParsed(parsedTasks) {
   const taskMap = new Map();
   for (const task of parsedTasks) {
     const existing = taskMap.get(task.id);
@@ -363,7 +362,17 @@ function syncFromMarkdown(mdPath) {
       lane: task.lane || existing.lane,
     } : task);
   }
-  const tasks = Array.from(taskMap.values());
+  return taskMap;
+}
+
+// The status the board will show for one task of a plan's text (null: the board does not read it).
+function readPlanStatus(mdContent, taskId) {
+  return mergeParsed(parseMarkdown(mdContent)).get(taskId)?.status ?? null;
+}
+
+function syncFromMarkdown(mdPath) {
+  const content = fs.readFileSync(mdPath, 'utf8');
+  const tasks = Array.from(mergeParsed(parseMarkdown(content)).values());
   const now = new Date().toISOString();
 
   const upsertTask = db.prepare(`
@@ -414,7 +423,8 @@ function writeBackStatus(mdPath, taskId, newStatus) {
   // One writer for every plan shape the parser reads (BUG-1718).
   const { setPlanStatus } = require('./plan-status-write');
   const result = setPlanStatus(fs.readFileSync(mdPath, 'utf8'), taskId, newStatus);
-  if (result.changed) fs.writeFileSync(mdPath, result.text, 'utf8');
+  // Write only when the board will then show the new status, never a half-changed plan.
+  if (result.changed && result.ok) fs.writeFileSync(mdPath, result.text, 'utf8');
   return result;
 }
 
@@ -601,6 +611,7 @@ return {
   closeDb,
   isDbFirst,
   syncFromMarkdown,
+  readPlanStatus,
   writeBackStatus,
   getTasks,
   getTask,
