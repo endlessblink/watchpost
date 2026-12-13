@@ -5,6 +5,7 @@ const path = require('path');
 const { execSync } = require('child_process');
 require('dotenv').config();
 const taskEngine = require('./modules/task-engine');
+const { setPlanStatus: writePlanStatus } = require('./modules/plan-status-write');
 const projectScanner = require('./modules/project-scanner');
 const { resolveMasterPlanPath } = require('./modules/master-plan-path');
 const { resolveBindHost } = require('./modules/network-access');
@@ -910,116 +911,16 @@ app.post('/api/task/:id/status', (req, res) => {
 
     fs.readFile(masterPlanPath, 'utf8', (err, data) => {
         if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        const lines = data.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-        let foundStatusLine = false;
-
-        // Status map
-        const statusMap = {
-            'todo': '',
-            'in-progress': '(🔄 IN PROGRESS)',
-            'paused': '(⏸️ PAUSED)',
-            'review': '(👀 REVIEW)',
-            'done': '(✅ DONE)'
-        };
-
-        const humanStatusMap = {
-            'todo': 'Todo',
-            'in-progress': 'In Progress',
-            'paused': 'Paused',
-            'review': 'Review',
-            'done': 'Done'
-        };
-
-        const newStatusStr = statusMap[status] || '';
-        const newHumanStatus = humanStatusMap[status] || 'Todo';
-        const isDone = status === 'done';
-
-        // Regex to match the target task header
-        const taskHeaderRegex = new RegExp(`^###\\s+(?:[\\w.-]+\\s*/\\s*)*(?:~~)?${id}(?:~~)?:\\s*(.+?)(?:\\s*\\(([^)]+)\\))?$`);
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            // 1. Find and update Header
-            const match = line.match(taskHeaderRegex);
-            if (match) {
-                const title = match[1].trim();
-                const newId = isDone ? `~~${id}~~` : id;
-                lines[i] = `### ${newId}: ${title} ${newStatusStr}`.trim();
-                updated = true;
-                inTargetTask = true;
-                continue;
-            }
-
-            // Detect next task start (stop processing scope)
-            if (inTargetTask && line.startsWith('### ')) {
-                inTargetTask = false;
-                // If we finished the task but didn't find a status line, we should insert it?
-                // Logic below handles insertion if still in task.
-            }
-
-            // 2. Update Status Metadata Line if exists
-            if (inTargetTask) {
-                if (line.trim().startsWith('**Status**:')) {
-                    lines[i] = `**Status**: ${newHumanStatus}`;
-                    foundStatusLine = true;
-                }
-            }
-        }
-
-        // If we updated header but didn't find status line, we need to insert it
-        // We'll have to re-scan or just do a second pass? 
-        // Or better: Re-read to find insertion point. 
-        // Let's refine the loop to insert on the fly if needed.
-        // Actually, let's keep it simple: If we found header but not status line, 
-        // we can identify the line index of the header + 1 or + 2 to insert.
-
-        if (updated && !foundStatusLine) {
-            // Find header index again
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes(`###`) && lines[i].includes(id)) {
-                    // Start looking for insertion point (after properties, before description)
-                    let insertIdx = i + 1;
-                    // Skip empty lines or Priority line
-                    while (insertIdx < lines.length && (lines[insertIdx].trim() === '' || lines[insertIdx].trim().startsWith('**Priority**:'))) {
-                        insertIdx++;
-                    }
-                    lines.splice(insertIdx, 0, `**Status**: ${newHumanStatus}`);
-                    break;
-                }
-            }
-        }
-
-        // Tasks kept as table rows ("| TASK-014 | Title | P2 | IN PROGRESS |") have no heading to rewrite:
-        // change the status cell of that row instead.
-        if (!updated) {
-            const tableWord = { 'todo': 'PENDING', 'in-progress': 'IN PROGRESS', 'paused': 'PAUSED', 'review': 'REVIEW', 'done': 'DONE' }[status];
-            const idPattern = new RegExp(`^\\s*\\|\\s*(?:~~)?\\*{0,2}(?:~~)?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-            const statusCell = /^(?:\*\*)?(?:DONE|COMPLETE[D]?|IN[ _-]?PROGRESS|PENDING|TODO|PLANNED|REVIEW|PAUSED|BLOCKED|OPEN)\b/i;
-            for (let i = 0; i < lines.length && tableWord; i++) {
-                if (!idPattern.test(lines[i])) continue;
-                const cells = lines[i].split('|');
-                const k = cells.findIndex((c, idx) => idx > 1 && statusCell.test(c.trim()));
-                if (k < 0) continue;
-                const bold = cells[k].includes('**');
-                cells[k] = ` ${bold ? '**' + tableWord + '**' : tableWord} `;
-                lines[i] = cells.join('|');
-                updated = true;
-                break;
-            }
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true, message: 'Status updated' });
-            });
-        } else {
-            res.status(404).json({ error: 'Task not found or format not supported' });
-        }
+        let result;
+        try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
+        if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
+        // Never say it worked when the board would still show the old status (nothing is written then).
+        if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        if (!result.changed) return res.json({ success: true, message: 'Status already set' });
+        fs.writeFile(masterPlanPath, result.text, 'utf8', (err) => {
+            if (err) return res.status(500).json({ error: 'Failed to write file' });
+            res.json({ success: true, message: 'Status updated' });
+        });
     });
 });
 
@@ -2260,8 +2161,10 @@ function setPlanStatus(taskId, status, req = null) {
         const planPath = req ? resolvePlanForRequest(req) : getMasterPlanPath();
         const entry = getEngineForPlan(planPath, req ? projectForRequest(req) : null);
         if (!entry || !entry.engine.getTask(taskId)) return false;
+        // The plan is the source: change the board only when the plan took the change (BUG-1718).
+        const written = entry.engine.writeBackStatus(planPath, taskId, status);
+        if (written.found && !written.ok) { console.error(`[Plan] ${taskId}: the plan's wording could not be changed to ${status}`); return false; }
         entry.engine.updateStatus(taskId, status);
-        entry.engine.writeBackStatus(planPath, taskId, status);
         return true;
     } catch (err) {
         console.error(`[Plan] Could not set ${taskId} to ${status}:`, err.message);
@@ -3936,11 +3839,11 @@ app.get('/api/tasks/graph', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'in_progress');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'in_progress');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        // The plan first: never say claimed when the plan (and so the board, after its next sync) keeps the old status.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'in_progress');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'in_progress');
         res.json({ success: true, id, status: 'in_progress' });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3951,11 +3854,11 @@ app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'done');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'done');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        // The plan first: never say closed when the plan (and so the board, after its next sync) keeps it open.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'done');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'done');
         res.json({ success: true, id, status: 'done' });
     } catch (err) {
         res.status(500).json({ error: err.message });

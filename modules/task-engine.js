@@ -166,6 +166,7 @@ function parseMarkdown(mdContent) {
   let current = null;
   let fence = null;
   let tableColumns = null;
+  const tableState = {};
 
   const flush = () => {
     if (current) tasks.push(current);
@@ -181,11 +182,10 @@ function parseMarkdown(mdContent) {
     }
     if (fence) continue;
 
-    const splitCells = value => value.split(/(?<!\\)\|/).slice(1, -1).map(cell => cell.trim());
-    if (/^\s*\|/.test(line)) {
-      const names = splitCells(line).map(cell => cell.replace(/\*\*|`/g, '').trim().toLowerCase());
-      if (names[0] === 'id') tableColumns = names;
-    } else if (line.trim()) tableColumns = null;
+    // A pipe inside `code` stays in its cell when the plain split overshoots the header (BUG-1718).
+    const splitCells = value => require('./plan-status-write').splitRow(value, tableColumns ? tableColumns.length : 0).map(cell => cell.trim());
+    // The same table-column rule as the writer, so both read a row the same way (BUG-1718).
+    tableColumns = require('./plan-status-write').trackColumns(line, tableColumns, tableState);
 
     const headerMatch = line.match(TASK_HEADER_RE);
     if (headerMatch) {
@@ -296,7 +296,8 @@ function parseMarkdown(mdContent) {
       } else if (cells.length >= 2) {
         // Format C: ID | Title (no status/priority)
         title = clean(cells[1]);
-        status = parseStatus(null, title, null) || status;
+        // BUG-1718: free text has no status cell, so a struck-through id is the only explicit mark and wins.
+        if (!isStrikethrough) status = parseStatus(null, title, null) || status;
       }
 
       // Strip leading emoji status markers from title
@@ -347,9 +348,8 @@ function parseMarkdown(mdContent) {
 
 // ── MASTER_PLAN.md sync ─────────────────────────────────────────────
 
-function syncFromMarkdown(mdPath) {
-  const content = fs.readFileSync(mdPath, 'utf8');
-  const parsedTasks = parseMarkdown(content);
+// A task can appear several times in a plan (summary row, detail header, update log); later explicit status wins.
+function mergeParsed(parsedTasks) {
   const taskMap = new Map();
   for (const task of parsedTasks) {
     const existing = taskMap.get(task.id);
@@ -361,7 +361,17 @@ function syncFromMarkdown(mdPath) {
       lane: task.lane || existing.lane,
     } : task);
   }
-  const tasks = Array.from(taskMap.values());
+  return taskMap;
+}
+
+// The status the board will show for one task of a plan's text (null: the board does not read it).
+function readPlanStatus(mdContent, taskId) {
+  return mergeParsed(parseMarkdown(mdContent)).get(taskId)?.status ?? null;
+}
+
+function syncFromMarkdown(mdPath) {
+  const content = fs.readFileSync(mdPath, 'utf8');
+  const tasks = Array.from(mergeParsed(parseMarkdown(content)).values());
   const now = new Date().toISOString();
 
   const upsertTask = db.prepare(`
@@ -409,61 +419,12 @@ function syncFromMarkdown(mdPath) {
 }
 
 function writeBackStatus(mdPath, taskId, newStatus) {
-  const content = fs.readFileSync(mdPath, 'utf8');
-  const lines = content.split('\n');
-  const isDone = newStatus === 'done';
-
-  const statusEmojiMap = {
-    'planned': '',
-    'in_progress': '(🔄 IN PROGRESS)',
-    'paused': '(⏸️ PAUSED)',
-    'review': '(👀 REVIEW)',
-    'done': '(✅ DONE)',
-  };
-
-  const humanStatusMap = {
-    'planned': 'Todo',
-    'in_progress': 'In Progress',
-    'paused': 'Paused',
-    'review': 'Review',
-    'done': 'Done',
-  };
-
-  const headerRegex = new RegExp(`^###\\s+(?:~~)?${taskId}(?:~~)?:\\s*(.+?)(?:\\s*\\([^)]+\\))?\\s*$`);
-  let inTask = false;
-  let foundStatusLine = false;
-  let headerIdx = -1;
-
-  for (let i = 0; i < lines.length; i++) {
-    const match = lines[i].match(headerRegex);
-    if (match) {
-      const title = match[1].trim();
-      const idStr = isDone ? `~~${taskId}~~` : taskId;
-      const suffix = statusEmojiMap[newStatus] || '';
-      lines[i] = `### ${idStr}: ${title}${suffix ? ' ' + suffix : ''}`;
-      inTask = true;
-      headerIdx = i;
-      continue;
-    }
-
-    if (inTask && /^#{1,3}\s/.test(lines[i])) {
-      inTask = false;
-    }
-
-    if (inTask && lines[i].trim().startsWith('**Status**:')) {
-      lines[i] = `**Status**: ${humanStatusMap[newStatus] || newStatus}`;
-      foundStatusLine = true;
-    }
-  }
-
-  if (headerIdx >= 0 && !foundStatusLine) {
-    // Insert status line after header (skip blank lines)
-    let insertIdx = headerIdx + 1;
-    while (insertIdx < lines.length && lines[insertIdx].trim() === '') insertIdx++;
-    lines.splice(insertIdx, 0, `**Status**: ${humanStatusMap[newStatus] || newStatus}`);
-  }
-
-  fs.writeFileSync(mdPath, lines.join('\n'), 'utf8');
+  // One writer for every plan shape the parser reads (BUG-1718).
+  const { setPlanStatus } = require('./plan-status-write');
+  const result = setPlanStatus(fs.readFileSync(mdPath, 'utf8'), taskId, newStatus);
+  // Write only when the board will then show the new status, never a half-changed plan.
+  if (result.changed && result.ok) fs.writeFileSync(mdPath, result.text, 'utf8');
+  return result;
 }
 
 // ── Query functions ─────────────────────────────────────────────────
@@ -649,6 +610,9 @@ return {
   closeDb,
   isDbFirst,
   syncFromMarkdown,
+  readPlanStatus,
+  // The status the board reads from a header's trailing "( ... )" (null: it is a note, not a status).
+  readSuffixStatus: (value) => parseStatus(value, null, null),
   writeBackStatus,
   getTasks,
   getTask,
