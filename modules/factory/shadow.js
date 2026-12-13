@@ -213,7 +213,7 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
                 if (!b.ok) {
                     // Stop and ask once (12.12.2026: 51 Desk replays in a row failed this way, an hour each): the project is
                     // held, one card per broken check, and a daily look at the line's tip lets it go by itself.
-                    hold(store, project, { command, sha: row.base, tail: b.tail, cards });
+                    hold(store, project, { command, sha: row.base, tail: b.tail });
                     return finish('fault', [`factory: broken check, it fails before the change too: ${String(command).slice(0, 200)}`, `${project} is held until it passes on ${p.line || 'the line'} again`, b.tail.slice(-1000)]);
                 }
             } catch (e) { return finish('fault', [`factory: could not copy the version before: ${e.message}`]); }
@@ -342,6 +342,12 @@ function ensureHolds(store) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS shadow_holds (id INTEGER PRIMARY KEY, project TEXT NOT NULL, signature TEXT NOT NULL,
         command TEXT NOT NULL, since_sha TEXT, first_line TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, probed_at TEXT, released_at TEXT,
         released_why TEXT NOT NULL DEFAULT '')`);
+    // confirmed_at: the hold failed again on a clean copy of the line's tip; only then a lesson and a card (13.12.2026).
+    // Holds from before this column had their card already: they count as confirmed.
+    if (!store.db.prepare('PRAGMA table_info(shadow_holds)').all().some(c => c.name === 'confirmed_at')) {
+        store.db.exec('ALTER TABLE shadow_holds ADD COLUMN confirmed_at TEXT');
+        store.db.exec('UPDATE shadow_holds SET confirmed_at=at');
+    }
 }
 const checkSignature = command => `broken-check:${require('crypto').createHash('sha1').update(String(command)).digest('hex').slice(0, 10)}`;
 // The line that says why: the last line naming a failure, else the last line.
@@ -349,21 +355,27 @@ const firstFailing = tail => {
     const lines = String(tail || '').split('\n').map(l => l.trim()).filter(Boolean);
     return (lines.filter(l => /fail|error|refus|wait/i.test(l)).pop() || lines.pop() || '').slice(0, 300);
 };
-function hold(store, project, { command, sha, tail, cards }) {
+// A hold is only recorded here: no lesson and no card yet. The next quiet pass runs the check on a clean copy of the
+// line's tip (probeHold); only a failure there too confirms it (13.12.2026: two holds came from the factory's own leaks,
+// a shared data folder and FACTORY_CHANGED reaching a test, and their cards reached Noam's phone).
+function hold(store, project, { command, sha, tail }) {
     ensureHolds(store);
     const signature = checkSignature(command);
     const why = firstFailing(tail);
     if (!store.db.prepare('SELECT 1 FROM shadow_holds WHERE project=? AND signature=? AND released_at IS NULL').get(project, signature)) {
         store.db.prepare('INSERT INTO shadow_holds(project,signature,command,since_sha,first_line,at) VALUES(?,?,?,?,?,?)').run(project, signature, command, sha || null, why, now());
-        store.event(project, '', 'shadow-hold', `${signature}: ${why}`);
+        store.event(project, '', 'shadow-hold', `${signature}: ${why} (to be confirmed on the line's tip)`);
     }
-    require('./lessons').note(store, project, signature, 'broken-check', `${project}'s check fails on the line itself, before any change (seen at ${String(sha || '').slice(0, 10)}): ${String(command).slice(0, 160)} -> ${why}. A change cannot be judged by it until the line passes it again; fix the line first or say why it is expected.`);
-    card(store, project, signature, {
+    return signature;
+}
+function confirmHold(store, project, h, { tip, why, log, cards }) {
+    store.db.prepare('UPDATE shadow_holds SET confirmed_at=? WHERE id=?').run(now(), h.id);
+    require('./lessons').note(store, project, h.signature, 'broken-check', `${project}'s check fails on the line itself, before any change (seen at ${String(h.since_sha || '').slice(0, 10)}, again alone on the tip ${tip.slice(0, 10)}): ${String(h.command).slice(0, 160)} -> ${why}. A change cannot be judged by it until the line passes it again; fix the line first or say why it is expected.`);
+    card(store, project, h.signature, {
         title: `${project}: בדיקה שבורה, ההרצות בצל מושהות`,
-        text: `הבדיקה של ${project} נכשלת גם על הגרסה שלפני השינוי (${String(sha || '').slice(0, 10)}), כך שכל הרצה נכשלת בלי קשר לשינוי עצמו. השהיתי את ההרצות של ${project} עד שהבדיקה תעבור שוב על הקו הראשי; אבדוק את זה לבד פעם ביום.\n\nמה נכשל: ${why}`,
+        text: `הבדיקה של ${project} נכשלת על הקו הראשי עצמו (${tip.slice(0, 10)}), גם בהרצה נקייה לבד, כך שכל הרצה נכשלת בלי קשר לשינוי עצמו. השהיתי את ההרצות של ${project} עד שהבדיקה תעבור שוב; אבדוק את זה לבד פעם ביום.\n\nמה נכשל: ${why}\nהיומן: ${log}`,
         options: [{ value: `route:${project}`, label: 'העבר לסוכן של הפרויקט' }, { value: 'ack', label: 'הבנתי, להשאיר מושהה' }],
     }, cards === undefined ? {} : { cards });
-    return signature;
 }
 function openHold(store, project) {
     ensureHolds(store);
@@ -380,8 +392,11 @@ function shadowEnv(p, port, storeDir) {
         .map(([k, v]) => [k, String(v).replace(/\{port\}/g, port).replace(/\{store\}/g, storeDir)]));
 }
 
-function probeHold(store, project, p, h, { checkerMod = require('./checker'), day = new Date().toISOString().slice(0, 10), minutes = p.checkMinutes || 30, waitSeconds = 60 } = {}) {
-    if (h.probed_at && h.probed_at.slice(0, 10) >= day) return { held: true, probed: false };
+// A hold not confirmed yet is probed at the first quiet pass, and twice when it fails (a check failing once is flaky).
+// Every probe keeps its output under shadow/<project>/probe-logs (13.12.2026: the Desk's night probe failed and its
+// folder, the only record of why, was gone).
+function probeHold(store, project, p, h, { checkerMod = require('./checker'), day = new Date().toISOString().slice(0, 10), minutes = p.checkMinutes || 30, waitSeconds = 60, cards } = {}) {
+    if (h.confirmed_at && h.probed_at && h.probed_at.slice(0, 10) >= day) return { held: true, probed: false };
     const repo = path.resolve(p.repo);
     const tip = git(repo, 'rev-parse', p.line || git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'));
     const dir = path.join(store.home, 'shadow', project, 'probe');
@@ -393,10 +408,21 @@ function probeHold(store, project, p, h, { checkerMod = require('./checker'), da
         const port = String(freePort());
         const env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...shadowEnv(p, port, storeDir) };
         const lockFile = checkerMod.heavyLock(store.home);
-        const r = checkerMod.runCommand(checkerMod.heavyArgv([process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(os.cpus().length), '--', ...toArgv(h.command)], { lockFile, waitSeconds }), dir, env, waitSeconds + 60 * minutes + 1920);
+        const once = () => checkerMod.runCommand(checkerMod.heavyArgv([process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(os.cpus().length), '--', ...toArgv(h.command)], { lockFile, waitSeconds }), dir, env, waitSeconds + 60 * minutes + 1920);
+        let r = once();
         if (r.exit === checkerMod.BUSY) return { held: true, probed: false, busy: true };
+        if (!r.ok && !h.confirmed_at) { const again = once(); if (again.exit === checkerMod.BUSY) return { held: true, probed: false, busy: true }; r = again.ok ? again : r; }
         store.db.prepare('UPDATE shadow_holds SET probed_at=? WHERE id=?').run(`${day}T${now().slice(11)}`, h.id);
-        if (!r.ok) return { held: true, probed: true, tip };
+        const logs = path.join(store.home, 'shadow', project, 'probe-logs');
+        fs.mkdirSync(logs, { recursive: true });
+        const log = path.join(logs, `${now().replace(/[:.]/g, '-')}-${tip.slice(0, 10)}-${r.ok ? 'pass' : 'fail'}.log`);
+        fs.writeFileSync(log, `${h.command}\non ${tip}\nexit ${r.exit}, ${r.seconds}s\n\n${r.tail || ''}\n`);
+        if (!r.ok) {
+            const why = firstFailing(r.tail);
+            store.event(project, '', 'shadow-hold-probe', `${h.signature}: still fails on ${tip.slice(0, 10)}: ${why} (${log})`.slice(0, 1000));
+            if (!h.confirmed_at) confirmHold(store, project, h, { tip, why, log, cards });
+            return { held: true, probed: true, tip, why, log };
+        }
         store.db.prepare('UPDATE shadow_holds SET released_at=?, released_why=? WHERE id=?').run(now(), `passes on ${tip.slice(0, 10)}`, h.id);
         // What landed while the check was broken cannot be judged by it (its version before fails too): not replayed.
         const skip = store.db.prepare("UPDATE shadow_tasks SET status='skipped', reasons=?, finished_at=? WHERE id=?");
@@ -660,8 +686,8 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
             // A held project replays nothing; once a day its broken check runs alone on the line's tip (that is this pass's one run).
             const h = openHold(store, name);
             if (h) {
-                const pr = probeHold(store, name, p, h, { ...(checkerMod ? { checkerMod } : {}), day });
-                if (pr.held) { out.skipped.push(`${name}: held, its check fails on the line itself (${h.signature}${pr.probed ? `, still failing on ${pr.tip.slice(0, 10)}` : ''})`); if (pr.probed) { out.probed = { project: name, held: true }; break; } continue; }
+                const pr = probeHold(store, name, p, h, { ...(checkerMod ? { checkerMod } : {}), day, ...(cards === undefined ? {} : { cards }) });
+                if (pr.held) { out.skipped.push(`${name}: held, its check fails on the line itself (${h.signature}${pr.probed ? `, still failing on ${pr.tip.slice(0, 10)}` : ''})`); if (pr.probed) { out.probed = { project: name, held: true, why: pr.why, log: pr.log }; break; } continue; }
                 out.probed = { project: name, held: false, tip: pr.tip };
                 break;
             }

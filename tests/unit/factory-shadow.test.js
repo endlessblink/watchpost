@@ -357,12 +357,20 @@ describe('the shadow learner: no model, ask once, learn', () => {
         const first = await shadow.tick(store, { ...opts, day: '2026-12-12' });
         expect(first.replayed).toMatchObject({ status: 'fault', reasons: expect.stringContaining('demo is held') });
         await new Promise(r => setTimeout(r, 20));
-        expect(posted).toHaveLength(1);
-        expect(posted[0]).toMatchObject({ id: expect.stringMatching(/^shadow-demo-broken-check:/), options: [{ value: 'route:demo' }, { value: 'ack' }] });
-        // next pass: the first look at the tip (still failing); after it, nothing more that day; the second change stays queued
+        // no card and no lesson until a clean run on the line's tip fails too (13.12.2026)
+        expect(posted).toHaveLength(0);
+        expect(lessons.active(store, 'demo')).toEqual([]);
+        // next pass: the first look at the tip fails too; now the card, with the kept log; after it, nothing more that day
         const second = await shadow.tick(store, { ...opts, day: '2026-12-12' });
         expect(second.replayed).toBe(null);
         expect(second.probed).toMatchObject({ project: 'demo', held: true });
+        await new Promise(r => setTimeout(r, 20));
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toMatchObject({ id: expect.stringMatching(/^shadow-demo-broken-check:/), options: [{ value: 'route:demo' }, { value: 'ack' }] });
+        const logs = fs.readdirSync(path.join(store.home, 'shadow', 'demo', 'probe-logs'));
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatch(/-fail\.log$/);
+        expect(posted[0].text).toContain(logs[0]);
         const third = await shadow.tick(store, { ...opts, day: '2026-12-12' });
         expect(third.probed).toBe(undefined);
         expect(third.skipped.join()).toMatch(/demo: held/);
@@ -382,6 +390,27 @@ describe('the shadow learner: no model, ask once, learn', () => {
         shadow.scan(store, 'demo', p);
         const after = await shadow.tick(store, { ...opts, day: '2026-12-13' });
         expect(after.replayed).toMatchObject({ status: 'passed', words: 'three' });
+    });
+
+    it('a hold that passes on a clean copy of the tip never reaches the phone: no card, no lesson, replays go on (13.12.2026: the factory\'s own leaks)', async () => {
+        // the check passes only where the replay's copy does not leave a file behind: here the leak is a marker the replay
+        // folder gets and a clean probe folder does not
+        const p = project({ checks: ['test ! -f .leak'] });
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: p } }));
+        shadow.scan(store, 'demo', p);
+        commit('src/a.txt', '1\n', 'one');
+        shadow.scan(store, 'demo', p);
+        const row = store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued'").get();
+        shadow.hold(store, 'demo', { command: 'test ! -f .leak', sha: row.base, tail: 'FAILED: leak' });
+        const posted = [];
+        const cards = { post: async c => { posted.push(c); return {}; } };
+        const t = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity, cards, day: '2026-12-13' });
+        await new Promise(r => setTimeout(r, 20));
+        expect(t.probed).toMatchObject({ project: 'demo', held: false });
+        expect(posted).toHaveLength(0);
+        expect(lessons.active(store, 'demo')).toEqual([]);
+        expect(shadow.openHold(store, 'demo')).toBe(undefined);
+        expect(fs.readdirSync(path.join(store.home, 'shadow', 'demo', 'probe-logs'))[0]).toMatch(/-pass\.log$/);
     });
 
     it('what is learned reaches the planner\'s prompt and every builder\'s brief; a missed bug becomes a lesson', () => {
