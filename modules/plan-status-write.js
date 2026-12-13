@@ -22,7 +22,7 @@ const TABLE = { planned: 'PENDING', in_progress: 'IN PROGRESS', paused: 'PAUSED'
 const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b\s*(?:$|[-–—:,;/(\d])/i;
 // A status word that is the whole start of a free-text cell (a row with no status cell): "✅ DONE", "REVIEW — shipped",
 // "DONE (2026-05-19)". A title word is not one: "Review the onboarding copy", "Pending invoices", "Done-ness check".
-const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b(?=(?:\*\*|~~)*(?:\s*$|\s*[–—:(;,]|\s+-\s|\s+\d))/i;
+const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b(?=(?:\*\*|~~)*(?:\s*$|\s*[–—:(]|\s+-\s))/i;
 const P_RE = /^P[0-4]$/i;
 const clean = s => s.replace(/\*\*|~~|`/g, '').trim();
 
@@ -100,7 +100,8 @@ function setPlanStatus(text, id, rawStatus) {
         const heading = line.match(/^(#{1,6})\s/);
         const h = line.match(HEADER_RE);
         // The task's section ends at a heading of the same or a higher level, or at another task's header.
-        if (section && heading && (heading[1].length <= section.level || (h && h[4] !== id))) closeSection();
+        // Like the board's parser, any other h1-h3 heading ends it too (a "## T-1" task's "### Phase" parts are not its own).
+        if (section && heading && (heading[1].length <= section.level || (h && h[4] !== id) || (!h && heading[1].length <= 3))) closeSection();
 
         if (h && h[4] === id) {
             found = true;
@@ -129,9 +130,15 @@ function setPlanStatus(text, id, rawStatus) {
             if (k <= 0) {
                 if (isDone) next[0] = ` ~~${clean(parts[0])}~~ `; // no status cell: a struck-through id reads as done
                 // ...and a status word that opens a free-text cell is the row's status: it changes too.
+                // Only when the board itself reads the row's status from that word: read the row alone with the
+                // word and with it blanked out; if both read the same, the word is part of the title and stays.
+                const readRow = cells => require('./task-engine').readPlanStatus(`|${cells.join('|').replace(/~~/g, '')}|`, id);
                 for (let j = 1; j < next.length; j++) {
                     const m = next[j].match(LEADING_STATUS_RE);
-                    if (m) { next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`; break; }
+                    if (!m) continue;
+                    const blanked = parts.slice(); blanked[j] = `${m[1]}x${parts[j].slice(m[0].length)}`;
+                    if (readRow(parts) !== readRow(blanked)) next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`;
+                    break;
                 }
             }
             // A struck-through row reads as done whatever its status cell says, so other statuses remove it.

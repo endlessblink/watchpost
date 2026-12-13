@@ -121,8 +121,29 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     ['| T-1 | Review the onboarding copy |\n', 'done', 'Review the onboarding copy'],
     ['| ID | Priority | Title |\n|---|---|---|\n| T-1 | P1 | Review queue redesign |\n', 'done', 'Review queue redesign'],
     ['| T-1 | P1 | Done-ness check |\n', 'done', 'Done-ness check'],
+    // Third review: the board does not read these as a status either.
+    ['| T-1 | Review 2 widgets |\n', 'done', 'Review 2 widgets'],
+    ['| T-1 | Review – onboarding copy |\n', 'done', 'Review – onboarding copy'],
+    ['| T-1 | P1 | Pending 3 invoices |\n', 'done', 'Pending 3 invoices'],
+    ['| ~~T-1~~ | P1 | Review 2 widgets |\n', 'planned', 'Review 2 widgets'],
   ])('a title word is kept: %s -> %s', (plan, status, title) => {
     expect(setPlanStatus(plan, 'T-1', status).text).toContain(title);
+  });
+
+  it('when only a title word could carry the new status, the change is refused, not made by editing the title', () => {
+    // The board reads "Review" in this title as the status, so "planned" cannot be shown without rewriting the title.
+    const b = board('| ~~T-1~~ | P1 | Review 2 widgets |\n');
+    const r = engine.writeBackStatus(b.file, 'T-1', 'planned');
+    expect(r.ok).toBe(false);
+    expect(fs.readFileSync(b.file, 'utf8')).toBe('| ~~T-1~~ | P1 | Review 2 widgets |\n');
+  });
+
+  it("a ## task's ### sub-sections keep their own Status lines", () => {
+    const plan = '## T-1: Parent\n**Status**: Todo\n\n### Phase A\n**Status**: Done\n\n### Phase B\n**Status**: Blocked on vendor\n';
+    const text = setPlanStatus(plan, 'T-1', 'in_progress').text;
+    expect(text).toContain('## T-1: Parent (🔄 IN PROGRESS)\n**Status**: In Progress');
+    expect(text).toContain('### Phase A\n**Status**: Done');
+    expect(text).toContain('**Status**: Blocked on vendor');
   });
 
   it('text after the last pipe is kept', () => {
