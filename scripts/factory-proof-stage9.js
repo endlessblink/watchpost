@@ -52,9 +52,10 @@ const settings = normalize({ version: 1, name: 'shop', check: { quick: 'bash tes
     const store = new Store(home);
     const app = express(); app.use(express.json()); mountFactoryRoutes(app, { home });
     const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+    const key = require('../modules/factory/inbox').addKey(store.home, { name: 'termfleet' });
     const answer = async (kind, value) => {
         const q = store.openQuestions('shop').find(x => x.kind === kind);
-        const r = await fetch(`http://127.0.0.1:${server.address().port}/api/factory/questions/${q.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: value }) });
+        const r = await fetch(`http://127.0.0.1:${server.address().port}/api/factory/questions/${q.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ answer: value }) });
         return { question: q.question.slice(0, 160), answer: value, status: r.status };
     };
     const ideaId = idea(store, { project: 'shop', repo, settings, words: 'Show prices on a page, and charge for the export.', ledger: 'R-26928 stage 9 proof' });

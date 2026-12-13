@@ -76,6 +76,47 @@ describe('the project release check list, run by the factory', () => {
             expect(r2.stdout).toMatch(/check 'bad' failed/);
         } finally { for (const d of [dir, other]) fs.rmSync(d, { recursive: true, force: true }); }
     });
+    it('--swap runs one check with a word replaced: the shadow runs the gate on saved answers, no model (12.12.2026)', () => {
+        const dir = project(['check gate bash -c \'echo "$1" > gate-mode; [ "$1" = --playback ]\' _ --gate', 'check other bash -c "echo --gate > other"']);
+        try {
+            expect(run(dir).status).not.toBe(0);                     // as the release runs it: --gate
+            const r = run(dir, '--swap', 'gate:--gate=--playback');
+            expect(r.status, r.stdout).toBe(0);
+            expect(r.stdout).toMatch(/swapped: gate: --gate -> --playback/);
+            expect(fs.readFileSync(path.join(dir, 'gate-mode'), 'utf8').trim()).toBe('--playback');
+            expect(fs.readFileSync(path.join(dir, 'other'), 'utf8').trim()).toBe('--gate');   // other checks untouched
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+    it('--narrow/--when with the change\'s files: a slow check runs only when the change touches its globs or its own file; FACTORY_ONLY runs only the named ones (12.12.2026)', () => {
+        const dir = project([
+            'check unit bash -c "echo unit >> ran"',
+            'check gate bash -c "echo gate >> ran"',
+            'check zones bash tests/zones_check.sh',
+            'check picks bash tests/picks_check.sh',
+        ]);
+        fs.mkdirSync(path.join(dir, 'tests'));
+        for (const n of ['zones', 'picks']) fs.writeFileSync(path.join(dir, 'tests', `${n}_check.sh`), `echo ${n} >> ran\n`);
+        const changed = path.join(dir, 'changed.txt');
+        const go = (files, extra = {}) => {
+            fs.writeFileSync(changed, files.join('\n') + '\n'); fs.rmSync(path.join(dir, 'ran'), { force: true });
+            const r = spawnSync('bash', [SCRIPT, '--narrow', '_check\\.sh', '--when', 'web/* desk/parts/*/web/*'], { cwd: dir, encoding: 'utf8',
+                env: { ...process.env, FACTORY_LOAD: '0', FACTORY_PY: 'python3', FACTORY_CHANGED: changed, ...extra } });
+            expect(r.status, r.stdout).toBe(0);
+            return [fs.readFileSync(path.join(dir, 'ran'), 'utf8').trim().split('\n').sort(), r.stdout];
+        };
+        try {
+            const [prompt, said] = go(['desk/sheet.md']);
+            expect(prompt).toEqual(['gate', 'unit']);
+            expect(said).toMatch(/left out, the change does not touch them: zones picks/);
+            expect(go(['desk/parts/next/web/next.js'])[0]).toEqual(['gate', 'picks', 'unit', 'zones']);
+            expect(go(['tests/zones_check.mjs'])[0]).toEqual(['gate', 'unit', 'zones']);
+            expect(go(['desk/sheet.md'], { FACTORY_ONLY: 'gate,picks' })[0]).toEqual(['gate', 'picks']);
+            // Without the change's files (the release itself), every check runs.
+            fs.rmSync(path.join(dir, 'ran'), { force: true });
+            expect(spawnSync('bash', [SCRIPT, '--narrow', '_check\\.sh', '--when', 'web/*'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_LOAD: '0', FACTORY_PY: 'python3' } }).status).toBe(0);
+            expect(fs.readFileSync(path.join(dir, 'ran'), 'utf8').trim().split('\n').sort()).toEqual(['gate', 'picks', 'unit', 'zones']);
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
     it('a busy machine runs at most 2 checks at once (9.12.2026)', () => {
         const dir = project(['check one bash -c "echo 1 >> ran"', 'check two bash -c "echo 2 >> ran"', 'check three bash -c "echo 3 >> ran"']);
         try {

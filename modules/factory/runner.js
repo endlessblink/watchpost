@@ -11,6 +11,7 @@ const path = require('path');
 const { Dispatcher } = require('./dispatcher');
 const { Checker } = require('./checker');
 const { releaseAndWatch } = require('./release');
+const { writeHeaders } = require('../../lib/write-key');
 
 class Factory {
     // mode: the project's switch (mode.js): a fixed 'off' | 'shadow' | 'enforce', or a function of the project; read from
@@ -71,7 +72,7 @@ class Factory {
                 if (r.result === 'busy' || r.result === 'blocked') this.store.ask(this.project, '', `release-${r.result}:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} was not released (${r.result}: ${String(r.detail).slice(0, 200)}). Release it again?`, { safety: true });
             }
             else if (this.release === 'build-manager') {
-                const r = await fetch(`${this.buildManagerUrl}/api/builds`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                const r = await fetch(`${this.buildManagerUrl}/api/builds`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...writeHeaders() },
                     body: JSON.stringify({ project: this.project, sha, agent: 'watchpost-factory', title: 'factory change' }) });
                 released.push({ sha, result: r.ok ? 'submitted' : `submit failed (${r.status})` });
                 if (!r.ok) this.store.ask(this.project, '', `release-submit:${sha.slice(0, 8)}`, `${this.project}: joined change ${sha.slice(0, 8)} could not be handed to the build manager (${r.status}). Submit it again?`, { safety: true });

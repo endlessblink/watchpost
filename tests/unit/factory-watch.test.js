@@ -62,7 +62,13 @@ describe('commit catcher', () => {
         const before = realState();
         expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 4, unregistered: 1 });
         expect(realState()).toBe(before);
-        expect(store.db.prepare("SELECT sha, task FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: stray, task: '' }]);
+        // Seen and sent to the hub, but only the project's line joins the shadow queue (12.12.2026: 415 Desk items from
+        // every branch); a branch is replayed once it lands on the line.
+        expect(store.db.prepare("SELECT sha, task FROM shadow_tasks WHERE project='demo'").all()).toEqual([]);
+        const onLine = commit('quick fix straight on main');
+        expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 1, unregistered: 1 });
+        expect(store.db.prepare("SELECT sha FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: onLine }]);
+        store.db.prepare("DELETE FROM seen_commits WHERE sha=?").run(onLine);   // the rest of this test is about the branch commit
 
         const h = hub();
         expect(await watch.postSeen(store, h.post)).toEqual({ sent: 1, failed: 0 });
@@ -73,6 +79,19 @@ describe('commit catcher', () => {
         expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 0, unregistered: 0 });
         expect(await watch.postSeen(store, h.post)).toEqual({ sent: 0, failed: 0 });
         expect(watch.report(store, 'demo').unregistered).toMatchObject({ seen: 1, on_hub: 1, waiting: 0, recent: [{ sha: stray, req: 'REQ-1', branch: 'phone-fix' }] });
+    });
+
+    it('a commit that landed on the remote line is on the line, even when the local branch of that name is behind', () => {
+        // 12.12.2026: the Desk's local main stood 216 commits behind origin/main, and 115 commits on origin/main were
+        // taken for branch work and pruned from the queue.
+        const p = { repo };
+        watch.catchCommits(store, 'demo', p);
+        const landed = commit('merged on the server');
+        git('update-ref', 'refs/remotes/origin/main', landed);
+        git('reset', '-q', '--hard', 'HEAD~1');
+        expect(watch.catchCommits(store, 'demo', p)).toEqual({ new: 1, unregistered: 1 });
+        expect(store.db.prepare("SELECT sha FROM shadow_tasks WHERE project='demo'").all()).toEqual([{ sha: landed }]);
+        expect(watch.onLine(repo, landed, 'main')).toBe(true);
     });
 
     it("uses the hub's own rule for a task id and skips merge commits", () => {
@@ -162,7 +181,10 @@ describe('live watchdog', () => {
         execFileSync('sleep', ['1.1']);
         const b = commit('saved after the restart');
         const p = { repo, live: { checkout: true, service: 'demo.service' } };
-        expect(watch.liveSha(p, { startedAt: () => new Date(Date.now() - 1050).toISOString() }).sha).toBe(a);
+        // Started just before b was saved, read from the record itself: a clock guess (now - 1050 ms) failed under the
+        // load of the full release checks (9.12.2026), when saving b took longer than that.
+        const savedB = execFileSync('git', ['log', '-g', '-1', '--format=%gd', '--date=iso-strict', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim().match(/\{(.+)\}/)[1];
+        expect(watch.liveSha(p, { startedAt: () => new Date(Date.parse(savedB) - 1).toISOString() }).sha).toBe(a);
         expect(watch.liveSha(p, { startedAt: () => later }).sha).toBe(b);
         expect(watch.liveSha(p, { startedAt: () => null }).sha).toBe(b);
     });
