@@ -107,7 +107,7 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
   it.each([
     ['| T-1 | Title | ✅ DONE |\n', 'review'],
     ['| ~~T-1~~ | Title | ✅ DONE |\n', 'in_progress'],
-    ['| ~~T-1~~ | DONE (2026-05-19) |\n', 'planned'],
+    ['| ~~T-1~~ | Title | DONE (2026-05-19) |\n', 'planned'],
   ])('a status word in a free-text cell changes too: %s -> %s', (plan, status) => {
     const b = board(plan);
     expect(engine.writeBackStatus(b.file, 'T-1', status).ok).toBe(true);
@@ -166,6 +166,22 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     const plan = '### T-1: Foo\n**Status**: Planned\n\n| T-2 | Bar |\n\nStatus: blocked on vendor, ask Dana\n';
     expect(setPlanStatus(plan, 'T-1', 'done').text).toContain('Status: blocked on vendor, ask Dana');
     expect(setPlanStatus('| **T-1** | Title |\n', 'T-1', 'done').text).toBe('| **~~T-1~~** | Title |\n');
+  });
+
+  // Fifth review: notes and one-word titles the board does not read as a status are kept.
+  it.each([
+    ['### T-1: Billing (Blocked/waiting on vendor)\n', 'done', '(Blocked/waiting on vendor)'],
+    ['### T-1: Legal (Review 2 contracts)\n', 'in_progress', '(Review 2 contracts)'],
+    ['### T-1: A (TODO, ask Dana)\n', 'done', '(TODO, ask Dana)'],
+    ['| T-1 | P1 | Review (security audit) |\n', 'in_progress', 'Review (security audit)'],
+    ['| T-1 | Review |\n', 'in_progress', '| T-1 | Review |'],
+    ['### T-1: Billing\nSee table | Status: owner decides later\n', 'done', 'See table | Status: owner decides later'],
+  ])('kept: %s -> %s', (plan, status, kept) => {
+    expect(setPlanStatus(plan, 'T-1', status).text).toContain(kept);
+  });
+
+  it('a Status line added at the end of the file goes right under the header and keeps the final newline', () => {
+    expect(setPlanStatus('### T-1: Ship\n', 'T-1', 'done').text).toBe('### ~~T-1~~: Ship (✅ DONE)\n**Status**: Done\n');
   });
 
   it('text after the last pipe is kept', () => {

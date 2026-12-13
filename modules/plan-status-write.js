@@ -16,10 +16,9 @@ const STATUS_ALIASES = { todo: 'planned', open: 'planned', planned: 'planned', '
 const SUFFIX = { planned: '', in_progress: '(🔄 IN PROGRESS)', paused: '(⏸️ PAUSED)', review: '(👀 REVIEW)', done: '(✅ DONE)' };
 const HUMAN = { planned: 'Todo', in_progress: 'In Progress', paused: 'Paused', review: 'Review', done: 'Done' };
 const TABLE = { planned: 'PENDING', in_progress: 'IN PROGRESS', paused: 'PAUSED', review: 'REVIEW', done: 'DONE' };
-// A header's trailing "( ... )" is a status only when it starts with one of these words or marks.
-// "(Review flow)" or "(open questions)" are words of the title, not a status: the word must end the suffix or be
-// followed by a date, a dash or punctuation.
-const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b\s*(?:$|[-–—:,;/(\d])/i;
+// A header's trailing "( ... )" is replaced only when the board itself reads it as a status (task-engine's
+// readSuffixStatus); "(Review flow)", "(open questions)" or "(Blocked/waiting on vendor)" are notes and stay.
+const isSuffixStatus = tail => require('./task-engine').readSuffixStatus(tail) !== null;
 // A free-text cell (a row with no status cell) that is nothing but a status, maybe with a date or a note in
 // parentheses: "✅ DONE", "REVIEW", "DONE (2026-05-19)". "Review the onboarding copy", "Review — onboarding copy" or
 // "Review (draft) of widgets" are titles.
@@ -68,7 +67,9 @@ function statusCellIndex(cells, columns) {
     return -1;
 }
 
-const STATUS_FIELD_RE = /((?:^|\|)\s*(?:[-*]\s+)?(?:\*\*Status:?\*\*:?|Status:))(\s*)([^|]*?)(\s*(?=\|\s*\*\*[\w /]+:?\*\*)|\s*$)/;
+// A Status field: at the start of a line ("**Status**:", "- **Status:**", "Status:"), or a bold "**Status**" joined to
+// other bold fields with " | " (as the board reads it). A prose "... | Status: later" is not one.
+const STATUS_FIELD_RE = /((?:^\s*(?:[-*]\s+)?(?:\*\*Status:?\*\*:?|Status:))|(?:\|\s*\*\*Status:?\*\*:?))(\s*)([^|]*?)(\s*(?=\|\s*\*\*[\w /]+:?\*\*)|\s*$)/;
 
 function setPlanStatus(text, id, rawStatus) {
     const key = String(rawStatus || '').toLowerCase();
@@ -111,7 +112,7 @@ function setPlanStatus(text, id, rawStatus) {
             closeSection();
             let title = h[7];
             const tail = title.match(/\s*\(([^()]*)\)\s*$/);
-            if (tail && SUFFIX_STATUS_RE.test(tail[1].trim())) title = title.slice(0, tail.index);
+            if (tail && isSuffixStatus(tail[1].trim())) title = title.slice(0, tail.index);
             const marks = (h[3] + h[5]).replace(/~~/g, '');
             const idText = `${marks.slice(0, marks.length / 2)}${id}${marks.slice(marks.length / 2)}`;
             const next = `${h[1]}${h[2]}${isDone ? `~~${idText}~~` : idText}${h[6]}${title.trimEnd()}${SUFFIX[status] ? ' ' + SUFFIX[status] : ''}`;
@@ -136,8 +137,9 @@ function setPlanStatus(text, id, rawStatus) {
                 if (isDone) next[0] = parts[0].replace(/~~/g, '').replace(id, `~~${id}~~`);
                 // Other statuses: only a cell that is nothing but a status ("✅ DONE", "REVIEW (2026-05-19)") changes.
                 // Words of a title never do; when only they could carry the status, the check below refuses honestly.
-                else for (let j = 1; j < next.length; j++) {
-                    if (!STATUS_ONLY_RE.test(clean(next[j]))) continue;
+                // The cell the board takes as the title never changes either ("| T-1 | Review |" is a title).
+                else for (let j = 1, titleAt = parts.length >= 3 && P_RE.test(clean(parts[1])) ? 2 : 1; j < next.length; j++) {
+                    if (j === titleAt || !STATUS_ONLY_RE.test(clean(next[j]))) continue;
                     const m = next[j].match(LEADING_STATUS_RE);
                     next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`;
                     break;
@@ -161,6 +163,7 @@ function setPlanStatus(text, id, rawStatus) {
     for (const idx of inserts.reverse()) {
         let at = idx + 1;
         while (at < lines.length && (lines[at].trim() === '' || /^\*\*Priority\*\*:/.test(lines[at].trim()))) at++;
+        if (at === lines.length && lines.slice(idx + 1).every(l => l.trim() === '')) at = idx + 1; // end of file: right under the header
         lines.splice(at, 0, `**Status**: ${HUMAN[status]}`);
         cr.splice(at, 0, cr[idx]);
         changed++;

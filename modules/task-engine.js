@@ -611,6 +611,8 @@ return {
   isDbFirst,
   syncFromMarkdown,
   readPlanStatus,
+  // The status the board reads from a header's trailing "( ... )" (null: it is a note, not a status).
+  readSuffixStatus: (value) => parseStatus(value, null, null),
   writeBackStatus,
   getTasks,
   getTask,
