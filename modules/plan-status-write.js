@@ -112,10 +112,14 @@ function setPlanStatus(text, id, rawStatus) {
             closeSection();
             let title = h[7];
             const tail = title.match(/\s*\(([^()]*)\)\s*$/);
-            if (tail && isSuffixStatus(tail[1].trim())) title = title.slice(0, tail.index);
+            // The board reads a header's last "( ... )" as its status/priority slot. A note there ("(P1, M)") stays the
+            // last one, so the title and priority keep reading the same; the Status field below carries the status.
+            const note = tail && !isSuffixStatus(tail[1].trim());
+            if (tail && !note) title = title.slice(0, tail.index);
             const marks = (h[3] + h[5]).replace(/~~/g, '');
             const idText = `${marks.slice(0, marks.length / 2)}${id}${marks.slice(marks.length / 2)}`;
-            const next = `${h[1]}${h[2]}${isDone ? `~~${idText}~~` : idText}${h[6]}${title.trimEnd()}${SUFFIX[status] ? ' ' + SUFFIX[status] : ''}`;
+            const suffix = !note && SUFFIX[status] ? ' ' + SUFFIX[status] : '';
+            const next = `${h[1]}${h[2]}${isDone ? `~~${idText}~~` : idText}${h[6]}${title.trimEnd()}${suffix}`;
             if (next !== line) { lines[i] = next; changed++; }
             section = { level: h[1].length, statusSeen: false, headerIdx: i };
             continue;

@@ -180,6 +180,22 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     expect(setPlanStatus(plan, 'T-1', status).text).toContain(kept);
   });
 
+  // Sixth review: a note in a header's last "( ... )" is the board's priority slot; changing the status keeps
+  // the board's title and priority as they were.
+  it.each([
+    ['### T-1: Foo (P1)\n', 'in_progress'],
+    ['### T-1: Food-photo eval set (P1, M)\n**Status**: Todo\n', 'done'],
+    ['### T-1: Foo (Blocked/waiting on vendor)\n**Status**: Done\n', 'in_progress'],
+  ])('title and priority unchanged on the board: %s -> %s', (plan, status) => {
+    const b = board(plan);
+    const before = engine.getTask('T-1');
+    expect(engine.writeBackStatus(b.file, 'T-1', status).ok).toBe(true);
+    b.resync();
+    const after = engine.getTask('T-1');
+    expect(after.status).toBe(status);
+    expect([after.title, after.priority]).toEqual([before.title, before.priority]);
+  });
+
   it('a Status line added at the end of the file goes right under the header and keeps the final newline', () => {
     expect(setPlanStatus('### T-1: Ship\n', 'T-1', 'done').text).toBe('### ~~T-1~~: Ship (✅ DONE)\n**Status**: Done\n');
   });
@@ -205,7 +221,7 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     expect(setPlanStatus(table, 'T-1', 'done').text).toContain('| Item | **Status** | **Owner** |');
     const crlf = setPlanStatus('| T-1 | t | P1 | TODO |\r\n### T-1: A\r\n**Status**: Todo\r\n', 'T-1', 'done').text;
     expect(crlf.split('\n').slice(0, -1).every(l => l.endsWith('\r'))).toBe(true);
-    expect(setPlanStatus('### T-1: Clean up the (Review flow)\n', 'T-1', 'done').text).toContain('(Review flow) (✅ DONE)');
+    expect(setPlanStatus('### T-1: Clean up the (Review flow)\n', 'T-1', 'done').text).toBe('### ~~T-1~~: Clean up the (Review flow)\n**Status**: Done\n');
   });
 
   it('the task with no table row and no status field gets one written under its header', () => {
