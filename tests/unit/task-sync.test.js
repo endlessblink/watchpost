@@ -104,8 +104,14 @@ describe('wp-task sync', () => {
         const wp = await up({ hang: true });
         const t0 = Date.now();
         const r = await sync.submit(cfgFor(wp.url), add('hang', 'Hanging server'), { deadlineMs: 1500 });
-        expect(Date.now() - t0).toBeLessThan(2500);
+        // The server never answers. What proves "gives up" is that the one call was cut off by its own timeout
+        // (800 ms here) and the change stayed queued. A tight wall-clock bound only measured how loaded the machine
+        // was (13.12: 3.2 s on the PC checker running every test file at once); the generous bound below still
+        // fails on a real hang, which would never return.
         expect(r.queued).toBe(true);
+        expect(r.error).toMatch(/Watchpost unreachable \(timeout\)/);
+        expect(wp.state.calls).toHaveLength(1);
+        expect(Date.now() - t0).toBeLessThan(10000);
     });
 
     it('moves refused changes to dead-letter and logs them, without stopping the rest', async () => {
