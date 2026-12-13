@@ -965,7 +965,7 @@ app.post('/api/task/:id/status', (req, res) => {
     const dbRoot = dbFirstRoot(masterPlanPath);
     if (dbRoot) {
         try {
-            return res.json({ success: true, mode: 'db_first', ...planDbWrite.setStatus(dbRoot, id, status, req.body.why) });
+            return res.json({ success: true, mode: 'db_first', ...planDbWrite.setStatus(dbRoot, id, status, req.body.why, undefined, req.body.agent) });
         } catch (e) {
             return res.status(400).json({ error: `plan-db refused: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
         }
@@ -1245,7 +1245,7 @@ app.post('/api/task/add', (req, res) => {
     const dbRoot = dbFirstRoot(masterPlanPath);
     if (dbRoot) {
         try {
-            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why });
+            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why, agent: req.body.agent });
             return res.json({ success: true, mode: 'db_first', existed: task.existed, task });
         } catch (e) {
             return res.status(500).json({ error: `plan-db add failed: ${String(e.stderr || e.message).trim().slice(0, 300)}` });

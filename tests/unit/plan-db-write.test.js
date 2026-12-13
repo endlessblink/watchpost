@@ -41,3 +41,42 @@ describe.skipIf(!hasPlanDb)('plan-db-write (database-mode projects)', () => {
         expect(fs.readFileSync(path.join(root, 'MASTER_PLAN.md'), 'utf8')).toContain('Seed one');
     });
 });
+
+// The repo's own plan-db (bin/plan-db), so this runs everywhere, not only where plan-db is installed.
+describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () => {
+    const env = { ...process.env, PLAN_DB_PATH: path.join(__dirname, '../../bin/plan-db'), PLAN_DB_STALE_HOURS: '' };
+    let root;
+    beforeAll(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'pdbw-agent-'));
+        execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'init'], { encoding: 'utf8' });
+    });
+    const holders = () => JSON.parse(execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'holders', '--json'], { encoding: 'utf8', env })).holders;
+
+    it('the named agent holds what it moved to in progress; without a name it is watchpost-api', () => {
+        const a = w.add(root, { title: 'Named', key: 'named-one', agent: 'לאפשר לסוכנים להעביר משימות' }, env);
+        w.setStatus(root, a.id, 'in-progress', 'start', env, 'לאפשר לסוכנים להעביר משימות');
+        const b = w.add(root, { title: 'Unnamed', key: 'unnamed-one' }, env);
+        w.setStatus(root, b.id, 'in-progress', 'start', env);
+        const h = Object.fromEntries(holders().map(x => [x.id, x.holder]));
+        expect(h[a.id]).toBe('לאפשר לסוכנים להעביר משימות');
+        expect(h[b.id]).toBe('watchpost-api');
+    });
+
+    it('another agent is refused on a held task; the holder can finish it', () => {
+        const { id } = w.findByKey(root, 'named-one');
+        expect(() => w.setStatus(root, id, 'in-progress', 'mine now', env, 'dot')).toThrow(/held by/);
+        expect(w.setStatus(root, id, 'done', 'live', env, 'לאפשר לסוכנים להעביר משימות').status).toBe('done');
+    });
+
+    it('a reason that starts with a dash is still taken (not read as a flag)', () => {
+        const a = w.add(root, { title: 'Dash', key: 'dash-one', why: '--not a flag' }, env);
+        expect(w.setStatus(root, a.id, 'in-progress', '-x also not a flag', env, 'Dot').status).toBe('in-progress');
+    });
+
+    it('a name with shell or control characters is refused before plan-db runs', () => {
+        expect(() => w.agentName('$(x)')).toThrow(/not allowed/);
+        expect(() => w.agentName('a\nb')).toThrow(/not allowed/);
+        expect(w.agentName('')).toBe('watchpost-api');
+        expect(w.agentName('Dot')).toBe('Dot');
+    });
+});

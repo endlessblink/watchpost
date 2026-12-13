@@ -21,6 +21,7 @@ function fakeWatchpost({ hang = false } = {}) {
         req.on('data', c => { body += c; });
         req.on('end', () => {
             state.calls.push(`${req.method} ${req.url.split('?')[0]}`);
+            if (body) (state.bodies = state.bodies || []).push({ url: req.url.split('?')[0], ...JSON.parse(body) });
             if (hang) return; // never answers
             const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
             const b = body ? JSON.parse(body) : {};
@@ -82,6 +83,26 @@ describe('wp-task sync', () => {
         expect(tasks).toHaveLength(1);
         expect(tasks[0].status).toBe('in-progress');
         expect(sync.queueFiles(cfg)).toHaveLength(0);
+    });
+
+    it('a named agent writes under its own name, and saying in-progress again is its sign of life', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        await sync.submit(cfg, add('handoff', 'Hand tasks between agents', { status: 'in-progress', agent: 'thread: agents hand over', why: 'branch x' }));
+        const sent = wp.state.bodies.filter(b => b.url !== '/api/projects');
+        expect(sent.find(b => b.url === '/api/task/add').agent).toBe('thread: agents hand over');
+        expect(sent.filter(b => b.url.endsWith('/status')).map(b => [b.status, b.agent, b.why])).toEqual([['in-progress', 'thread: agents hand over', 'branch x']]);
+        // the board already says in progress: a named agent's repeat is still sent (sign of life), an unnamed one is not
+        await sync.submit(cfg, add('handoff', 'Hand tasks between agents', { status: 'in-progress', agent: 'thread: agents hand over' }));
+        await sync.submit(cfg, add('handoff', 'Hand tasks between agents', { status: 'in-progress' }));
+        expect(wp.state.bodies.filter(b => b.url.endsWith('/status'))).toHaveLength(2);
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'handoff', to: 'done', agent: 'thread: agents hand over' });
+        expect(wp.state.bodies.filter(b => b.url.endsWith('/status')).pop()).toMatchObject({ status: 'done', agent: 'thread: agents hand over' });
+    });
+
+    it('refuses an agent name with characters plan-db would not take', async () => {
+        const wp = await up();
+        await expect(sync.submit(cfgFor(wp.url), add('bad-agent', 'x', { agent: '$(rm -rf)' }))).rejects.toThrow(/--agent/);
     });
 
     it('does not block when Watchpost is down: queues fast, sends later in order', async () => {

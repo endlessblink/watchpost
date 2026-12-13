@@ -2,8 +2,8 @@
 'use strict';
 // wp-task — the only way agents write project tasks to Watchpost. Never blocks: see lib/task-sync.js.
 //
-//   wp-task add    --project <repo path> --key <stable-key> --title "<≤80 chars>" [--status in-progress] [--priority High|Medium|Low] [--lane x] [--type TASK|BUG|FEATURE] [--why "..."]
-//   wp-task status --project <repo path> --key <stable-key> --to todo|in-progress|review|paused|blocked|done
+//   wp-task add    --project <repo path> --key <stable-key> --title "<≤80 chars>" [--status in-progress] [--priority High|Medium|Low] [--lane x] [--type TASK|BUG|FEATURE] [--why "..."] [--agent "<your name>"]
+//   wp-task status --project <repo path> --key <stable-key> --to todo|in-progress|review|paused|blocked|done [--agent "<your name>"] [--why "..."]
 //   wp-task flush     [--deadline <sec>]      send anything waiting in the queue
 //   wp-task reconcile [--flag-project <path>] daily drift check; writes a report and flags drift on the board
 //   wp-task queue                              show what is waiting or was refused
@@ -43,8 +43,8 @@ async function main() {
     if (cmd === 'add' || cmd === 'status') {
         const op = cmd === 'add'
             ? { kind: 'add', project: projectPath(args.project), key: args.key, title: args.title, status: args.status,
-                priority: args.priority, lane: args.lane, type: args.type, why: args.why }
-            : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to };
+                priority: args.priority, lane: args.lane, type: args.type, why: args.why, agent: args.agent }
+            : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to, agent: args.agent, why: args.why };
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
         let r;
         try {
