@@ -181,7 +181,8 @@ function parseMarkdown(mdContent) {
     }
     if (fence) continue;
 
-    const splitCells = value => value.split(/(?<!\\)\|/).slice(1, -1).map(cell => cell.trim());
+    // A pipe inside `code` stays in its cell when the plain split overshoots the header (BUG-1718).
+    const splitCells = value => require('./plan-status-write').splitRow(value, tableColumns ? tableColumns.length : 0).map(cell => cell.trim());
     if (/^\s*\|/.test(line)) {
       const names = splitCells(line).map(cell => cell.replace(/\*\*|`/g, '').trim().toLowerCase());
       if (names[0] === 'id') tableColumns = names;
@@ -409,61 +410,11 @@ function syncFromMarkdown(mdPath) {
 }
 
 function writeBackStatus(mdPath, taskId, newStatus) {
-  const content = fs.readFileSync(mdPath, 'utf8');
-  const lines = content.split('\n');
-  const isDone = newStatus === 'done';
-
-  const statusEmojiMap = {
-    'planned': '',
-    'in_progress': '(🔄 IN PROGRESS)',
-    'paused': '(⏸️ PAUSED)',
-    'review': '(👀 REVIEW)',
-    'done': '(✅ DONE)',
-  };
-
-  const humanStatusMap = {
-    'planned': 'Todo',
-    'in_progress': 'In Progress',
-    'paused': 'Paused',
-    'review': 'Review',
-    'done': 'Done',
-  };
-
-  const headerRegex = new RegExp(`^###\\s+(?:~~)?${taskId}(?:~~)?:\\s*(.+?)(?:\\s*\\([^)]+\\))?\\s*$`);
-  let inTask = false;
-  let foundStatusLine = false;
-  let headerIdx = -1;
-
-  for (let i = 0; i < lines.length; i++) {
-    const match = lines[i].match(headerRegex);
-    if (match) {
-      const title = match[1].trim();
-      const idStr = isDone ? `~~${taskId}~~` : taskId;
-      const suffix = statusEmojiMap[newStatus] || '';
-      lines[i] = `### ${idStr}: ${title}${suffix ? ' ' + suffix : ''}`;
-      inTask = true;
-      headerIdx = i;
-      continue;
-    }
-
-    if (inTask && /^#{1,3}\s/.test(lines[i])) {
-      inTask = false;
-    }
-
-    if (inTask && lines[i].trim().startsWith('**Status**:')) {
-      lines[i] = `**Status**: ${humanStatusMap[newStatus] || newStatus}`;
-      foundStatusLine = true;
-    }
-  }
-
-  if (headerIdx >= 0 && !foundStatusLine) {
-    // Insert status line after header (skip blank lines)
-    let insertIdx = headerIdx + 1;
-    while (insertIdx < lines.length && lines[insertIdx].trim() === '') insertIdx++;
-    lines.splice(insertIdx, 0, `**Status**: ${humanStatusMap[newStatus] || newStatus}`);
-  }
-
-  fs.writeFileSync(mdPath, lines.join('\n'), 'utf8');
+  // One writer for every plan shape the parser reads (BUG-1718).
+  const { setPlanStatus } = require('./plan-status-write');
+  const result = setPlanStatus(fs.readFileSync(mdPath, 'utf8'), taskId, newStatus);
+  if (result.changed) fs.writeFileSync(mdPath, result.text, 'utf8');
+  return result;
 }
 
 // ── Query functions ─────────────────────────────────────────────────

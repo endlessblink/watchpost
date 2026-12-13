@@ -1,0 +1,88 @@
+// BUG-1718 (13.12.2026): tasks the plan already marks done stayed open on the board, and closing them from the
+// board answered "Task not found or format not supported". Each shape below is copied from a real plan where
+// that happened (rough-cut-mvp, bina-meatzevet-courses, botson, arthouse, bina-ve-ze).
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { createEngine } = require('../../modules/task-engine.js');
+const { setPlanStatus } = require('../../modules/plan-status-write.js');
+
+let engine, dir;
+afterEach(() => { engine?.closeDb(); engine = null; if (dir) fs.rmSync(dir, { recursive: true, force: true }); dir = null; });
+
+function board(markdown) {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-1718-'));
+  engine = createEngine();
+  engine.initDb(path.join(dir, 'db.sqlite'));
+  const file = path.join(dir, 'MASTER_PLAN.md');
+  fs.writeFileSync(file, markdown);
+  engine.syncFromMarkdown(file);
+  return { file, status: id => engine.getTask(id)?.status, resync: () => engine.syncFromMarkdown(file) };
+}
+
+const SHAPES = {
+  // Summary row in a P-column table with an unknown status word, detail header without a colon.
+  'TASK-055': '| TASK-055 | Add audio and camera preflight controls | P1 | EXTERNAL |\n\n## Details\n\n### TASK-055 Add audio and camera preflight controls\n\nSome context.\n',
+  // Summary row struck through and DONE, detail section still says PLANNED.
+  'TASK-216': '| ~~TASK-216~~ | ✅ NLE rebuild lane 3: timeline playback resolver | P0 | ✅ DONE (2026-05-19) |\n\n## Details\n\n### TASK-216 NLE rebuild lane 3: timeline playback resolver\n\n**Priority:** P0\n**Status:** PLANNED\n**Lane:** P-AI-I / Rebuild Lane 3\n\n#### Context\n\nText.\n',
+  // A decision row: status word the board does not know.
+  'TASK-263': '| TASK-263 | Release direction: whole app free (AGPL) | P1 | DECIDED (2026-09-30) |\n',
+  // Bold id in a headed table whose title holds a pipe inside `code`.
+  'TASK-283': "| ID | Title | Priority | Status | Dependencies |\n| --- | --- | --- | --- | --- |\n| **TASK-283** | **API: update audience_type** — Accepts `{ audience_type: 'student' | 'professional' }`. | **P0** | ✅ DONE | TASK-278 |\n",
+  // Six-column table with a phase column and a long status sentence.
+  'T-171': '| ID | Phase | Task | Status | Priority | Deps |\n|---|---|---|---|---|---|\n| T-171 | 30 | Discussion pool validator + CLI + guardian test | CODE ALREADY DEPLOYED; CLI/GUARDIAN VERIFIED OFFLINE | P0 | T-169 |\n',
+  // Em-dash header with a (PLANNED) suffix and no Status field.
+  'ARTH-132': '## Lane\n\n### ARTH-132 — Profile facts editor on /me/profile (PLANNED)\n`profile_facts` can only be written by the extension.\n- **Done when:** user can edit facts.\n\n### ARTH-133 — CV handling (PLANNED)\nNext task.\n',
+  // Level-4 header, fields joined on one line with " | ".
+  'T-074': '## Power-on\n\n#### T-074 — Strictly sequential reveal (one element at a time)\n- **Type:** FEATURE | **Priority:** P1 | **Status:** IN PROGRESS | **Lane:** power-on\n- **Open:** confirm pacing.\n\n#### T-075 — Next\n- **Type:** FEATURE | **Priority:** P1 | **Status:** TODO | **Lane:** power-on\n',
+};
+
+describe('BUG-1718: a task can be closed from the board in every plan shape the board reads', () => {
+  it.each(Object.entries(SHAPES))('%s: close from the board, then the board shows it done', (id, plan) => {
+    const b = board(plan);
+    if (id !== 'TASK-283') expect(b.status(id)).not.toBe('done'); // TASK-283 is the parse case, below
+    engine.writeBackStatus(b.file, id, 'done'); // what the board's close action does
+    b.resync();
+    expect(b.status(id)).toBe('done');
+  });
+
+  it('the status endpoint finds every shape (no "format not supported")', () => {
+    for (const [id, plan] of Object.entries(SHAPES)) {
+      const r = setPlanStatus(plan, id, 'done');
+      expect(r.found, id).toBe(true);
+      expect(r.changed, id).toBeGreaterThan(0);
+    }
+  });
+
+  it('only the target task changes: neighbours keep their status', () => {
+    const b = board(SHAPES['ARTH-132'] + '\n' + SHAPES['T-074']);
+    engine.writeBackStatus(b.file, 'ARTH-132', 'done');
+    engine.writeBackStatus(b.file, 'T-074', 'done');
+    b.resync();
+    expect(b.status('ARTH-133')).toBe('planned');
+    expect(b.status('T-075')).toBe('planned');
+    expect(fs.readFileSync(b.file, 'utf8')).toContain('**Status:** TODO | **Lane:** power-on');
+  });
+
+  it('reopening a struck-through done row brings it back', () => {
+    const b = board('| ~~TASK-216~~ | ✅ Resolver | P0 | ✅ DONE (2026-05-19) |\n');
+    expect(b.status('TASK-216')).toBe('done');
+    engine.writeBackStatus(b.file, 'TASK-216', 'review');
+    b.resync();
+    expect(b.status('TASK-216')).toBe('review');
+  });
+
+  it('a table pipe inside code no longer shifts the status column', () => {
+    const b = board(SHAPES['TASK-283']);
+    expect(b.status('TASK-283')).toBe('done');
+  });
+
+  it('the task with no table row and no status field gets one written under its header', () => {
+    const r = setPlanStatus('### ARTH-140 — Close button does nothing\nText.\n', 'ARTH-140', 'done');
+    expect(r.text).toBe('### ~~ARTH-140~~ — Close button does nothing (✅ DONE)\n**Status**: Done\nText.\n');
+  });
+});
