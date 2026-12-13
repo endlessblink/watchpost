@@ -2161,8 +2161,10 @@ function setPlanStatus(taskId, status, req = null) {
         const planPath = req ? resolvePlanForRequest(req) : getMasterPlanPath();
         const entry = getEngineForPlan(planPath, req ? projectForRequest(req) : null);
         if (!entry || !entry.engine.getTask(taskId)) return false;
+        // The plan is the source: change the board only when the plan took the change (BUG-1718).
+        const written = entry.engine.writeBackStatus(planPath, taskId, status);
+        if (written.found && !written.ok) { console.error(`[Plan] ${taskId}: the plan's wording could not be changed to ${status}`); return false; }
         entry.engine.updateStatus(taskId, status);
-        entry.engine.writeBackStatus(planPath, taskId, status);
         return true;
     } catch (err) {
         console.error(`[Plan] Could not set ${taskId} to ${status}:`, err.message);
@@ -3837,11 +3839,11 @@ app.get('/api/tasks/graph', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'in_progress');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'in_progress');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        // The plan first: never say claimed when the plan (and so the board, after its next sync) keeps the old status.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'in_progress');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'in_progress');
         res.json({ success: true, id, status: 'in_progress' });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3852,11 +3854,11 @@ app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'done');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'done');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        // The plan first: never say closed when the plan (and so the board, after its next sync) keeps it open.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'done');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'done');
         res.json({ success: true, id, status: 'done' });
     } catch (err) {
         res.status(500).json({ error: err.message });

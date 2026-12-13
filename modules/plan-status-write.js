@@ -20,8 +20,9 @@ const TABLE = { planned: 'PENDING', in_progress: 'IN PROGRESS', paused: 'PAUSED'
 // "(Review flow)" or "(open questions)" are words of the title, not a status: the word must end the suffix or be
 // followed by a date, a dash or punctuation.
 const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b\s*(?:$|[-–—:,;/(\d])/i;
-// A status word at the start of a free-text cell (a row with no status cell), e.g. "✅ DONE" or "REVIEW — shipped".
-const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b/i;
+// A status word that is the whole start of a free-text cell (a row with no status cell): "✅ DONE", "REVIEW — shipped",
+// "DONE (2026-05-19)". A title word is not one: "Review the onboarding copy", "Pending invoices", "Done-ness check".
+const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b(?=(?:\*\*|~~)*(?:\s*$|\s*[–—:(;,]|\s+-\s|\s+\d))/i;
 const P_RE = /^P[0-4]$/i;
 const clean = s => s.replace(/\*\*|~~|`/g, '').trim();
 
@@ -41,6 +42,18 @@ function splitRow(line, expected) {
     }
     cells.push(cur);
     return cells.length === expected ? cells : plain;
+}
+
+// The header columns of the table a line belongs to, shared with the board's parser. A table's columns hold until a
+// blank or non-table line, and a new table whose header does not start with "ID" has none (it does not inherit them).
+function trackColumns(line, columns, state) {
+    if (!/^\s*\|/.test(line)) { state.prev = null; return null; }
+    const names = line.split(/(?<!\\)\|/).slice(1, -1).map(cell => clean(cell).toLowerCase());
+    const prev = state.prev;
+    state.prev = names;
+    if (/^\s*\|[\s:|-]+$/.test(line.trimEnd()) && line.includes('-')) return prev && prev[0] === 'id' ? prev : null;
+    if (names[0] === 'id') return names;
+    return columns;
 }
 
 // Which cell holds the status, mirroring the board's own table layouts (-1: the row has none).
@@ -64,6 +77,7 @@ function setPlanStatus(text, id, rawStatus) {
     const cr = raw.map(l => l.endsWith('\r'));
     const lines = raw.map((l, i) => (cr[i] ? l.slice(0, -1) : l));
     let changed = 0, found = false, fence = null, columns = null, section = null;
+    const tables = {};
     const inserts = [];
 
     const closeSection = () => {
@@ -81,10 +95,7 @@ function setPlanStatus(text, id, rawStatus) {
         }
         if (fence) continue;
 
-        if (/^\s*\|/.test(line)) {
-            const names = line.split(/(?<!\\)\|/).slice(1, -1).map(cell => clean(cell).toLowerCase());
-            if (names[0] === 'id') columns = names;
-        } else if (line.trim()) columns = null;
+        columns = trackColumns(line, columns, tables);
 
         const heading = line.match(/^(#{1,6})\s/);
         const h = line.match(HEADER_RE);
@@ -108,7 +119,10 @@ function setPlanStatus(text, id, rawStatus) {
         const row = line.match(ROW_ID_RE);
         if (row && row[1] === id && !(columns && columns.includes('kind') && columns.includes('what'))) {
             found = true;
-            const parts = splitRow(line, columns ? columns.length : 0);
+            // Text before the first pipe and after the last one is kept as it is (a missing closing pipe, a comment).
+            const pipes = [...line.matchAll(/(?<!\\)\|/g)].map(m => m.index);
+            const before = line.slice(0, pipes[0]), after = line.slice(pipes[pipes.length - 1] + 1);
+            const parts = splitRow(line.slice(pipes[0], pipes[pipes.length - 1] + 1), columns ? columns.length : 0);
             const k = statusCellIndex(parts, columns);
             const next = parts.slice();
             if (k > 0 && k < parts.length) next[k] = ` ${parts[k].includes('**') ? `**${TABLE[status]}**` : TABLE[status]} `;
@@ -122,7 +136,7 @@ function setPlanStatus(text, id, rawStatus) {
             }
             // A struck-through row reads as done whatever its status cell says, so other statuses remove it.
             if (!isDone) for (let j = 0; j < next.length; j++) next[j] = next[j].replace(/~~/g, '');
-            const rebuilt = `${line.match(/^\s*/)[0]}|${next.join('|')}|`;
+            const rebuilt = `${before}|${next.join('|')}|${after}`;
             if (rebuilt !== line) { lines[i] = rebuilt; changed++; }
             continue;
         }
@@ -149,4 +163,4 @@ function setPlanStatus(text, id, rawStatus) {
     return { text: out, changed, found, ok };
 }
 
-module.exports = { setPlanStatus, splitRow, STATUS_ALIASES };
+module.exports = { setPlanStatus, splitRow, trackColumns, STATUS_ALIASES };

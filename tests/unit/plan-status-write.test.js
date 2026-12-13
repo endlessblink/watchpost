@@ -116,6 +116,27 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     expect(fs.readFileSync(b.file, 'utf8')).toBe(plan);
   });
 
+  // Second review: a title word that looks like a status is not the status, and nothing else in the row is lost.
+  it.each([
+    ['| T-1 | Review the onboarding copy |\n', 'done', 'Review the onboarding copy'],
+    ['| ID | Priority | Title |\n|---|---|---|\n| T-1 | P1 | Review queue redesign |\n', 'done', 'Review queue redesign'],
+    ['| T-1 | P1 | Done-ness check |\n', 'done', 'Done-ness check'],
+  ])('a title word is kept: %s -> %s', (plan, status, title) => {
+    expect(setPlanStatus(plan, 'T-1', status).text).toContain(title);
+  });
+
+  it('text after the last pipe is kept', () => {
+    expect(setPlanStatus('| T-1 | Title | P1 | TODO | deps | <!-- x -->\n', 'T-1', 'done').text).toBe('| T-1 | Title | P1 | DONE | deps | <!-- x -->\n');
+    expect(setPlanStatus('| T-1 | Title | P1 | TODO | - |  trailing\n', 'T-1', 'done').text).toContain('|  trailing');
+  });
+
+  it("a later table without an ID header does not borrow the first table's columns", () => {
+    const plan = '| ID | Title | Priority | Status | Deps |\n|---|---|---|---|---|\n| T-9 | Other | P2 | TODO | - |\n\n| T-1 | P1 | `a|b` title |\n';
+    const r = setPlanStatus(plan, 'T-1', 'done');
+    expect(r.text).toContain('| ~~T-1~~ | P1 | `a|b` title |');
+    expect(r.text).toContain('| T-9 | Other | P2 | TODO | - |');
+  });
+
   it('only real status names are accepted', () => {
     for (const bad of ['constructor', '__proto__', 'toString', 'shipped']) expect(() => setPlanStatus('| T-1 | t | P1 | DONE |\n', 'T-1', bad)).toThrow(/Unknown status/);
   });

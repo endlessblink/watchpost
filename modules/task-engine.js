@@ -166,6 +166,7 @@ function parseMarkdown(mdContent) {
   let current = null;
   let fence = null;
   let tableColumns = null;
+  const tableState = {};
 
   const flush = () => {
     if (current) tasks.push(current);
@@ -183,10 +184,8 @@ function parseMarkdown(mdContent) {
 
     // A pipe inside `code` stays in its cell when the plain split overshoots the header (BUG-1718).
     const splitCells = value => require('./plan-status-write').splitRow(value, tableColumns ? tableColumns.length : 0).map(cell => cell.trim());
-    if (/^\s*\|/.test(line)) {
-      const names = splitCells(line).map(cell => cell.replace(/\*\*|`/g, '').trim().toLowerCase());
-      if (names[0] === 'id') tableColumns = names;
-    } else if (line.trim()) tableColumns = null;
+    // The same table-column rule as the writer, so both read a row the same way (BUG-1718).
+    tableColumns = require('./plan-status-write').trackColumns(line, tableColumns, tableState);
 
     const headerMatch = line.match(TASK_HEADER_RE);
     if (headerMatch) {
