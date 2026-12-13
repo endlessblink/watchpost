@@ -20,9 +20,12 @@ const TABLE = { planned: 'PENDING', in_progress: 'IN PROGRESS', paused: 'PAUSED'
 // "(Review flow)" or "(open questions)" are words of the title, not a status: the word must end the suffix or be
 // followed by a date, a dash or punctuation.
 const SUFFIX_STATUS_RE = /^(?:P[0-4]\s*[,|]\s*)?(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|PAUSED|REVIEW|PLANNED|TODO|BLOCKED|WIP|OPEN)\b\s*(?:$|[-–—:,;/(\d])/i;
-// A status word that is the whole start of a free-text cell (a row with no status cell): "✅ DONE", "REVIEW — shipped",
-// "DONE (2026-05-19)". A title word is not one: "Review the onboarding copy", "Pending invoices", "Done-ness check".
-const LEADING_STATUS_RE = /^(\s*(?:~~|\*\*)*\s*)(?:✅|🔄|⏸️?|👀|🚧)?\s*(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)\b(?=(?:\*\*|~~)*(?:\s*$|\s*[–—:(]|\s+-\s))/i;
+// A free-text cell (a row with no status cell) that is nothing but a status, maybe with a date or a note in
+// parentheses: "✅ DONE", "REVIEW", "DONE (2026-05-19)". "Review the onboarding copy", "Review — onboarding copy" or
+// "Review (draft) of widgets" are titles.
+const STATUS_WORDS = '(?:DONE|COMPLETED?|IN[ _-]?PROGRESS|REVIEW|PAUSED|PLANNED|PENDING|TODO|WIP)';
+const STATUS_ONLY_RE = new RegExp(`^(?:✅|🔄|⏸️?|👀|🚧)?\\s*${STATUS_WORDS}(?:\\s*\\([^()]*\\)|\\s+\\d{4}-\\d{2}(?:-\\d{2})?)?$`, 'i');
+const LEADING_STATUS_RE = new RegExp(`^(\\s*(?:~~|\\*\\*)*\\s*)(?:✅|🔄|⏸️?|👀|🚧)?\\s*${STATUS_WORDS}\\b`, 'i');
 const P_RE = /^P[0-4]$/i;
 const clean = s => s.replace(/\*\*|~~|`/g, '').trim();
 
@@ -118,6 +121,7 @@ function setPlanStatus(text, id, rawStatus) {
         }
 
         const row = line.match(ROW_ID_RE);
+        if (row && section) closeSection(); // like the parser: a task's table row ends the section above it
         if (row && row[1] === id && !(columns && columns.includes('kind') && columns.includes('what'))) {
             found = true;
             // Text before the first pipe and after the last one is kept as it is (a missing closing pipe, a comment).
@@ -128,16 +132,14 @@ function setPlanStatus(text, id, rawStatus) {
             const next = parts.slice();
             if (k > 0 && k < parts.length) next[k] = ` ${parts[k].includes('**') ? `**${TABLE[status]}**` : TABLE[status]} `;
             if (k <= 0) {
-                if (isDone) next[0] = ` ~~${clean(parts[0])}~~ `; // no status cell: a struck-through id reads as done
-                // ...and a status word that opens a free-text cell is the row's status: it changes too.
-                // Only when the board itself reads the row's status from that word: read the row alone with the
-                // word and with it blanked out; if both read the same, the word is part of the title and stays.
-                const readRow = cells => require('./task-engine').readPlanStatus(`|${cells.join('|').replace(/~~/g, '')}|`, id);
-                for (let j = 1; j < next.length; j++) {
+                // No status cell: a struck-through id reads as done, so closing needs nothing else (the id keeps its bold).
+                if (isDone) next[0] = parts[0].replace(/~~/g, '').replace(id, `~~${id}~~`);
+                // Other statuses: only a cell that is nothing but a status ("✅ DONE", "REVIEW (2026-05-19)") changes.
+                // Words of a title never do; when only they could carry the status, the check below refuses honestly.
+                else for (let j = 1; j < next.length; j++) {
+                    if (!STATUS_ONLY_RE.test(clean(next[j]))) continue;
                     const m = next[j].match(LEADING_STATUS_RE);
-                    if (!m) continue;
-                    const blanked = parts.slice(); blanked[j] = `${m[1]}x${parts[j].slice(m[0].length)}`;
-                    if (readRow(parts) !== readRow(blanked)) next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`;
+                    next[j] = `${m[1]}${TABLE[status]}${next[j].slice(m[0].length)}`;
                     break;
                 }
             }

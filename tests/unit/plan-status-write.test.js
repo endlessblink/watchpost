@@ -84,7 +84,17 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
   });
 
   // Review of the first fix: moving a task to any other status could answer "updated" while the board kept the old one.
-  it.each(Object.entries(SHAPES))('%s: every status, in a row, is what the board then shows', (id, plan) => {
+  it('BRN-001: a free-text log row that opens with a status sentence can be closed; reopening is refused, not done by rewriting the sentence', () => {
+    const b = board(SHAPES['BRN-001']);
+    expect(engine.writeBackStatus(b.file, 'BRN-001', 'done').ok).toBe(true);
+    const closed = fs.readFileSync(b.file, 'utf8');
+    expect(closed).toContain('| ~~BRN-001~~ | REVIEW — **implemented, awaiting install/approval.** Not installed. |');
+    const r = engine.writeBackStatus(b.file, 'BRN-001', 'in_progress');
+    expect(r.ok).toBe(false);
+    expect(fs.readFileSync(b.file, 'utf8')).toBe(closed);
+  });
+
+  it.each(Object.entries(SHAPES).filter(([id]) => id !== 'BRN-001'))('%s: every status, in a row, is what the board then shows', (id, plan) => {
     const b = board(plan);
     for (const status of ['done', 'in_progress', 'review', 'paused', 'done', 'planned', 'review']) {
       const r = engine.writeBackStatus(b.file, id, status);
@@ -97,7 +107,7 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
   it.each([
     ['| T-1 | Title | ✅ DONE |\n', 'review'],
     ['| ~~T-1~~ | Title | ✅ DONE |\n', 'in_progress'],
-    ['| ~~T-1~~ | DONE — shipped |\n', 'planned'],
+    ['| ~~T-1~~ | DONE (2026-05-19) |\n', 'planned'],
   ])('a status word in a free-text cell changes too: %s -> %s', (plan, status) => {
     const b = board(plan);
     expect(engine.writeBackStatus(b.file, 'T-1', status).ok).toBe(true);
@@ -126,6 +136,12 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     ['| T-1 | Review – onboarding copy |\n', 'done', 'Review – onboarding copy'],
     ['| T-1 | P1 | Pending 3 invoices |\n', 'done', 'Pending 3 invoices'],
     ['| ~~T-1~~ | P1 | Review 2 widgets |\n', 'planned', 'Review 2 widgets'],
+    // Fourth review.
+    ['| T-1 | Review – onboarding copy | P1 |\n', 'in_progress', 'Review – onboarding copy'],
+    ['| T-1 | Review (draft) of widgets | P1 |\n', 'done', 'Review (draft) of widgets'],
+    ['| T-1 | Review (draft) of widgets |\n', 'todo', 'Review (draft) of widgets'],
+    ['| T-1 | Review: onboarding copy |\n', 'done', 'Review: onboarding copy'],
+    ['| T-1 | Review — onboarding copy |\n', 'done', 'Review — onboarding copy'],
   ])('a title word is kept: %s -> %s', (plan, status, title) => {
     expect(setPlanStatus(plan, 'T-1', status).text).toContain(title);
   });
@@ -144,6 +160,12 @@ describe('BUG-1718: a task can be closed from the board in every plan shape the 
     expect(text).toContain('## T-1: Parent (🔄 IN PROGRESS)\n**Status**: In Progress');
     expect(text).toContain('### Phase A\n**Status**: Done');
     expect(text).toContain('**Status**: Blocked on vendor');
+  });
+
+  it("a line after another task's row is not this task's Status field; a bold id stays bold", () => {
+    const plan = '### T-1: Foo\n**Status**: Planned\n\n| T-2 | Bar |\n\nStatus: blocked on vendor, ask Dana\n';
+    expect(setPlanStatus(plan, 'T-1', 'done').text).toContain('Status: blocked on vendor, ask Dana');
+    expect(setPlanStatus('| **T-1** | Title |\n', 'T-1', 'done').text).toBe('| **~~T-1~~** | Title |\n');
   });
 
   it('text after the last pipe is kept', () => {
