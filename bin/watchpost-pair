@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+'use strict';
+// Pair a phone with Watchpost's mobile plugin.
+//   watchpost-pair            print a one-time code (valid 10 minutes)
+//   watchpost-pair --list     list paired devices
+//   watchpost-pair --revoke <id>
+const { Devices } = require('../plugins/mobile/devices');
+const { dataDirFor } = require('../lib/plugins');
+const devices = new Devices(dataDirFor('mobile'));
+const [cmd, arg] = process.argv.slice(2);
+if (cmd === '--list') {
+    const list = devices.list();
+    if (!list.length) console.log('No paired devices.');
+    for (const d of list) console.log(`${d.id}  ${d.name}  paired ${d.createdAt}  last seen ${d.lastSeenAt || '-'}`);
+} else if (cmd === '--revoke') {
+    console.log(devices.revoke(arg) ? 'Revoked.' : 'No such device.');
+} else {
+    const { code, expiresAt } = devices.newCode();
+    console.log(`Pairing code: ${code.slice(0, 4)} ${code.slice(4)}   (valid until ${new Date(expiresAt).toLocaleTimeString()})`);
+}

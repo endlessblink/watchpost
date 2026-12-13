@@ -10,10 +10,12 @@ time, and puts it live. You never release by hand.
 
 ## What you do
 
+Each call below sends this machine's agent key (the `sed` part); never print the key or put it in a message.
+
 0. **Say what you are working on and where you run, the moment you start** (Noam watches the Releases board and
    wants work visible before it is saved; a failure of your change is sent to the place you give here). One call;
    repeat it when you move to something else:
-   `curl -fsS -m 8 -H 'Content-Type: application/json' -d '{"project":"<project id>","agent":"<your name>","title":"<3-5 everyday words>","plan":"<plan item, e.g. 8.131>","where":{"kind":"<kind>","address":"<address>"}}' http://127.0.0.1:6010/api/builds/working`
+   `sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -fsS -m 8 -H 'Content-Type: application/json' -d '{"project":"<project id>","agent":"<your name>","title":"<3-5 everyday words>","plan":"<plan item, e.g. 8.131>","where":{"kind":"<kind>","address":"<address>"}}' http://127.0.0.1:6010/api/builds/working`
    `where` is how you are reached:
    - TermFleet terminal: `{"kind":"termfleet","address":"$TERMFLEET_PANE_ID"}` (messages are pushed to your pane).
    - Claude app session: `{"kind":"claude-app","address":"local_<your session id>"}` (the build watcher forwards
@@ -34,8 +36,8 @@ time, and puts it live. You never release by hand.
      nothing, so a half-done item stays open.
 3. **Read what the manager tells you** before you say a change is live. A failed run goes to the terminal that
    submitted the change, or else to the agent named on its `Agent:` line, at once:
-   - with a TermFleet terminal: `curl -fsS "http://127.0.0.1:6010/api/builds/inbox?terminal=$TERMFLEET_PANE_ID&ack=1"`
-   - without one (Claude app, Codex): `curl -fsSG --data-urlencode "agent=<your Agent: name>" -d ack=1 http://127.0.0.1:6010/api/builds/inbox`
+   - with a TermFleet terminal: `sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -fsS "http://127.0.0.1:6010/api/builds/inbox?terminal=$TERMFLEET_PANE_ID&ack=1"`
+   - without one (Claude app, Codex): `sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -fsSG --data-urlencode "agent=<your Agent: name>" -d ack=1 http://127.0.0.1:6010/api/builds/inbox`
    Reading your inbox also tells the manager you are still there. Or look at the Releases page,
    `http://localhost:6010/builds`. Live means the card is in "Live today"; a red card says who was told.
 

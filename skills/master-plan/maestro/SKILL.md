@@ -90,12 +90,12 @@ Always start the dashboard server first if not running (TUI uses the REST API).
 #### `switch` — Switch Active Project
 1. Fetch projects: `curl -s http://localhost:6010/api/projects`
 2. Show the list to the user with AskUserQuestion, letting them pick
-3. Activate: `curl -X POST http://localhost:6010/api/projects/{name}/activate`
+3. Activate: `sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -X POST http://localhost:6010/api/projects/{name}/activate`
 4. Confirm the switch and show new project info
 
 #### `sync` — Re-sync Tasks
 ```bash
-curl -X POST http://localhost:6010/api/tasks/sync
+sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -X POST http://localhost:6010/api/tasks/sync
 ```
 Show how many tasks were synced.
 

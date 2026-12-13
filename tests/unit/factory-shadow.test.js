@@ -79,6 +79,69 @@ describe('shadow replay', () => {
         expect(shadow.report(store, 'demo').value.faults).toBe(1);
     });
 
+    it('the check is told the change\'s files, and the version before runs only the checks that failed (12.12.2026: 69 minutes a Desk replay)', () => {
+        const seen = path.join(root, 'seen.txt');
+        // A check list that says which checks failed the way factory-release-checks-run.py does, and records what it was told.
+        const cmd = `bash -c 'echo "files=$(cat "$FACTORY_CHANGED" | tr "\\n" " ") only=$FACTORY_ONLY" >> ${seen}; if grep -q bad src/value.txt; then printf "check \\x27ring\\x27 failed: log\\ncheck \\x27tap\\x27 failed: log\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'bad\n', 'break it');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'failed' });
+        const lines = fs.readFileSync(seen, 'utf8').trim().split('\n');
+        expect(lines[0]).toBe('files=src/value.txt  only=');
+        expect(lines[1]).toBe('files=src/value.txt  only=ring,tap'); // the change again, only what failed
+        expect(lines[2]).toBe('files=src/value.txt  only=ring,tap'); // the version before, only what failed
+    });
+
+    it('a check that fails once and passes when run again is flaky: no block, no hold, no lesson (12.12.2026: factory-stage1 under load)', () => {
+        const count = path.join(root, 'count.txt');
+        // Fails on its first run only.
+        const cmd = `bash -c 'n=$(cat ${count} 2>/dev/null || echo 0); echo $((n+1)) > ${count}; if [ "$n" = 0 ]; then printf "check \\x27lease\\x27 failed: flake\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'passed', reasons: expect.stringContaining('flaky: failed once') });
+        expect(require('../../modules/factory/lessons').active(store, 'demo')).toEqual([]);
+    });
+
+    it('the version before must fail twice before the project is held and a lesson is written', () => {
+        const count = path.join(root, 'count-base.txt');
+        // Fails on the change (both runs) and on the first run of the version before; passes on its second.
+        const cmd = `bash -c 'n=$(cat ${count} 2>/dev/null || echo 0); echo $((n+1)) > ${count}; if [ "$n" -lt 3 ]; then printf "check \\x27lease\\x27 failed: flake\\n"; exit 1; fi'`;
+        const p = project({ checks: [cmd] });
+        shadow.scan(store, 'demo', p);
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'demo', p);
+        const r = shadow.replay(store, 'demo', p, store.db.prepare('SELECT * FROM shadow_tasks').get());
+        expect(r).toMatchObject({ status: 'failed', reasons: expect.stringContaining('would have blocked') });
+        expect(fs.readFileSync(count, 'utf8').trim()).toBe('4');
+    });
+
+    it('a check list run like the release gets no shared {store} or {port}: each test makes its own (12.12.2026: test_voice, "2 != 1")', () => {
+        const env = { DESK_DATA: '{store}', DESK_PORT: '{port}', DESK_TESTS: '1' };
+        const release = shadow.shadowEnv({ checks: ['FACTORY_PY=x bash /w/scripts/factory-release-checks.sh --jobs 2'], env }, '4000', '/s');
+        expect(release).toEqual({ DESK_TESTS: '1' });
+        const single = shadow.shadowEnv({ checks: ['npm test'], env }, '4000', '/s');
+        expect(single).toEqual({ DESK_DATA: '/s', DESK_PORT: '4000', DESK_TESTS: '1' });
+    });
+
+    it('the change that waited longest replays first, whatever its project (12.12.2026: the Desk waited hours behind Watchpost)', async () => {
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { first: project(), later: project() } }));
+        shadow.scan(store, 'later', project());
+        commit('src/value.txt', 'fine\n', 'change');
+        shadow.scan(store, 'later', project());       // 'later' queued first
+        shadow.scan(store, 'first', project());
+        commit('src/value.txt', 'fine again\n', 'another');
+        shadow.scan(store, 'first', project());
+        shadow.scan(store, 'later', project());
+        const out = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity });
+        expect(out.replayed).toMatchObject({ project: 'later' });
+    });
+
     it('a replay cut off when the machine went off goes back in the queue and runs again', async () => {
         fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: project() } }));
         shadow.scan(store, 'demo', project());
@@ -213,5 +276,129 @@ describe('the switch, the threshold and the lines to Noam', () => {
         expect(m.continues_without_token).toMatchObject({ value: 1, met: false });
         expect(m.unreleased_live_versions.met).toBe(null);   // shadow: recorded, not counted
         expect(m.failure_drills.target).toBe(6);
+    });
+});
+
+// 12.12.2026: every Desk replay for three days failed on the release gate, which wanted ~140 live GPT turns on the change
+// AND on the version before it (stale recorded digests on the line). Replays judge such a gate with no model; a check
+// broken on the line holds the project and asks once; a real lack of live turns asks once a day; and what is learned
+// reaches the planner and builders.
+describe('the shadow learner: no model, ask once, learn', () => {
+    const lessons = require('../../modules/factory/lessons.js');
+    const touchedLine = ids => ids.length ? `the model is given something else on ${ids.length} of 9 cases; only these need a live run: ${ids.join(' ')}\n` : 'the model is given the same as before on every case: no live run is needed\n';
+    const cases = (ids) => { for (const [id, turns] of ids) { fs.mkdirSync(path.join(repo, 'tests/cases'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests/cases', `${id}-what-it-checks.json`), JSON.stringify({ id, turns: Array(turns).fill({}), runs: 1 })); } };  // named as the Desk names them
+    const gated = (extra = {}) => project({ touched: { command: 'cat touched.txt', cases: 'tests/cases', budget: 'budget.json', ledger: 'ledger.json' }, ...extra });
+    const day = shadow.localDate();
+    const budget = (cap, used) => { fs.writeFileSync(path.join(repo, 'budget.json'), JSON.stringify({ turns_per_day: cap })); fs.writeFileSync(path.join(repo, 'ledger.json'), JSON.stringify({ [day]: used })); };
+    const shadowQs = () => store.db.prepare("SELECT task, question, status FROM questions WHERE kind='shadow' ORDER BY id").all();
+
+    it('a change is judged by the cases it newly touches, against the version before it; the line\'s own debt is a lesson, asked once', () => {
+        cases([['A1', 2], ['B2', 3]]);
+        commit('touched.txt', touchedLine(['A1']), 'start the debt');
+        budget(30, 0);
+        shadow.scan(store, 'demo', gated());
+        commit('touched.txt', touchedLine(['A1', 'B2']), 'touch B2');
+        shadow.scan(store, 'demo', gated());
+        const r = shadow.replay(store, 'demo', gated(), store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued'").get());
+        expect(r.status).toBe('failed');
+        expect(r.reasons).toMatch(/would wait for a live run: 1 case\(s\) this change touches \(B2\), 3 turns; 0 of 30 live turns used today/);
+        expect(lessons.active(store, 'demo').map(l => l.signature)).toEqual(['gate-debt']);
+        expect(shadowQs()).toEqual([expect.objectContaining({ task: 'gate-debt', status: 'open' })]);
+        // a change that touches nothing new passes; the debt is not asked about again while the first card is open
+        commit('src/value.txt', 'good again\n', 'unrelated');
+        shadow.scan(store, 'demo', gated());
+        const ok = shadow.replay(store, 'demo', gated(), store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued'").get());
+        expect(ok).toMatchObject({ status: 'passed', reasons: expect.stringContaining('2 already waited before it') });
+        expect(shadowQs()).toHaveLength(1);
+        // the line paid its debt: the lesson expires and the card is resolved
+        commit('touched.txt', touchedLine([]), 'live pass recorded');
+        commit('src/value.txt', 'good once more\n', 'after the pass');
+        shadow.scan(store, 'demo', gated());
+        for (const row of store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued' ORDER BY id").all()) shadow.replay(store, 'demo', gated(), row);
+        expect(lessons.active(store, 'demo')).toEqual([]);
+        expect(shadowQs()[0].status).toBe('answered');
+    });
+
+    it('live turns that do not fit today, by the real ledger: status quota and ONE card a day; the budget file is never written', () => {
+        cases([['B2', 3], ['C3', 4]]);
+        commit('touched.txt', touchedLine([]), 'start');
+        budget(30, 28);
+        const before = fs.readFileSync(path.join(repo, 'budget.json'), 'utf8');
+        shadow.scan(store, 'demo', gated());
+        commit('touched.txt', touchedLine(['B2']), 'touch B2');
+        commit('touched.txt', touchedLine(['B2', 'C3']), 'touch C3');
+        shadow.scan(store, 'demo', gated());
+        const rows = store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued' ORDER BY id").all();
+        const a = shadow.replay(store, 'demo', gated(), rows[0]);
+        const b = shadow.replay(store, 'demo', gated(), rows[1]);
+        expect(a).toMatchObject({ status: 'quota', reasons: expect.stringContaining('28 of 30 live turns used today') });
+        expect(b.status).toBe('quota');
+        // (the second change also finds B2 already waiting before it: that is the line's debt, its own card)
+        const qs = shadowQs().filter(q => q.task.startsWith('quota:'));
+        expect(qs).toHaveLength(1);
+        expect(qs[0].task).toBe(`quota:${day}`);
+        expect(qs[0].question).toMatch(/נוצלו 28 מתוך 30, נשארו 2. להעלות את התקרה של היום ל-31/);
+        expect(fs.readFileSync(path.join(repo, 'budget.json'), 'utf8')).toBe(before);
+        expect(lessons.active(store, 'demo').map(l => l.kind).sort()).toEqual(['gate-debt', 'quota']);
+        // the card the phone would get is recorded word for word
+        const card = JSON.parse(store.db.prepare("SELECT detail FROM events WHERE kind='shadow-card'").get().detail);
+        expect(card).toMatchObject({ title: expect.stringContaining('demo'), options: [{ value: 'raise' }, { value: 'no' }], recommended: 0 });
+    });
+
+    it('a check broken on the line itself holds the project: one card, no more replays, a daily look at the tip lets it go', async () => {
+        const p = project({ checks: ['test -f src/ok.txt'] });
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: p } }));
+        shadow.scan(store, 'demo', p);
+        commit('src/a.txt', '1\n', 'one'); commit('src/b.txt', '2\n', 'two');
+        shadow.scan(store, 'demo', p);
+        const posted = [];
+        const cards = { post: async c => { posted.push(c); return {}; } };
+        const opts = { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity, cards };
+        const first = await shadow.tick(store, { ...opts, day: '2026-12-12' });
+        expect(first.replayed).toMatchObject({ status: 'fault', reasons: expect.stringContaining('demo is held') });
+        await new Promise(r => setTimeout(r, 20));
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toMatchObject({ id: expect.stringMatching(/^shadow-demo-broken-check:/), options: [{ value: 'route:demo' }, { value: 'ack' }] });
+        // next pass: the first look at the tip (still failing); after it, nothing more that day; the second change stays queued
+        const second = await shadow.tick(store, { ...opts, day: '2026-12-12' });
+        expect(second.replayed).toBe(null);
+        expect(second.probed).toMatchObject({ project: 'demo', held: true });
+        const third = await shadow.tick(store, { ...opts, day: '2026-12-12' });
+        expect(third.probed).toBe(undefined);
+        expect(third.skipped.join()).toMatch(/demo: held/);
+        expect(store.db.prepare("SELECT COUNT(*) n FROM shadow_tasks WHERE status='queued'").get().n).toBe(1);
+        expect(posted).toHaveLength(1);
+        expect(fs.readFileSync(path.join(store.home, 'lessons', 'demo.md'), 'utf8')).toMatch(/\[broken-check\] demo's check fails on the line itself/);
+        // the line is fixed; the next day's look at the tip passes: hold, lesson and card go, replays resume
+        commit('src/ok.txt', 'ok\n', 'fix the line');
+        const next = await shadow.tick(store, { ...opts, day: '2026-12-13' });
+        expect(next.probed).toMatchObject({ project: 'demo', held: false });
+        expect(shadow.openHold(store, 'demo')).toBe(undefined);
+        expect(lessons.active(store, 'demo')).toEqual([]);
+        expect(shadowQs().every(q => q.status === 'answered')).toBe(true);
+        // what landed while it was broken is not judged by it; what comes after is replayed as usual
+        expect(store.db.prepare("SELECT status FROM shadow_tasks WHERE words='two'").get().status).toBe('skipped');
+        commit('src/c.txt', '3\n', 'three');
+        shadow.scan(store, 'demo', p);
+        const after = await shadow.tick(store, { ...opts, day: '2026-12-13' });
+        expect(after.replayed).toMatchObject({ status: 'passed', words: 'three' });
+    });
+
+    it('what is learned reaches the planner\'s prompt and every builder\'s brief; a missed bug becomes a lesson', () => {
+        shadow.scan(store, 'demo', project());
+        commit('src/other.txt', 'v1\n', 'add other');
+        commit('src/other.txt', 'v2\n', 'fix other');
+        shadow.scan(store, 'demo', project());
+        for (const row of store.db.prepare('SELECT * FROM shadow_tasks').all()) shadow.replay(store, 'demo', project(), row);
+        shadow.reconcile(store, 'demo', project());
+        const said = lessons.forPrompt(store, 'demo').join('\n');
+        expect(said).toMatch(/"add other" .* passed every check and still shipped a bug .*src\/other.txt/);
+        const { Dispatcher } = require('../../modules/factory/dispatcher.js');
+        const d = Object.create(Dispatcher.prototype);
+        Object.assign(d, { store, project: 'demo', plan: { section: () => '' }, runs: () => [], stallMinutes: () => 30 });
+        expect(d.brief('T-1', { title: 't', done: [], protected: [], touches: [] })).toContain('passed every check and still shipped a bug');
+        const planner = fs.readFileSync(path.resolve(__dirname, '../../modules/factory/planner.js'), 'utf8');
+        expect(planner).toMatch(/require\('\.\/lessons'\)\.forPrompt\(store, project\)/);
+        expect(lessons.render(store, 'demo').text).toMatch(/^# What the factory learned about demo/);
     });
 });

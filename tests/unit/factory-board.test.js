@@ -8,6 +8,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { Store } = require('../../modules/factory/store.js');
 const { boardData, mountFactoryRoutes } = require('../../modules/factory/board.js');
+const { addKey } = require('../../modules/factory/inbox.js');
 
 let root, store, server, base;
 beforeEach(async () => {
@@ -44,8 +45,17 @@ describe('factory board', () => {
         expect((await fetch(`${base}/factory`)).status).toBe(200);
         const d = await (await fetch(`${base}/api/factory/board`)).json();
         const q = d.projects.find(p => p.project === 'watchpost').waiting[0];
-        expect((await fetch(`${base}/api/factory/questions/${q.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"answer":"maybe"}' })).status).toBe(400);
-        expect((await fetch(`${base}/api/factory/questions/${q.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"answer":"yes"}' })).status).toBe(200);
+        const answer = (body, headers = {}) => fetch(`${base}/api/factory/questions/${q.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body }).then(r => r.status);
+        // This machine without Noam's key, another agent's key, a forged login: all refused, the question stays open.
+        const codex = addKey(root, { name: 'codex' });
+        expect(await answer('{"answer":"yes"}')).toBe(401);
+        expect(await answer('{"answer":"yes"}', { Authorization: `Bearer ${codex}` })).toBe(401);
+        expect(await answer('{"answer":"yes"}', { 'Tailscale-User-Login': 'someone@example.com' })).toBe(401);
+        expect(await answer('{"answer":"yes"}', { 'X-Watchpost-Internal': 'x'.repeat(64) })).toBe(401);
+        expect(store.openQuestions('watchpost')).toHaveLength(1);
+        const key = { Authorization: `Bearer ${addKey(root, { name: 'termfleet' })}` };
+        expect(await answer('{"answer":"maybe"}', key)).toBe(400);
+        expect(await answer('{"answer":"yes"}', key)).toBe(200);
         expect(store.openQuestions('watchpost')).toEqual([]);
         expect(store.db.prepare("SELECT answer FROM questions WHERE id=?").get(q.id).answer).toBe('yes');
     });

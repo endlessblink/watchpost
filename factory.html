@@ -175,6 +175,7 @@ async function answer(id, value, buttons) {
     for (const b of buttons) b.disabled = true;
     try {
         const r = await fetch(`/api/factory/questions/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: value }) });
+        if (r.status === 401) { for (const b of buttons) b.disabled = false; fresh.className = 'fresh stale'; fresh.textContent = 'כאן רק צופים. עונים מ-TermFleet, בכפתור Watchpost.'; return; }
         if (!r.ok) throw new Error(String(r.status));
         priorBoard='';
         refresh();

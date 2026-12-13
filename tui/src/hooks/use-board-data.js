@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bdAsync } from '../lib/bd-client.js';
 import { bucketIssues } from '../lib/columns.js';
+import writeKey from '../../../lib/write-key.js';
 import { parseMasterPlanDescriptions, getMasterPlanPath } from '../lib/masterplan-parser.js';
 
 let _projectActivated = false;
@@ -53,7 +54,7 @@ export function useBoardData() {
               try {
                 await fetch(`${serverUrl}/api/projects/${encodeURIComponent(match.name)}/activate`, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: { 'Content-Type': 'application/json', ...writeKey.writeHeaders() },
                   signal: controller.signal,
                 });
               } catch { /* server may not be running */ }
