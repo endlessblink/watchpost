@@ -49,7 +49,18 @@ function planDb(root, args, env = process.env) {
     return JSON.parse(last);
 }
 
-function add(root, { title, key, lane, priority, why }, env) {
+// Who writes (Noam 13.12, agents hand tasks to each other): each agent writes under its own name, so plan-db knows who
+// holds a task. Without a name the write is Watchpost's own ("watchpost-api").
+const DEFAULT_AGENT = 'watchpost-api';
+const AGENT_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._:'"״׳()\-]{0,79}$/u;
+function agentName(agent) {
+    if (agent === undefined || agent === null || String(agent).trim() === '') return DEFAULT_AGENT;
+    const a = String(agent).trim();
+    if (!AGENT_RE.test(a)) throw new Error(`agent name not allowed: ${a.slice(0, 40)}`);
+    return a;
+}
+
+function add(root, { title, key, lane, priority, why, agent }, env) {
     if (key) {
         const found = findByKey(root, key);
         if (found) return { ...found, existed: true };
@@ -57,15 +68,15 @@ function add(root, { title, key, lane, priority, why }, env) {
     const reason = (key ? `${KEY_PREFIX}${key} ` : '') + (why || 'added via Watchpost API');
     const r = planDb(root, ['add', title, '--lane', lane || 'general',
         '--priority', TO_PRIORITY[String(priority || '').toLowerCase()] || 'normal',
-        '--by', 'watchpost-api', '--why', reason.trim()], env);
+        '--by', agentName(agent), '--why', reason.trim()], env);
     return { id: r.id, title, status: TO_BOARD[r.status] || 'todo', existed: false };
 }
 
-function setStatus(root, id, boardStatus, why, env) {
+function setStatus(root, id, boardStatus, why, env, agent) {
     const to = TO_DB[boardStatus];
     if (!to) throw new Error(`unknown status ${boardStatus}`);
-    const r = planDb(root, ['status', id, to, '--by', 'watchpost-api', '--why', why || `status ${boardStatus} via Watchpost API`], env);
+    const r = planDb(root, ['status', id, to, '--by', agentName(agent), '--why', why || `status ${boardStatus} via Watchpost API`], env);
     return { id: r.id, status: TO_BOARD[r.status] || boardStatus };
 }
 
-module.exports = { isDbFirst, findByKey, add, setStatus, TO_DB, TO_BOARD };
+module.exports = { isDbFirst, findByKey, add, setStatus, agentName, TO_DB, TO_BOARD };

@@ -7,7 +7,8 @@
 //
 // An agent commits one small file per task on whatever branch it works on (no merge needed):
 //   .watchpost-inbox/<key>.json   {"key":"<key>","title":"<≤80 chars>","status":"todo|in-progress|review|paused|blocked|done",
-//                                  "lane":"...","priority":"High|Medium|Low","why":"..."}
+//                                  "lane":"...","priority":"High|Medium|Low","why":"...","agent":"<the thread's own name>"}
+// "agent" is who holds the task (plan-db); every new commit of an in-progress file is that agent's sign of life.
 // To change a task's status it edits the same file. Rules and safety: see lib/task-inbox.js.
 
 const fs = require('fs');
@@ -41,7 +42,7 @@ async function bringIn(cfg, st) {
     let sent = 0;
     for (const v of inbox.pickToApply(versions, st)) {
         const it = v.item;
-        const op = { kind: 'add', project: repo, key: v.key, title: it.title, status: it.status, lane: it.lane, priority: it.priority, why: it.why };
+        const op = { kind: 'add', project: repo, key: v.key, title: it.title, status: it.status, lane: it.lane, priority: it.priority, why: it.why, agent: it.agent };
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === null || op[k] === '') delete op[k];
         try {
             await sync.submit(cfg, op, { deadlineMs: 10000 });

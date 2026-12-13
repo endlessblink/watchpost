@@ -23,3 +23,14 @@ through these commands, and every move is in the task's events with the agent an
 - Done, dropped or open ends the hold. Another agent cannot move a held task back to open or in progress.
 - The same name in another case is the same agent (Dot = dot). Use one stable name per agent.
 - `MASTER_PLAN.md` shows the holder and hours since the last sign of life (`dot (2.5h)`, `watchpost-api (stale 20h)`).
+
+## Agents that cannot run plan-db (cloud threads)
+
+They write through Watchpost (the cloud inbox file, `wp-task`, or the API) and name themselves:
+
+- Inbox file `.watchpost-inbox/<key>.json`: add `"agent": "<the thread's own name>"`. Status `in-progress` claims the
+  task for that agent; every new commit of the file while it is in progress is a sign of life; put the state of the work
+  in `"why"`. `done` ends the hold.
+- `wp-task add|status ... --agent "<name>" [--why "..."]`; API: `agent` in the body of `/api/task/add` and `/api/task/:id/status`.
+- Without a name the write is Watchpost's own (`watchpost-api`). A refused write (another agent holds the task) goes to
+  wp-task's dead-letter folder and the daily check raises it.
