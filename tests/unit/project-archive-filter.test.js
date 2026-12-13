@@ -17,9 +17,10 @@ describe('everyday project selection', () => {
     vm.runInContext(code, context);
     expect(context.applyFilter([{ name: 'old', archived: true }, { name: 'new' }]).map(p => p.name)).toEqual(['old']);
   });
-  it('shows only projects with a plan when "With MASTER_PLAN.md only" is on', () => {
+  it('"plan only" keeps only projects whose plan file exists', () => {
     const context = vm.createContext({ filter: '', showArchived: { checked: false }, planOnly: { checked: true }, isActiveProject: () => false });
     vm.runInContext(code, context);
-    expect(context.applyFilter([{ name: 'plan', masterPlan: 'MASTER_PLAN.md' }, { name: 'none' }, { name: 'gone', masterPlan: 'x', planExists: false }]).map(p => p.name)).toEqual(['plan']);
+    const items = [{ name: 'with plan', masterPlan: '/x/MASTER_PLAN.md' }, { name: 'no plan' }, { name: 'gone', masterPlan: '/y/MASTER_PLAN.md', planExists: false }];
+    expect(context.applyFilter(items).map(p => p.name)).toEqual(['with plan']);
   });
 });
