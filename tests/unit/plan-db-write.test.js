@@ -68,6 +68,11 @@ describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () 
         expect(w.setStatus(root, id, 'done', 'live', env, 'לאפשר לסוכנים להעביר משימות').status).toBe('done');
     });
 
+    it('a reason that starts with a dash is still taken (not read as a flag)', () => {
+        const a = w.add(root, { title: 'Dash', key: 'dash-one', why: '--not a flag' }, env);
+        expect(w.setStatus(root, a.id, 'in-progress', '-x also not a flag', env, 'Dot').status).toBe('in-progress');
+    });
+
     it('a name with shell or control characters is refused before plan-db runs', () => {
         expect(() => w.agentName('$(x)')).toThrow(/not allowed/);
         expect(() => w.agentName('a\nb')).toThrow(/not allowed/);

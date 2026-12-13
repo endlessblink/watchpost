@@ -21,6 +21,17 @@ describe('pickToApply', () => {
         expect(inbox.pickToApply([v('a', 10, 'in-progress', 'old-branch')], state)).toEqual([]);
     });
 
+    it('a version applied before 13.12 (4-field signature) is not sent again', () => {
+        const state = { a: { when: 20, sig: JSON.stringify(['a', 'in-progress', undefined, undefined]) } };
+        expect(inbox.pickToApply([v('a', 20, 'in-progress')], state)).toEqual([]);
+    });
+
+    it('the agent name is part of a version: a new holder in the same commit time is sent', () => {
+        const state = { a: { when: 20, sig: inbox.sigOf({ title: 'a', status: 'in-progress' }) } };
+        const named = { ...v('a', 20, 'in-progress'), item: { key: 'a', title: 'a', status: 'in-progress', agent: 'thread x' } };
+        expect(inbox.pickToApply([named], state)).toHaveLength(1);
+    });
+
     it('skips what was already applied and sends a real change', () => {
         const state = { a: { when: 20, sig: inbox.sigOf({ title: 'a', status: 'todo' }) } };
         expect(inbox.pickToApply([v('a', 20, 'todo')], state)).toEqual([]);

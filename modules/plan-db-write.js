@@ -68,14 +68,14 @@ function add(root, { title, key, lane, priority, why, agent }, env) {
     const reason = (key ? `${KEY_PREFIX}${key} ` : '') + (why || 'added via Watchpost API');
     const r = planDb(root, ['add', title, '--lane', lane || 'general',
         '--priority', TO_PRIORITY[String(priority || '').toLowerCase()] || 'normal',
-        '--by', agentName(agent), '--why', reason.trim()], env);
+        `--by=${agentName(agent)}`, `--why=${reason.trim()}`], env);
     return { id: r.id, title, status: TO_BOARD[r.status] || 'todo', existed: false };
 }
 
 function setStatus(root, id, boardStatus, why, env, agent) {
     const to = TO_DB[boardStatus];
     if (!to) throw new Error(`unknown status ${boardStatus}`);
-    const r = planDb(root, ['status', id, to, '--by', agentName(agent), '--why', why || `status ${boardStatus} via Watchpost API`], env);
+    const r = planDb(root, ['status', id, to, `--by=${agentName(agent)}`, `--why=${why || `status ${boardStatus} via Watchpost API`}`], env);
     return { id: r.id, status: TO_BOARD[r.status] || boardStatus };
 }
 
