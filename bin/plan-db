@@ -1,0 +1,804 @@
+#!/usr/bin/env python3
+"""plan-db: Standalone, zero-dependency per-project task DB CLI (pure Python stdlib).
+
+Works 100% offline with or without Watchpost installed.
+- One SQLite DB per project at <main-repo-root>/.watchpost/db.sqlite (WAL + flock).
+- Auto-resolves the main repo root even from inside git worktrees.
+- Validates status transitions, prevents double-claiming, logs every change with agent & reason.
+- One holder per task, handed between agents (Noam 13.12.2026): claim, touch, release, handoff with a note on the
+  state of the work, and a claim with no sign of life for N hours (plan_meta claim_stale_hours, default 8) can be
+  taken by the next agent, who gets the last note. `plan-db holders` shows who holds what.
+- Auto-renders <main-repo-root>/MASTER_PLAN.md after every write while preserving any
+  <!-- NOTES --> ... <!-- /NOTES --> freeform block at the top of the file.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+VALID_STATUSES = ("open", "in_progress", "blocked", "done", "dropped")
+NOTES_START = "<!-- NOTES -->"
+NOTES_END = "<!-- /NOTES -->"
+
+SCHEMA = """
+create table if not exists tasks (
+  id text primary key,
+  title text not null,
+  status text not null default 'open',
+  priority text not null default 'normal',
+  lane text not null default 'general',
+  created_at text not null,
+  updated_at text not null,
+  closed_at text,
+  archived_at text,
+  archive_reason text,
+  archive_status text,
+  archive_disposition text
+);
+create table if not exists deps (
+  task_id text not null,
+  depends_on text not null,
+  primary key (task_id, depends_on)
+);
+create table if not exists comments (
+  id integer primary key autoincrement,
+  task_id text not null,
+  content text not null,
+  created_at text not null
+);
+create table if not exists plan_meta (
+  key text primary key,
+  value text not null
+);
+create table if not exists claims (
+  task_id text primary key,
+  holder text not null,
+  claimed_at text not null,
+  seen_at text not null,
+  note text not null default ''
+);
+create table if not exists plan_events (
+  id integer primary key autoincrement,
+  task_id text not null,
+  action text not null,
+  old_status text,
+  new_status text,
+  agent text not null,
+  reason text not null,
+  at text not null
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def resolve_root(cwd: str | None = None) -> Path:
+    """Resolve the main git repository root even when called inside a worktree."""
+    start = Path(cwd or os.getcwd()).resolve()
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(start), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if common:
+            p = Path(common)
+            if p.name == ".git":
+                return p.parent
+            return p.parent
+    except Exception:
+        pass
+    cur = start
+    for cand in [cur, *cur.parents]:
+        if (cand / ".watchpost" / "db.sqlite").exists() or (cand / "MASTER_PLAN.md").exists():
+            return cand
+    return start
+
+
+@contextmanager
+def open_db(root: Path):
+    wp_dir = root / ".watchpost"
+    wp_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = wp_dir / "db.lock"
+    db_path = wp_dir / "db.sqlite"
+    with lock_path.open("a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        conn = sqlite3.connect(str(db_path), timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("pragma journal_mode=WAL")
+        conn.execute("pragma busy_timeout=10000")
+        conn.executescript(SCHEMA)
+        backfill_claims(conn)
+        try:
+            yield conn
+        finally:
+            conn.close()
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def is_db_first(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("select value from plan_meta where key = 'mode'").fetchone()
+    return bool(row and row["value"] == "db_first")
+
+
+def next_id(conn: sqlite3.Connection, prefix: str = "T") -> str:
+    nums = []
+    for r in conn.execute("select id from tasks"):
+        m = re.match(rf"^{re.escape(prefix)}-(\d+)$", str(r["id"]))
+        if m:
+            nums.append(int(m.group(1)))
+    return f"{prefix}-{max(nums, default=0) + 1:03d}"
+
+
+# ---------- holders (Noam 13.12.2026: agents hand tasks to each other; nothing stays stuck with one that stopped) ----------
+
+DEFAULT_STALE_HOURS = 8.0
+
+
+def parse_iso(ts: str) -> datetime:
+    return datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+
+
+def stale_hours(conn: sqlite3.Connection) -> float:
+    env = os.environ.get("PLAN_DB_STALE_HOURS")
+    if env:
+        return float(env)
+    row = conn.execute("select value from plan_meta where key = 'claim_stale_hours'").fetchone()
+    return float(row["value"]) if row else DEFAULT_STALE_HOURS
+
+
+def same_agent(a: str | None, b: str | None) -> bool:
+    return bool(a) and bool(b) and a.strip().casefold() == b.strip().casefold()
+
+
+def backfill_claims(conn: sqlite3.Connection) -> None:
+    """Once per DB: every task already in progress gets its holder from the last agent that wrote it."""
+    if conn.execute("select 1 from plan_meta where key = 'claims_backfilled'").fetchone():
+        return
+    ts = now_iso()
+    with conn:
+        for t in conn.execute("select id, updated_at from tasks where status = 'in_progress' and archived_at is null").fetchall():
+            ev = conn.execute(
+                "select agent from plan_events where task_id = ? and action in ('claim','add','status','import') order by id desc limit 1",
+                (t["id"],),
+            ).fetchone()
+            seen = t["updated_at"] or ts
+            conn.execute(
+                "insert or ignore into claims (task_id, holder, claimed_at, seen_at, note) values (?, ?, ?, ?, '')",
+                (t["id"], ev["agent"] if ev else "unknown", seen, seen),
+            )
+        conn.execute("insert or ignore into plan_meta (key, value) values ('claims_backfilled', ?)", (ts,))
+
+
+def claim_of(conn: sqlite3.Connection, tid: str):
+    row = conn.execute("select * from claims where task_id = ?", (tid,)).fetchone()
+    if not row:
+        return None
+    age_h = (datetime.now(timezone.utc) - parse_iso(row["seen_at"])).total_seconds() / 3600
+    d = dict(row)
+    d["age_hours"] = round(age_h, 1)
+    d["stale"] = age_h >= stale_hours(conn)
+    return d
+
+
+def last_note(conn: sqlite3.Connection, tid: str) -> str:
+    c = claim_of(conn, tid)
+    if c and c["note"]:
+        return c["note"]
+    row = conn.execute(
+        "select reason from plan_events where task_id = ? and action in ('release','handoff','take') order by id desc limit 1", (tid,)
+    ).fetchone()
+    return row["reason"] if row else ""
+
+
+def build_note(args) -> str:
+    parts = []
+    for label, val in (("branch", getattr(args, "branch", None)), ("PR", getattr(args, "pr", None)),
+                       ("next", getattr(args, "next", None))):
+        if val:
+            parts.append(f"{label}: {val}")
+    note = (getattr(args, "note", None) or "").strip()
+    return " | ".join([note, *parts]) if parts else note
+
+
+def set_holder(conn: sqlite3.Connection, tid: str, holder: str, ts: str, note: str | None = None, keep_claimed_at: bool = False):
+    old = conn.execute("select * from claims where task_id = ?", (tid,)).fetchone()
+    claimed_at = old["claimed_at"] if (old and keep_claimed_at) else ts
+    conn.execute(
+        "insert into claims (task_id, holder, claimed_at, seen_at, note) values (?, ?, ?, ?, ?) "
+        "on conflict(task_id) do update set holder = excluded.holder, claimed_at = excluded.claimed_at, "
+        "seen_at = excluded.seen_at, note = excluded.note",
+        (tid, holder, claimed_at, ts, note if note is not None else (old["note"] if old else "")),
+    )
+
+
+def log_event(conn, tid, action, old, new, agent, reason, ts):
+    conn.execute(
+        "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, ?, ?, ?, ?, ?, ?)",
+        (tid, action, old, new, agent, reason, ts),
+    )
+
+
+def refuse_held(c: dict, tid: str, by: str) -> int:
+    print(
+        f"refused: {tid} is held by {c['holder']} (last sign of life {c['age_hours']}h ago; it can be taken after "
+        f"{c.get('limit', DEFAULT_STALE_HOURS):g}h without one). Ask {c['holder']} to hand it over "
+        f"(plan-db handoff {tid} --by {c['holder']} --to {by} --note ...), or pick another task.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def extract_notes(plan_path: Path) -> str:
+    if not plan_path.exists():
+        return ""
+    text = plan_path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(rf"{re.escape(NOTES_START)}(.*?){re.escape(NOTES_END)}", text, re.S)
+    return m.group(1).strip() if m else ""
+
+
+def render_markdown(conn: sqlite3.Connection, root: Path) -> Path:
+    plan_path = root / "MASTER_PLAN.md"
+    notes = extract_notes(plan_path)
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "select * from tasks where archived_at is null order by "
+            "case status when 'in_progress' then 0 when 'open' then 1 when 'blocked' then 2 when 'done' then 3 else 4 end, "
+            "case priority when 'high' then 0 when 'normal' then 1 else 2 end, id"
+        )
+    ]
+    holders = {}
+    for r in conn.execute("select task_id from claims"):
+        c = claim_of(conn, r["task_id"])
+        holders[r["task_id"]] = f"{c['holder']} ({'stale ' if c['stale'] else ''}{c['age_hours']:g}h)"
+
+    by_status = {s: [r for r in rows if r["status"] == s] for s in VALID_STATUSES}
+    out = [
+        f"# MASTER PLAN — {root.name}",
+        "",
+        "> Auto-generated from `.watchpost/db.sqlite` via `plan-db`. Do NOT edit task tables by hand — use `plan-db` (or TermFleet / Watchpost).",
+        f"> Last rendered: {now_iso()} | Open: {len(by_status['open'])} | In Progress: {len(by_status['in_progress'])} | Blocked: {len(by_status['blocked'])} | Done: {len(by_status['done'])}",
+        "",
+        NOTES_START,
+        notes if notes else "<!-- הערות חופשיות שלך כאן — האזור הזה לא נדרס לעולם -->",
+        NOTES_END,
+        "",
+    ]
+
+    PRIO_TAG = {"high": "P1", "normal": "P2", "low": "P3"}
+
+    def section(title: str, items: list[dict], show_holder: bool = False):
+        out.append(f"## {title} ({len(items)})")
+        out.append("")
+        if not items:
+            out.append("_None_")
+            out.append("")
+            return
+        if show_holder:
+            out.append("| ID | Status | Task | Priority | Lane | Holder | Updated |")
+            out.append("|---|---|---|---|---|---|---|")
+            for it in items:
+                ttl = str(it["title"]).replace("|", "\\|").replace("\n", " ")
+                p = PRIO_TAG.get(it["priority"], "P2")
+                out.append(f"| {it['id']} | {it['status']} | {ttl} | {p} | {it['lane']} | {holders.get(it['id'], '')} | {it['updated_at'][:16]} |")
+        else:
+            out.append("| ID | Status | Task | Priority | Lane | Updated |")
+            out.append("|---|---|---|---|---|---|")
+            for it in items:
+                ttl = str(it["title"]).replace("|", "\\|").replace("\n", " ")
+                p = PRIO_TAG.get(it["priority"], "P2")
+                out.append(f"| {it['id']} | {it['status']} | {ttl} | {p} | {it['lane']} | {it['updated_at'][:16]} |")
+        out.append("")
+
+    section("In Progress", by_status["in_progress"], show_holder=True)
+    section("Open", by_status["open"])
+    section("Blocked / Waiting", by_status["blocked"])
+    section("Done / Live", by_status["done"])
+    if by_status["dropped"]:
+        section("Dropped", by_status["dropped"])
+
+    plan_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return plan_path
+
+
+def parse_markdown_tasks(md_path: Path) -> list[dict]:
+    """Parse tasks from either table-style MASTER_PLAN.md (like desk) or checklist-style markdown."""
+    text = md_path.read_text(encoding="utf-8", errors="replace")
+    sec = "general"
+    status_for_sec = "open"
+    items = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            sec = line[3:].strip()
+            low = sec.lower()
+            if "live" in low or "done" in low or "completed" in low:
+                status_for_sec = "done"
+            elif "waiting" in low or "blocked" in low:
+                status_for_sec = "blocked"
+            elif "in progress" in low:
+                status_for_sec = "in_progress"
+            elif "dropped" in low:
+                status_for_sec = "dropped"
+            else:
+                status_for_sec = "open"
+            continue
+        if line.startswith("| ") and not line.startswith("|---") and not re.match(r"^\|\s*(What|ID)\s*\|", line, re.I):
+            cols = [c.strip() for c in line.split("|")[1:-1]]
+            if not cols:
+                continue
+            # Skip already-rendered plan-db rows if re-importing
+            if re.match(r"^[A-Z]+-\d+$", cols[0]) and len(cols) >= 2:
+                tid, title = cols[0], cols[1]
+                lane = cols[2] if len(cols) > 2 else sec[:32]
+                detail = ""
+            else:
+                tid, title = None, cols[0]
+                lane = sec[:32]
+                detail = " | ".join(c for c in cols[1:] if c)
+            if not title or title == "_None_":
+                continue
+            prio = "high" if "broken" in sec.lower() or "first" in sec.lower() else "normal"
+            items.append({"id": tid, "title": title, "status": status_for_sec, "lane": lane, "priority": prio, "detail": detail})
+        elif re.match(r"^[-*]\s+\[( |x|X)\]\s+", line):
+            done = line[3].lower() == "x"
+            title = re.sub(r"^[-*]\s+\[[ xX]\]\s+", "", line).strip()
+            if title:
+                items.append({"id": None, "title": title, "status": "done" if done else status_for_sec, "lane": sec[:32], "priority": "normal", "detail": ""})
+    return items
+
+
+def import_markdown(conn: sqlite3.Connection, md_path: Path, agent: str = "plan-db") -> int:
+    parsed = parse_markdown_tasks(md_path)
+    existing_titles = {r["title"].strip().casefold() for r in conn.execute("select title from tasks")}
+    existing_ids = {r["id"] for r in conn.execute("select id from tasks")}
+    ts = now_iso()
+    added = 0
+    with conn:
+        for it in parsed:
+            if it["id"] and it["id"] in existing_ids:
+                continue
+            if it["title"].strip().casefold() in existing_titles:
+                continue
+            tid = it["id"] or next_id(conn)
+            existing_ids.add(tid)
+            existing_titles.add(it["title"].strip().casefold())
+            conn.execute(
+                "insert into tasks (id, title, status, priority, lane, created_at, updated_at, closed_at) "
+                "values (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tid, it["title"], it["status"], it["priority"], it["lane"], ts, ts, ts if it["status"] in ("done", "dropped") else None),
+            )
+            if it["detail"]:
+                conn.execute(
+                    "insert into comments (task_id, content, created_at) values (?, ?, ?)",
+                    (tid, f"[{agent}] {it['detail'][:2000]}", ts),
+                )
+            conn.execute(
+                "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, 'import', null, ?, ?, ?, ?)",
+                (tid, it["status"], agent, f"Imported from {md_path.name}", ts),
+            )
+            added += 1
+    return added
+
+
+def cmd_init(args, root: Path) -> int:
+    plan_path = root / (args.from_file or "MASTER_PLAN.md")
+    backup = root / ".watchpost" / "MASTER_PLAN.pre-db.md"
+    with open_db(root) as conn:
+        with conn:
+            conn.execute("insert into plan_meta (key, value) values ('mode', 'db_first') on conflict(key) do update set value='db_first'")
+            conn.execute("insert into plan_meta (key, value) values ('initialized_at', ?) on conflict(key) do nothing", (now_iso(),))
+        added = 0
+        if plan_path.exists():
+            if not backup.exists():
+                shutil.copy2(plan_path, backup)
+            added = import_markdown(conn, plan_path, agent=args.by)
+        rendered = render_markdown(conn, root)
+        total = conn.execute("select count(*) from tasks where archived_at is null").fetchone()[0]
+    print(json.dumps({"ok": True, "root": str(root), "mode": "db_first", "imported": added, "total": total, "rendered": str(rendered)}, ensure_ascii=False))
+    return 0
+
+
+def cmd_list(args, root: Path) -> int:
+    with open_db(root) as conn:
+        if args.status == "all":
+            rows = conn.execute("select id, status, priority, lane, title from tasks where archived_at is null order by status, id").fetchall()
+        else:
+            rows = conn.execute("select id, status, priority, lane, title from tasks where archived_at is null and status = ? order by id", (args.status,)).fetchall()
+        if args.json:
+            print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
+            return 0
+        for r in rows:
+            print(f"{r['id']}  [{r['status']:11s}]  ({r['lane']})  {r['title'][:90]}")
+        print(f"Total: {len(rows)}")
+    return 0
+
+
+def cmd_add(args, root: Path) -> int:
+    if args.status not in VALID_STATUSES:
+        print(f"invalid status: {args.status}", file=sys.stderr)
+        return 2
+    ts = now_iso()
+    with open_db(root) as conn:
+        tid = next_id(conn)
+        with conn:
+            conn.execute(
+                "insert into tasks (id, title, status, priority, lane, created_at, updated_at, closed_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tid, args.title.strip(), args.status, args.priority, args.lane, ts, ts, ts if args.status in ("done", "dropped") else None),
+            )
+            conn.execute(
+                "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, 'add', null, ?, ?, ?, ?)",
+                (tid, args.status, args.by, args.why, ts),
+            )
+            if args.status == "in_progress":
+                set_holder(conn, tid, args.by, ts, note="")
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": tid, "status": args.status}, ensure_ascii=False))
+    return 0
+
+
+def cmd_claim(args, root: Path) -> int:
+    ts = now_iso()
+    with open_db(root) as conn:
+        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
+        if not row:
+            print(f"task not found: {args.id}", file=sys.stderr)
+            return 1
+        c = claim_of(conn, args.id)
+        took_from = None
+        if c and not same_agent(c["holder"], args.by):
+            if not c["stale"] and not args.force:
+                c["limit"] = stale_hours(conn)
+                return refuse_held(c, args.id, args.by)
+            took_from = c
+        note = last_note(conn, args.id)
+        with conn:
+            conn.execute("update tasks set status = 'in_progress', updated_at = ?, closed_at = null where id = ?", (ts, args.id))
+            if took_from:
+                why = (f"took over from {took_from['holder']} "
+                       f"({'forced: ' + args.why if args.force and not took_from['stale'] else 'no sign of life for ' + str(took_from['age_hours']) + 'h'})"
+                       f"; their last note: {took_from['note'] or note or '(none)'}")
+                log_event(conn, args.id, "take", row["status"], "in_progress", args.by, why, ts)
+                set_holder(conn, args.id, args.by, ts, note="")
+            else:
+                set_holder(conn, args.id, args.by, ts, keep_claimed_at=bool(c))
+            log_event(conn, args.id, "claim", row["status"], "in_progress", args.by, args.why, ts)
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    out = {"ok": True, "id": args.id, "status": "in_progress", "by": args.by}
+    if took_from:
+        out["took_from"] = took_from["holder"]
+    if note:
+        out["last_note"] = note
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def _held_by_caller(conn, args, verb: str):
+    """For release/handoff/touch: the caller must hold the task, unless the claim is stale or --force."""
+    row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
+    if not row:
+        print(f"task not found: {args.id}", file=sys.stderr)
+        return None, None, 1
+    c = claim_of(conn, args.id)
+    if not c:
+        print(f"refused: nobody holds {args.id}; there is nothing to {verb} (claim it first)", file=sys.stderr)
+        return row, None, 2
+    if not same_agent(c["holder"], args.by) and not c["stale"] and not getattr(args, "force", False):
+        c["limit"] = stale_hours(conn)
+        return row, c, refuse_held(c, args.id, args.by)
+    return row, c, 0
+
+
+def cmd_touch(args, root: Path) -> int:
+    ts = now_iso()
+    with open_db(root) as conn:
+        row, c, err = _held_by_caller(conn, args, "touch")
+        if err:
+            return err
+        if not same_agent(c["holder"], args.by):
+            print(f"refused: {args.id} is held by {c['holder']}; claim it to take it over", file=sys.stderr)
+            return 2
+        note = build_note(args)
+        with conn:
+            set_holder(conn, args.id, c["holder"], ts, note=note or None, keep_claimed_at=True)
+            if note:
+                log_event(conn, args.id, "note", row["status"], row["status"], args.by, note, ts)
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": args.id, "holder": c["holder"], "seen_at": ts}, ensure_ascii=False))
+    return 0
+
+
+def cmd_release(args, root: Path) -> int:
+    ts = now_iso()
+    with open_db(root) as conn:
+        row, c, err = _held_by_caller(conn, args, "release")
+        if err:
+            return err
+        note = build_note(args)
+        to = args.to
+        with conn:
+            conn.execute("update tasks set status = ?, updated_at = ? where id = ?", (to, ts, args.id))
+            conn.execute("delete from claims where task_id = ?", (args.id,))
+            log_event(conn, args.id, "release", row["status"], to, args.by,
+                      f"released by {args.by} (held by {c['holder']}): {note}", ts)
+            conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
+                         (args.id, f"[{args.by} released -> {to}] {note}", ts))
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": args.id, "status": to, "released_by": args.by, "note": note}, ensure_ascii=False))
+    return 0
+
+
+def cmd_handoff(args, root: Path) -> int:
+    ts = now_iso()
+    with open_db(root) as conn:
+        row, c, err = _held_by_caller(conn, args, "hand over")
+        if err:
+            return err
+        note = build_note(args)
+        with conn:
+            conn.execute("update tasks set status = 'in_progress', updated_at = ?, closed_at = null where id = ?", (ts, args.id))
+            set_holder(conn, args.id, args.to, ts, note=note)
+            log_event(conn, args.id, "handoff", row["status"], "in_progress", args.by,
+                      f"handed from {c['holder']} to {args.to}: {note}", ts)
+            conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
+                         (args.id, f"[{args.by} handed to {args.to}] {note}", ts))
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": args.id, "from": c["holder"], "to": args.to, "note": note}, ensure_ascii=False))
+    return 0
+
+
+def cmd_holders(args, root: Path) -> int:
+    with open_db(root) as conn:
+        limit = stale_hours(conn)
+        out = []
+        for r in conn.execute("select c.task_id, t.title, t.status from claims c join tasks t on t.id = c.task_id order by c.task_id"):
+            c = claim_of(conn, r["task_id"])
+            if args.agent and not same_agent(c["holder"], args.agent):
+                continue
+            if args.stale and not c["stale"]:
+                continue
+            out.append({"id": r["task_id"], "title": r["title"], "status": r["status"], "holder": c["holder"],
+                        "claimed_at": c["claimed_at"], "seen_at": c["seen_at"], "age_hours": c["age_hours"],
+                        "stale": c["stale"], "note": c["note"] or last_note(conn, r["task_id"])})
+    if args.json:
+        print(json.dumps({"stale_after_hours": limit, "holders": out}, ensure_ascii=False, indent=2))
+        return 0
+    for h in out:
+        flag = "STALE, free to take" if h["stale"] else f"seen {h['age_hours']:g}h ago"
+        print(f"{h['id']}  {h['holder']:<14s} {flag:<22s} {h['title'][:70]}")
+        if h["note"]:
+            print(f"        note: {h['note'][:200]}")
+    print(f"Held: {len(out)} (a claim with no sign of life for {limit:g}h can be taken)")
+    return 0
+
+
+def cmd_show(args, root: Path) -> int:
+    with open_db(root) as conn:
+        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
+        if not row:
+            print(f"task not found: {args.id}", file=sys.stderr)
+            return 1
+        c = claim_of(conn, args.id)
+        events = [dict(e) for e in conn.execute(
+            "select action, old_status, new_status, agent, reason, at from plan_events where task_id = ? order by id desc limit ?",
+            (args.id, args.events))]
+    print(json.dumps({"task": dict(row), "holder": c, "last_note": (c or {}).get("note") or "", "events": events},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_status(args, root: Path) -> int:
+    new_st = args.new_status
+    if new_st not in VALID_STATUSES:
+        print(f"invalid status: {new_st}", file=sys.stderr)
+        return 2
+    ts = now_iso()
+    with open_db(root) as conn:
+        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
+        if not row:
+            print(f"task not found: {args.id}", file=sys.stderr)
+            return 1
+        closed = ts if new_st in ("done", "dropped") else None
+        c = claim_of(conn, args.id)
+        if c and not same_agent(c["holder"], args.by) and not c["stale"] and new_st in ("in_progress", "open"):
+            c["limit"] = stale_hours(conn)
+            return refuse_held(c, args.id, args.by)
+        if c and not same_agent(c["holder"], args.by) and new_st not in ("in_progress", "open"):
+            print(f"note: {args.id} was held by {c['holder']}; {args.by} set it {new_st}", file=sys.stderr)
+        with conn:
+            conn.execute("update tasks set status = ?, updated_at = ?, closed_at = ? where id = ?", (new_st, ts, closed, args.id))
+            if new_st == "in_progress":
+                if c and same_agent(c["holder"], args.by):
+                    set_holder(conn, args.id, c["holder"], ts, keep_claimed_at=True)
+                else:
+                    set_holder(conn, args.id, args.by, ts, note="")
+            elif new_st in ("done", "dropped", "open"):
+                conn.execute("delete from claims where task_id = ?", (args.id,))
+            elif c and same_agent(c["holder"], args.by):
+                set_holder(conn, args.id, c["holder"], ts, keep_claimed_at=True)
+            conn.execute(
+                "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, 'status', ?, ?, ?, ?, ?)",
+                (args.id, row["status"], new_st, args.by, args.why, ts),
+            )
+            if args.why:
+                conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)", (args.id, f"[{args.by} -> {new_st}] {args.why}", ts))
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": args.id, "old": row["status"], "status": new_st}, ensure_ascii=False))
+    return 0
+
+
+def cmd_stale_hours(args, root: Path) -> int:
+    if args.hours <= 0:
+        print("hours must be > 0", file=sys.stderr)
+        return 2
+    with open_db(root) as conn:
+        with conn:
+            conn.execute("insert into plan_meta (key, value) values ('claim_stale_hours', ?) "
+                         "on conflict(key) do update set value = excluded.value", (str(args.hours),))
+    print(json.dumps({"ok": True, "claim_stale_hours": args.hours}))
+    return 0
+
+
+def cmd_render(args, root: Path) -> int:
+    with open_db(root) as conn:
+        path = render_markdown(conn, root)
+    print(json.dumps({"ok": True, "rendered": str(path)}, ensure_ascii=False))
+    return 0
+
+
+def cmd_import(args, root: Path) -> int:
+    src = Path(args.file) if args.file else (root / "MASTER_PLAN.md")
+    if not src.exists():
+        print(f"file not found: {src}", file=sys.stderr)
+        return 1
+    with open_db(root) as conn:
+        added = import_markdown(conn, src, agent=args.by)
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "imported": added}, ensure_ascii=False))
+    return 0
+
+
+def cmd_hook_check(args, root: Path) -> int:
+    """Pre-commit guard for DB-first projects: blocks staging MASTER_PLAN.md and warns if no task is active/recent."""
+    db_file = root / ".watchpost" / "db.sqlite"
+    if not db_file.exists():
+        return 0
+    with open_db(root) as conn:
+        if not is_db_first(conn):
+            return 0
+        staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], text=True).splitlines()
+        if "MASTER_PLAN.md" in staged:
+            print("plan-db guard: MASTER_PLAN.md is auto-generated from .watchpost/db.sqlite and stays outside git. Unstage it and use `plan-db`.", file=sys.stderr)
+            return 1
+        active = conn.execute("select count(*) from tasks where status = 'in_progress' and archived_at is null").fetchone()[0]
+        recent = conn.execute("select count(*) from plan_events where at >= datetime('now', '-2 hours')").fetchone()[0]
+        if active == 0 and recent == 0:
+            print("plan-db reminder: no task is in_progress or updated in the last 2h. Update the project DB with `plan-db claim/done`.", file=sys.stderr)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="plan-db", description="Standalone per-project task DB CLI (single source of truth)")
+    ap.add_argument("--cwd", help="Project directory (defaults to current directory, auto-resolves main repo root from worktrees)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="Enable DB-first mode for this project and import MASTER_PLAN.md")
+    p.add_argument("--from", dest="from_file", default="MASTER_PLAN.md")
+    p.add_argument("--by", default="plan-db")
+    p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("list", help="List tasks")
+    p.add_argument("--status", default="open", choices=(*VALID_STATUSES, "all"))
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("add", help="Add a task")
+    p.add_argument("title")
+    p.add_argument("--lane", default="general")
+    p.add_argument("--priority", default="normal", choices=("high", "normal", "low"))
+    p.add_argument("--status", default="open", choices=VALID_STATUSES)
+    p.add_argument("--by", required=True)
+    p.add_argument("--why", default="added")
+    p.set_defaults(fn=cmd_add)
+
+    p = sub.add_parser("claim", help="Claim a task (sets in_progress; refuses if another agent holds it, unless that claim is stale)")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--why", default="started")
+    p.add_argument("--force", action="store_true", help="take it from a live holder; only on Noam's word, say so in --why")
+    p.set_defaults(fn=cmd_claim)
+
+    def note_args(p, required):
+        p.add_argument("--note", required=required, help="the state of the work: what is done, what is not")
+        p.add_argument("--branch")
+        p.add_argument("--pr")
+        p.add_argument("--next", help="the next step")
+
+    p = sub.add_parser("touch", help="Sign of life from the holder (keeps the claim from going stale); optional note")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    note_args(p, False)
+    p.set_defaults(fn=cmd_touch)
+
+    p = sub.add_parser("release", help="Give a task back (default: open) with a note on the state of the work")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--to", default="open", choices=("open", "blocked"))
+    p.add_argument("--force", action="store_true")
+    note_args(p, True)
+    p.set_defaults(fn=cmd_release)
+
+    p = sub.add_parser("handoff", help="Hand a task you hold to another agent, with a note on the state of the work")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--to", required=True)
+    p.add_argument("--force", action="store_true")
+    note_args(p, True)
+    p.set_defaults(fn=cmd_handoff)
+
+    p = sub.add_parser("holders", help="Who holds what, how long since each sign of life, and which claims are stale")
+    p.add_argument("--agent")
+    p.add_argument("--stale", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_holders)
+
+    p = sub.add_parser("show", help="One task: holder, last note, recent events (JSON)")
+    p.add_argument("id")
+    p.add_argument("--events", type=int, default=10)
+    p.set_defaults(fn=cmd_show)
+
+    p = sub.add_parser("stale-hours", help="Set after how many hours without a sign of life a claim can be taken")
+    p.add_argument("hours", type=float)
+    p.set_defaults(fn=cmd_stale_hours)
+
+    p = sub.add_parser("status", help="Change a task's status")
+    p.add_argument("id")
+    p.add_argument("new_status", choices=VALID_STATUSES)
+    p.add_argument("--by", required=True)
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("done", help="Mark a task done")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=lambda a, r: cmd_status(argparse.Namespace(id=a.id, new_status="done", by=a.by, why=a.why), r))
+
+    p = sub.add_parser("render", help="Re-render MASTER_PLAN.md from the DB")
+    p.set_defaults(fn=cmd_render)
+
+    p = sub.add_parser("import", help="Import new tasks from a markdown file without overwriting DB statuses")
+    p.add_argument("file", nargs="?")
+    p.add_argument("--by", default="plan-db")
+    p.set_defaults(fn=cmd_import)
+
+    p = sub.add_parser("hook-check", help="Git pre-commit guard for DB-first projects")
+    p.set_defaults(fn=cmd_hook_check)
+
+    args = ap.parse_args()
+    root = resolve_root(args.cwd)
+    return args.fn(args, root)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

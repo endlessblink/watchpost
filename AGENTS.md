@@ -79,3 +79,9 @@ Do not reset, clean, or broadly rewrite the worktree.
   machine's heavy lock (`~/.local/share/watchpost-factory/heavy.lock`); the release script does this for you.
 - Register the task in Watchpost (warn-only): POST `$WATCHPOST_FACTORY_URL/api/factory/inbox` with
   `{"project":"watchpost","words":"<his words>","doing":"self"}`; if it fails, carry on and say so once.
+
+## Taking and handing over tasks (Noam 13.12.2026)
+
+Every agent (Claude threads, Dot, others) takes, hands over and gives back tasks only through `plan-db` claim /
+touch / handoff / release, with a note on the state of the work; a hold silent past the limit can be taken.
+See `docs/agent-handoff.md`.
