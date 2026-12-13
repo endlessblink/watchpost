@@ -15,10 +15,12 @@ const ledger = require('../../modules/factory/ledger.js');
 // hub as "seen" work, and what is live must be accounted for by a task or a release. Read-only toward the repo.
 let root, repo, store;
 const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
-const commit = (msg, file = 'a.txt') => {
+// `at` pins the commit (and its HEAD reflog entry) to a fixed time, so time-based checks never race the clock.
+const commit = (msg, file = 'a.txt', at) => {
     fs.appendFileSync(path.join(repo, file), `${msg}\n`);
     git('add', '-A');
-    execFileSync('git', ['-c', 'user.name=Dot', '-c', 'user.email=d@d', 'commit', '-qm', msg], { cwd: repo });
+    const env = at ? { ...process.env, GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at } : process.env;
+    execFileSync('git', ['-c', 'user.name=Dot', '-c', 'user.email=d@d', 'commit', '-qm', msg], { cwd: repo, env });
     return git('rev-parse', 'HEAD');
 };
 const realState = () => [git('for-each-ref'), git('status', '--porcelain'), git('rev-parse', 'HEAD')].join('\n');
@@ -157,13 +159,11 @@ describe('live watchdog', () => {
     });
 
     it('a checkout service runs the commit its folder held when the service last started', () => {
-        const a = commit('running');
-        const later = new Date(Date.now() + 2000).toISOString();
-        execFileSync('sleep', ['1.1']);
-        const b = commit('saved after the restart');
+        const a = commit('running', 'a.txt', '2026-12-09T10:00:00+02:00');
+        const b = commit('saved after the restart', 'a.txt', '2026-12-09T10:00:05+02:00');
         const p = { repo, live: { checkout: true, service: 'demo.service' } };
-        expect(watch.liveSha(p, { startedAt: () => new Date(Date.now() - 1050).toISOString() }).sha).toBe(a);
-        expect(watch.liveSha(p, { startedAt: () => later }).sha).toBe(b);
+        expect(watch.liveSha(p, { startedAt: () => '2026-12-09T08:00:02.000Z' }).sha).toBe(a);   // started between the two
+        expect(watch.liveSha(p, { startedAt: () => '2026-12-09T08:00:07.000Z' }).sha).toBe(b);   // restarted after b
         expect(watch.liveSha(p, { startedAt: () => null }).sha).toBe(b);
     });
 
