@@ -39,6 +39,8 @@ const SHAPES = {
   'ARTH-132': '## Lane\n\n### ARTH-132 — Profile facts editor on /me/profile (PLANNED)\n`profile_facts` can only be written by the extension.\n- **Done when:** user can edit facts.\n\n### ARTH-133 — CV handling (PLANNED)\nNext task.\n',
   // Level-4 header, fields joined on one line with " | ".
   'T-074': '## Power-on\n\n#### T-074 — Strictly sequential reveal (one element at a time)\n- **Type:** FEATURE | **Priority:** P1 | **Status:** IN PROGRESS | **Lane:** power-on\n- **Open:** confirm pacing.\n\n#### T-075 — Next\n- **Type:** FEATURE | **Priority:** P1 | **Status:** TODO | **Lane:** power-on\n',
+  // A later two-column "ID | Update" log row whose free text starts with an old status word (brainiac).
+  'BRN-001': '| ID | Task | P | Size | Status | Deps |\n|---|---|---|---|---|---|\n| BRN-001 | Nightly read-only sweep script | P0 | M | REVIEW | - |\n\n### BRN-001: Nightly read-only sweep (REVIEW)\nText.\n\n## 2026-10-02 — Status updates\n\n| ID | Update |\n|----|--------|\n| BRN-001 | REVIEW — **implemented, awaiting install/approval.** Not installed. |\n',
 };
 
 describe('BUG-1718: a task can be closed from the board in every plan shape the board reads', () => {

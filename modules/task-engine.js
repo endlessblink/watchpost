@@ -297,7 +297,8 @@ function parseMarkdown(mdContent) {
       } else if (cells.length >= 2) {
         // Format C: ID | Title (no status/priority)
         title = clean(cells[1]);
-        status = parseStatus(null, title, null) || status;
+        // BUG-1718: free text has no status cell, so a struck-through id is the only explicit mark and wins.
+        if (!isStrikethrough) status = parseStatus(null, title, null) || status;
       }
 
       // Strip leading emoji status markers from title
