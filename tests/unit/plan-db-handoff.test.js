@@ -150,4 +150,46 @@ c.commit()`;
             expect(c.stderr).toContain('held by Dot');
         } finally { fs.rmSync(old, { recursive: true, force: true }); }
     });
+    it('a stale hold taken through a plain status is logged as a take and keeps the old note', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        ok(['touch', 'T-001', '--by', 'dot', '--note', 'branch dot/x pushed']);
+        ok(['status', 'T-001', 'in_progress', '--by', 'claude', '--why', 'go'], { PLAN_DB_STALE_HOURS: '0' });
+        const take = ok(['show', 'T-001']).json.events.find(e => e.action === 'take');
+        expect(take.reason).toContain('dot');
+        expect(take.reason).toContain('branch dot/x pushed');
+    });
+
+    it('a note left with touch reaches the next agent after the holder gives the task back', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        ok(['touch', 'T-001', '--by', 'dot', '--note', 'half done']);
+        ok(['status', 'T-001', 'open', '--by', 'dot', '--why', 'out of budget']);
+        expect(ok(['claim', 'T-001', '--by', 'claude']).json.last_note).toContain('half done');
+    });
+
+    it('a task closed by another writer straight in the DB is no longer held', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        const db = path.join(root, '.watchpost', 'db.sqlite');
+        expect(spawnSync('python3', ['-c', `import sqlite3;c=sqlite3.connect(${JSON.stringify(db)});c.execute("update tasks set status='done' where id='T-001'");c.commit()`]).status).toBe(0);
+        expect(ok(['holders', '--json']).json.holders).toHaveLength(0);
+        ok(['claim', 'T-001', '--by', 'claude']);
+    });
+
+    it('a time written with a space (another writer) does not break the commands', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        const db = path.join(root, '.watchpost', 'db.sqlite');
+        expect(spawnSync('python3', ['-c', `import sqlite3;c=sqlite3.connect(${JSON.stringify(db)});c.execute("update claims set seen_at='2026-12-13 07:00:00.123'");c.commit()`]).status).toBe(0);
+        expect(ok(['holders', '--json']).json.holders[0].holder).toBe('dot');
+    });
+
+    it('a refusal also prints a JSON line for callers that read the last line', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        const r = run(['status', 'T-001', 'open', '--by', 'watchpost-api', '--why', 'x']);
+        expect(r.code).toBe(2);
+        expect(r.json).toMatchObject({ ok: false, refused: 'held', holder: 'dot' });
+    });
+
+    it('handoff to an empty name is refused', () => {
+        ok(['claim', 'T-001', '--by', 'dot']);
+        expect(run(['handoff', 'T-001', '--by', 'dot', '--to', ' ', '--note', 'n']).code).toBe(2);
+    });
 });

@@ -148,15 +148,22 @@ DEFAULT_STALE_HOURS = 8.0
 
 
 def parse_iso(ts: str) -> datetime:
-    return datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    """Times written here are %Y-%m-%dT%H:%M:%SZ; other writers may use a space or fractions. Unreadable = now."""
+    try:
+        return datetime.strptime(str(ts)[:19].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return datetime.now(timezone.utc)
 
 
 def stale_hours(conn: sqlite3.Connection) -> float:
-    env = os.environ.get("PLAN_DB_STALE_HOURS")
-    if env:
-        return float(env)
-    row = conn.execute("select value from plan_meta where key = 'claim_stale_hours'").fetchone()
-    return float(row["value"]) if row else DEFAULT_STALE_HOURS
+    for raw in (os.environ.get("PLAN_DB_STALE_HOURS"),
+                (conn.execute("select value from plan_meta where key = 'claim_stale_hours'").fetchone() or {"value": None})["value"]):
+        try:
+            if raw not in (None, "") and float(raw) >= 0:
+                return float(raw)
+        except ValueError:
+            pass
+    return DEFAULT_STALE_HOURS
 
 
 def same_agent(a: str | None, b: str | None) -> bool:
@@ -167,6 +174,8 @@ def backfill_claims(conn: sqlite3.Connection) -> None:
     """Once per DB: every task already in progress gets its holder from the last agent that wrote it."""
     if conn.execute("select 1 from plan_meta where key = 'claims_backfilled'").fetchone():
         return
+    if not conn.execute("select 1 from tasks limit 1").fetchone():
+        return  # empty (or not yet imported): tasks claimed from here on get their holder as they are claimed
     ts = now_iso()
     with conn:
         for t in conn.execute("select id, updated_at from tasks where status = 'in_progress' and archived_at is null").fetchall():
@@ -183,7 +192,12 @@ def backfill_claims(conn: sqlite3.Connection) -> None:
 
 
 def claim_of(conn: sqlite3.Connection, tid: str):
-    row = conn.execute("select * from claims where task_id = ?", (tid,)).fetchone()
+    # A hold counts only while the task is in progress and not archived: other writers (the Watchpost server) change
+    # statuses in the same DB without touching claims, and a task they closed must not stay held.
+    row = conn.execute(
+        "select c.* from claims c join tasks t on t.id = c.task_id "
+        "where c.task_id = ? and t.status = 'in_progress' and t.archived_at is null", (tid,)
+    ).fetchone()
     if not row:
         return None
     age_h = (datetime.now(timezone.utc) - parse_iso(row["seen_at"])).total_seconds() / 3600
@@ -198,7 +212,7 @@ def last_note(conn: sqlite3.Connection, tid: str) -> str:
     if c and c["note"]:
         return c["note"]
     row = conn.execute(
-        "select reason from plan_events where task_id = ? and action in ('release','handoff','take') order by id desc limit 1", (tid,)
+        "select reason from plan_events where task_id = ? and action in ('release','handoff','take','note') order by id desc limit 1", (tid,)
     ).fetchone()
     return row["reason"] if row else ""
 
@@ -232,10 +246,11 @@ def log_event(conn, tid, action, old, new, agent, reason, ts):
 
 
 def refuse_held(c: dict, tid: str, by: str) -> int:
+    print(json.dumps({"ok": False, "id": tid, "refused": "held", "holder": c["holder"], "age_hours": c["age_hours"]}, ensure_ascii=False))
     print(
         f"refused: {tid} is held by {c['holder']} (last sign of life {c['age_hours']}h ago; it can be taken after "
-        f"{c.get('limit', DEFAULT_STALE_HOURS):g}h without one). Ask {c['holder']} to hand it over "
-        f"(plan-db handoff {tid} --by {c['holder']} --to {by} --note ...), or pick another task.",
+        f"{c.get('limit', DEFAULT_STALE_HOURS):g}h without one). Ask {c['holder']} to hand it to you "
+        f"(they run: plan-db handoff {tid} --to {by} --note ...), or pick another task.",
         file=sys.stderr,
     )
     return 2
@@ -263,6 +278,8 @@ def render_markdown(conn: sqlite3.Connection, root: Path) -> Path:
     holders = {}
     for r in conn.execute("select task_id from claims"):
         c = claim_of(conn, r["task_id"])
+        if not c:
+            continue
         holders[r["task_id"]] = f"{c['holder']} ({'stale ' if c['stale'] else ''}{c['age_hours']:g}h)"
 
     by_status = {s: [r for r in rows if r["status"] == s] for s in VALID_STATUSES}
@@ -535,8 +552,9 @@ def cmd_release(args, root: Path) -> int:
         with conn:
             conn.execute("update tasks set status = ?, updated_at = ? where id = ?", (to, ts, args.id))
             conn.execute("delete from claims where task_id = ?", (args.id,))
+            prev = f" (their last note: {c['note']})" if c["note"] and not same_agent(c["holder"], args.by) else ""
             log_event(conn, args.id, "release", row["status"], to, args.by,
-                      f"released by {args.by} (held by {c['holder']}): {note}", ts)
+                      f"released by {args.by} (held by {c['holder']}): {note}{prev}", ts)
             conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
                          (args.id, f"[{args.by} released -> {to}] {note}", ts))
         if is_db_first(conn):
@@ -552,11 +570,15 @@ def cmd_handoff(args, root: Path) -> int:
         if err:
             return err
         note = build_note(args)
+        if not args.to.strip():
+            print("refused: --to must name an agent", file=sys.stderr)
+            return 2
+        prev = f" (their last note: {c['note']})" if c["note"] and not same_agent(c["holder"], args.by) else ""
         with conn:
             conn.execute("update tasks set status = 'in_progress', updated_at = ?, closed_at = null where id = ?", (ts, args.id))
-            set_holder(conn, args.id, args.to, ts, note=note)
+            set_holder(conn, args.id, args.to.strip(), ts, note=note + prev)
             log_event(conn, args.id, "handoff", row["status"], "in_progress", args.by,
-                      f"handed from {c['holder']} to {args.to}: {note}", ts)
+                      f"handed from {c['holder']} to {args.to.strip()}: {note}{prev}", ts)
             conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
                          (args.id, f"[{args.by} handed to {args.to}] {note}", ts))
         if is_db_first(conn):
@@ -569,7 +591,8 @@ def cmd_holders(args, root: Path) -> int:
     with open_db(root) as conn:
         limit = stale_hours(conn)
         out = []
-        for r in conn.execute("select c.task_id, t.title, t.status from claims c join tasks t on t.id = c.task_id order by c.task_id"):
+        for r in conn.execute("select c.task_id, t.title, t.status from claims c join tasks t on t.id = c.task_id "
+                              "where t.status = 'in_progress' and t.archived_at is null order by c.task_id"):
             c = claim_of(conn, r["task_id"])
             if args.agent and not same_agent(c["holder"], args.agent):
                 continue
@@ -629,6 +652,10 @@ def cmd_status(args, root: Path) -> int:
                 if c and same_agent(c["holder"], args.by):
                     set_holder(conn, args.id, c["holder"], ts, keep_claimed_at=True)
                 else:
+                    if c:  # a stale hold taken through status: logged like a claim's take, with the old note
+                        log_event(conn, args.id, "take", row["status"], "in_progress", args.by,
+                                  f"took over from {c['holder']} (no sign of life for {c['age_hours']}h); "
+                                  f"their last note: {c['note'] or last_note(conn, args.id) or '(none)'}", ts)
                     set_holder(conn, args.id, args.by, ts, note="")
             elif new_st in ("done", "dropped", "open"):
                 conn.execute("delete from claims where task_id = ?", (args.id,))
