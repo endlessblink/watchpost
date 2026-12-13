@@ -13,7 +13,10 @@ function project(lines) {
     fs.writeFileSync(path.join(dir, 'scripts', 'release.sh'), ['#!/bin/bash', 'PY=python3', ...lines, 'echo released'].join('\n') + '\n');
     return dir;
 }
-const run = (dir, ...args) => spawnSync('bash', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { FACTORY_LOAD: '0', ...process.env, FACTORY_PY: 'python3' } });
+// The script reads FACTORY_CHANGED and FACTORY_ONLY; a shadow replay of this repo sets them for its own run (12.12.2026: this
+// file failed under the shadow and Watchpost was held three times). Each run here gets only what it names.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'FACTORY_CHANGED' && k !== 'FACTORY_ONLY'));
+const run = (dir, ...args) => spawnSync('bash', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { FACTORY_LOAD: '0', ...baseEnv, FACTORY_PY: 'python3' } });
 
 describe('the project release check list, run by the factory', () => {
     it('runs every check line, skips only the release-moment ones that name the live install, and passes', () => {
@@ -69,7 +72,7 @@ describe('the project release check list, run by the factory', () => {
         const dir = project([busy]);
         const other = project([real]);
         try {
-            const r = spawnSync('bash', [SCRIPT, '--repeat', 'ring=1'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_BUSY_POLL_SECONDS: '0.2' } });
+            const r = spawnSync('bash', [SCRIPT, '--repeat', 'ring=1'], { cwd: dir, encoding: 'utf8', env: { ...baseEnv, FACTORY_PY: 'python3', FACTORY_BUSY_POLL_SECONDS: '0.2' } });
             expect(r.status, r.stdout).toBe(0);
             const r2 = run(other, '--jobs', '1');
             expect(r2.status).not.toBe(0);
@@ -100,7 +103,7 @@ describe('the project release check list, run by the factory', () => {
         const go = (files, extra = {}) => {
             fs.writeFileSync(changed, files.join('\n') + '\n'); fs.rmSync(path.join(dir, 'ran'), { force: true });
             const r = spawnSync('bash', [SCRIPT, '--narrow', '_check\\.sh', '--when', 'web/* desk/parts/*/web/*'], { cwd: dir, encoding: 'utf8',
-                env: { ...process.env, FACTORY_LOAD: '0', FACTORY_PY: 'python3', FACTORY_CHANGED: changed, ...extra } });
+                env: { ...baseEnv, FACTORY_LOAD: '0', FACTORY_PY: 'python3', FACTORY_CHANGED: changed, ...extra } });
             expect(r.status, r.stdout).toBe(0);
             return [fs.readFileSync(path.join(dir, 'ran'), 'utf8').trim().split('\n').sort(), r.stdout];
         };
@@ -113,17 +116,17 @@ describe('the project release check list, run by the factory', () => {
             expect(go(['desk/sheet.md'], { FACTORY_ONLY: 'gate,picks' })[0]).toEqual(['gate', 'picks']);
             // Without the change's files (the release itself), every check runs.
             fs.rmSync(path.join(dir, 'ran'), { force: true });
-            expect(spawnSync('bash', [SCRIPT, '--narrow', '_check\\.sh', '--when', 'web/*'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_LOAD: '0', FACTORY_PY: 'python3' } }).status).toBe(0);
+            expect(spawnSync('bash', [SCRIPT, '--narrow', '_check\\.sh', '--when', 'web/*'], { cwd: dir, encoding: 'utf8', env: { ...baseEnv, FACTORY_LOAD: '0', FACTORY_PY: 'python3' } }).status).toBe(0);
             expect(fs.readFileSync(path.join(dir, 'ran'), 'utf8').trim().split('\n').sort()).toEqual(['gate', 'picks', 'unit', 'zones']);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
     it('a busy machine runs at most 2 checks at once (9.12.2026)', () => {
         const dir = project(['check one bash -c "echo 1 >> ran"', 'check two bash -c "echo 2 >> ran"', 'check three bash -c "echo 3 >> ran"']);
         try {
-            const busy = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_LOAD: '999' } });
+            const busy = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...baseEnv, FACTORY_PY: 'python3', FACTORY_LOAD: '999' } });
             expect(busy.status).toBe(0);
             expect(busy.stdout).toMatch(/2 checks at a time instead of 4/);
-            const calm = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FACTORY_PY: 'python3', FACTORY_LOAD: '0' } });
+            const calm = spawnSync('bash', [SCRIPT, '--jobs', '4'], { cwd: dir, encoding: 'utf8', env: { ...baseEnv, FACTORY_PY: 'python3', FACTORY_LOAD: '0' } });
             expect(calm.stdout).not.toMatch(/at a time/);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
