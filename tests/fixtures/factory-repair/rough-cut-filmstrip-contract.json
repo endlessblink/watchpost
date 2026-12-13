@@ -1,0 +1,11 @@
+{
+  "schema": "factory-probe-contract-1",
+  "before": {
+    "exit": 7,
+    "stdout": "PASS normal filmstrip 516x48\nFAIL short-filmstrip-missing\n"
+  },
+  "after": {
+    "exit": 0,
+    "stdout": "PASS normal filmstrip 516x48\nPASS short filmstrip 516x48\n"
+  }
+}

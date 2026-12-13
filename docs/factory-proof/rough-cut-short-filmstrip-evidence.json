@@ -1,0 +1,25 @@
+{
+  "status": "verified-for-human-review",
+  "policy": "manual-outside-watchpost",
+  "canAdvanceDestination": false,
+  "destination": "refs/heads/master",
+  "base": "91c6cfb667039420d38c5e9ab06a292227515409",
+  "responseSha256": "2e8fde2496254a4e1ca1b3808c3467866c97e3f7662cb0a616060800c6ff1366",
+  "probeSha256": "74833605fcb5488b0f037fa12a72acfcc3ed61a83493550e2c28cadc68e610cb",
+  "patchSha256": "9ee9cc20cf905b724d2d5652029e3b7d7ddcbc48ea2dffa7f373e18819109147",
+  "structuralChecks": {
+    "whitespace": "passed"
+  },
+  "beforeExit": 7,
+  "afterExit": 0,
+  "before": {
+    "exit": 7,
+    "stdout": "PASS normal filmstrip 516x48\nFAIL short-filmstrip-missing\n"
+  },
+  "after": {
+    "exit": 0,
+    "stdout": "PASS normal filmstrip 516x48\nPASS short filmstrip 516x48\n"
+  },
+  "probeContractSha256": "2d4e8c22a29a1aa4eaf26219cab3c1d27be29dee4333f972783f11833bb26277",
+  "changedLines": 10
+}

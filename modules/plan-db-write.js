@@ -1,0 +1,71 @@
+'use strict';
+// Writes for database-mode projects (`plan-db init`): their tasks live in <root>/.watchpost/db.sqlite and
+// MASTER_PLAN.md is only a rendering of it, so the markdown write path would be silently lost.
+// plan-db stays the only writer (locking, event log, re-render); this module only calls it and reads.
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFileSync } = require('child_process');
+const Database = require('better-sqlite3');
+
+const TO_DB = { todo: 'open', 'in-progress': 'in_progress', review: 'in_progress', paused: 'blocked', blocked: 'blocked', done: 'done' };
+const TO_BOARD = { open: 'todo', in_progress: 'in-progress', blocked: 'paused', done: 'done', dropped: 'done' };
+const TO_PRIORITY = { high: 'high', p0: 'high', p1: 'high', medium: 'normal', normal: 'normal', p2: 'normal', low: 'low', p3: 'low' };
+const KEY_PREFIX = 'key:';
+
+function dbPath(root) { return path.join(root, '.watchpost', 'db.sqlite'); }
+
+function readOnly(root, fn) {
+    const file = dbPath(root);
+    if (!fs.existsSync(file)) return null;
+    const db = new Database(file, { readonly: true, fileMustExist: true });
+    try { return fn(db); } finally { db.close(); }
+}
+
+function isDbFirst(root) {
+    try {
+        return !!readOnly(root, db => {
+            const row = db.prepare("select value from plan_meta where key = 'mode'").get();
+            return row && row.value === 'db_first';
+        });
+    } catch { return false; }
+}
+
+function findByKey(root, key) {
+    return readOnly(root, db => {
+        const row = db.prepare(
+            "select t.id, t.title, t.status from plan_events e join tasks t on t.id = e.task_id " +
+            "where e.action = 'add' and (e.reason = ? or e.reason like ?) order by e.id limit 1"
+        ).get(KEY_PREFIX + key, KEY_PREFIX + key + ' %');
+        return row ? { id: row.id, title: row.title, status: TO_BOARD[row.status] || row.status } : null;
+    });
+}
+
+function planDb(root, args, env = process.env) {
+    const bin = env.PLAN_DB_PATH || path.join(os.homedir(), '.local', 'bin', 'plan-db');
+    const out = execFileSync('python3', [bin, '--cwd', root, ...args], { encoding: 'utf8', timeout: 15000 });
+    const last = out.trim().split('\n').pop();
+    return JSON.parse(last);
+}
+
+function add(root, { title, key, lane, priority, why }, env) {
+    if (key) {
+        const found = findByKey(root, key);
+        if (found) return { ...found, existed: true };
+    }
+    const reason = (key ? `${KEY_PREFIX}${key} ` : '') + (why || 'added via Watchpost API');
+    const r = planDb(root, ['add', title, '--lane', lane || 'general',
+        '--priority', TO_PRIORITY[String(priority || '').toLowerCase()] || 'normal',
+        '--by', 'watchpost-api', '--why', reason.trim()], env);
+    return { id: r.id, title, status: TO_BOARD[r.status] || 'todo', existed: false };
+}
+
+function setStatus(root, id, boardStatus, why, env) {
+    const to = TO_DB[boardStatus];
+    if (!to) throw new Error(`unknown status ${boardStatus}`);
+    const r = planDb(root, ['status', id, to, '--by', 'watchpost-api', '--why', why || `status ${boardStatus} via Watchpost API`], env);
+    return { id: r.id, status: TO_BOARD[r.status] || boardStatus };
+}
+
+module.exports = { isDbFirst, findByKey, add, setStatus, TO_DB, TO_BOARD };

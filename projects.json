@@ -14,8 +14,8 @@
     },
     {
       "name": "claude-and-conquer",
-      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/claude-and-conquer",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/claude-and-conquer/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/eat-train-repeat",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/eat-train-repeat/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-03-07"
@@ -26,7 +26,8 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/newsletter-maker/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-03-07"
+      "addedAt": "2026-03-07",
+      "archived": true
     },
     {
       "name": "action!",
@@ -102,7 +103,8 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/design-ai-bot/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true
     },
     {
       "name": "magic-canvas",
@@ -110,7 +112,8 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/magic-canvas/docs/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true
     },
     {
       "name": "paper-bot",
@@ -169,7 +172,11 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/Uatu/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:32:28Z",
+      "archiveReason": "Owner-requested archive of inactive local checkout.",
+      "archivePath": "/media/endlessblink/data/my-projects/ai-development/.local-archives/devops/Uatu"
     },
     {
       "name": "port-house",
@@ -177,7 +184,11 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/port-house/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:32:28Z",
+      "archiveReason": "Owner-requested archive of inactive local checkout.",
+      "archivePath": "/media/endlessblink/data/my-projects/ai-development/.local-archives/devops/port-house"
     },
     {
       "name": "watchpost",
@@ -273,9 +284,9 @@
       "addedAt": "2026-05-15"
     },
     {
-      "name": "worlds-greatest-bot",
-      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/worlds-greatest-bot",
-      "masterPlan": null,
+      "name": "botty",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/botty",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/botty/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-05-15"
@@ -298,7 +309,7 @@
     },
     {
       "name": "claude-usage-monitor",
-      "root": "/media/endlessblink/data/my-projects/ai-development/claude-code-tools/claude-usage-monitor",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/claude-code-tools/claude-usage-monitor",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -306,7 +317,7 @@
     },
     {
       "name": "paperclip",
-      "root": "/media/endlessblink/data/my-projects/ai-development/claude-code-tools/paperclip",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/claude-code-tools/paperclip",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -314,7 +325,7 @@
     },
     {
       "name": "time-to-claude",
-      "root": "/media/endlessblink/data/my-projects/ai-development/claude-code-tools/time-to-claude",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/claude-code-tools/time-to-claude",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -345,7 +356,8 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true
     },
     {
       "name": "bina-meatzevet-management-vault",
@@ -353,7 +365,8 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/freelance/bina-meatzevet-management-vault/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-15"
+      "addedAt": "2026-05-15",
+      "archived": true
     },
     {
       "name": "linkedin-mcp-server",
@@ -1021,11 +1034,14 @@
     },
     {
       "name": "terminal-workspace-tauri",
-      "root": "/media/endlessblink/data/my-projects/ai-development/cc-linux-enhancments/terminal-workspace-tauri",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/cc-linux-enhancments/terminal-workspace-tauri/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/cc-linux-enhancments/archive/terminal-workspace-tauri",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/cc-linux-enhancments/archive/terminal-workspace-tauri/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-05-27"
+      "addedAt": "2026-05-27",
+      "archived": true,
+      "archivedAt": "2026-11-24T20:10:06.181101+00:00",
+      "archiveReason": "Historical Tauri prototype; TermFleet is a separate installation."
     },
     {
       "name": "content-creation/frontend-slides",
@@ -1037,8 +1053,8 @@
     },
     {
       "name": "notion-web-enhancer",
-      "root": "/media/endlessblink/data/my-projects/ai-development/extentions - addons - chrome + zen/notion-web-enhancer",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/extentions - addons - chrome + zen/notion-web-enhancer/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/app-plugins/browser/notion-web-enhancer",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/app-plugins/browser/notion-web-enhancer/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-05-27"
@@ -1134,7 +1150,11 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/hermes-agent/MASTER_PLAN.md",
       "modules": [],
       "source": "manual",
-      "addedAt": "2026-06-15"
+      "addedAt": "2026-06-15",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:09:58Z",
+      "archiveReason": "Owner-requested archive of inactive legacy workspace.",
+      "archivePath": "/media/endlessblink/data/my-projects/ai-development/.local-archives/bots/hermes-agent"
     },
     {
       "name": "token-usage-optimization",
@@ -1176,8 +1196,8 @@
     },
     {
       "name": "bina-meatezvet-bot",
-      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/bina-meatezvet-bot",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/bina-meatezvet-bot/docs/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/whatsapp-group-onboarding-bot",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/whatsapp-group-onboarding-bot/docs/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-06-23"
@@ -1293,7 +1313,7 @@
     },
     {
       "name": "hermes-merge-20260717",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/hermes-merge-20260717",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/hermes/.worktrees/hermes-merge-20260717",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -1515,7 +1535,10 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-08-12"
+      "addedAt": "2026-08-12",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:14:06Z",
+      "archiveReason": "Registry consolidated into Watchpost; legacy path is a compatibility link only."
     },
     {
       "name": "directive-validation-harness",
@@ -1523,7 +1546,11 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-08-16"
+      "addedAt": "2026-08-16",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:40:46Z",
+      "archiveReason": "Owner-requested archive; no active hook or service references found.",
+      "archivePath": "/media/endlessblink/data/my-projects/ai-development/.local-archives/devops/directive-validation-harness"
     },
     {
       "name": "bina-meatzevet-courses-vps-ci",
@@ -1602,7 +1629,11 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-08-20"
+      "addedAt": "2026-08-20",
+      "archived": true,
+      "archivedAt": "2026-11-24T08:40:25Z",
+      "archiveReason": "Preserved disabled backup outside active project list.",
+      "archivePath": "/media/endlessblink/data/my-projects/ai-development/.local-archives/devops/directive-validation-harness.disabled-backup-20260820/directive-validation-harness"
     },
     {
       "name": "agent-ops",
@@ -1713,7 +1744,7 @@
     },
     {
       "name": "Happy",
-      "root": "/media/endlessblink/data/my-projects/ai-development/claude-code-tools/Happy",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/claude-code-tools/Happy",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -1752,7 +1783,8 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/freelance/bina-meatzevet-management-vault/04_סוכנים/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-09-17"
+      "addedAt": "2026-09-17",
+      "archived": true
     },
     {
       "name": "freelance-desk",
@@ -1760,7 +1792,10 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-09-22"
+      "addedAt": "2026-09-22",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Archived inside desk/.archive/freelance-desk (2026-11-30); jobrunner separated into paused standalone project."
     },
     {
       "name": "in-control-kernel",
@@ -1792,7 +1827,10 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/freelance-desk/life-os/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-09-24"
+      "addedAt": "2026-09-24",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Archived inside desk/.archive/freelance-desk (2026-11-30)."
     },
     {
       "name": "freelance-desk/jobrunner",
@@ -1800,7 +1838,10 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-09-24"
+      "addedAt": "2026-09-24",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Separated into paused standalone bots+automation/jobrunner (2026-11-30)."
     },
     {
       "name": "freelance-desk-jobfinder-trial",
@@ -1900,8 +1941,8 @@
     },
     {
       "name": "assembly-line-hardening-wt",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-hardening-wt",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-hardening-wt/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-hardening-wt",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-hardening-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-02",
@@ -1911,8 +1952,8 @@
     },
     {
       "name": "assembly-line-decider-wt",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-decider-wt",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-decider-wt/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-decider-wt",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-decider-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-03",
@@ -1922,8 +1963,8 @@
     },
     {
       "name": "assembly-line-nightly-wt",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-nightly-wt",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-nightly-wt/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-nightly-wt",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-nightly-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-03",
@@ -1933,8 +1974,8 @@
     },
     {
       "name": "assembly-line-lanes-wt",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-lanes-wt",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-lanes-wt/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-lanes-wt",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-lanes-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-03",
@@ -1944,8 +1985,8 @@
     },
     {
       "name": "assembly-line-gaps-wt",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-gaps-wt",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line-gaps-wt/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-gaps-wt",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/assembly-line/.worktrees/assembly-line-gaps-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-03",
@@ -1955,7 +1996,7 @@
     },
     {
       "name": "claude-code/claude-sure-skill",
-      "root": "/media/endlessblink/data/my-projects/ai-development/claude-code/claude-sure-skill",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/claude-code-tools/claude-sure-skill",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -2081,20 +2122,22 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/botson-xevents/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-20"
+      "addedAt": "2026-10-20",
+      "archived": true
     },
     {
       "name": "termfleet-unread",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-unread",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-unread/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-unread",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-unread/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-20"
+      "addedAt": "2026-10-20",
+      "archived": true
     },
     {
       "name": "termfleet-grill-me",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-grill-me",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-grill-me/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-grill-me",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-grill-me/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-20",
@@ -2104,8 +2147,8 @@
     },
     {
       "name": "termfleet-close",
-      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-close",
-      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet-close/MASTER_PLAN.md",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-close",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/termfleet/.worktrees/termfleet-close/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-10-20",
@@ -2127,7 +2170,8 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-21"
+      "addedAt": "2026-10-21",
+      "archived": true
     },
     {
       "name": "bina-ve-ze-free-skills",
@@ -2146,7 +2190,8 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-24"
+      "addedAt": "2026-10-24",
+      "archived": true
     },
     {
       "name": "liberman-moves",
@@ -2154,7 +2199,8 @@
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-24"
+      "addedAt": "2026-10-24",
+      "archived": true
     },
     {
       "name": "fd-planfix-wt",
@@ -2162,7 +2208,10 @@
       "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/fd-planfix-wt/MASTER_PLAN.md",
       "modules": [],
       "source": "auto-discovered",
-      "addedAt": "2026-10-24"
+      "addedAt": "2026-10-24",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Legacy freelance-desk worktree archived (2026-11-30)."
     },
     {
       "name": "fd-planfix-wt/jobrunner",
@@ -2238,7 +2287,7 @@
     },
     {
       "name": "rough-cut-ai-edit",
-      "root": "/media/endlessblink/data/my-projects/ai-development/content-creation/rough-cut-ai-edit",
+      "root": "/media/endlessblink/data/my-projects/ai-development/content-creation/rough-cut-mvp/.worktrees/rough-cut-ai-edit",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -2257,7 +2306,7 @@
     },
     {
       "name": "rough-cut-beta13",
-      "root": "/media/endlessblink/data/my-projects/ai-development/content-creation/rough-cut-beta13",
+      "root": "/media/endlessblink/data/my-projects/ai-development/content-creation/rough-cut-mvp/.worktrees/beta13",
       "masterPlan": null,
       "modules": [],
       "source": "auto-discovered",
@@ -2273,6 +2322,199 @@
       "modules": [],
       "source": "auto-discovered",
       "addedAt": "2026-11-05"
+    },
+    {
+      "name": "fd-lane-945",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/fd-lane-945",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/fd-lane-945/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-09",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Legacy freelance-desk lane archived (2026-11-30)."
+    },
+    {
+      "name": "fd-lane-945/jobrunner",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/fd-lane-945/jobrunner",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-09",
+      "archived": true,
+      "archivedAt": "2026-11-30T18:29:00Z",
+      "archiveReason": "Legacy freelance-desk lane archived (2026-11-30)."
+    },
+    {
+      "name": "contabo-servers",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/contabo-servers",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/devops/contabo-servers/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-22"
+    },
+    {
+      "name": "desk",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/desk",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/desk/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-23",
+      "active": true
+    },
+    {
+      "name": "claude-and-conquer",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/claude-and-conquer",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/claude-and-conquer/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-23"
+    },
+    {
+      "name": "politic-fighter-storyboards/politic-fighter",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/politic-fighter-storyboards/politic-fighter",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24",
+      "archived": true
+    },
+    {
+      "name": "politic-fighter-storyboards/politic-fighter-title-sample",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/politic-fighter-storyboards/politic-fighter-title-sample",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24",
+      "archived": true
+    },
+    {
+      "name": "bina-meatezvet-bot",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/bina-meatezvet-bot",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/bina-meatezvet-bot/docs/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "politic-fighter/politic-fighter",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/politic-fighter/politic-fighter",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "politic-fighter/politic-fighter-title-sample",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/politic-fighter/politic-fighter-title-sample",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "Food-Fight",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/Food-Fight",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24",
+      "archived": true
+    },
+    {
+      "name": "Archive/Food-Fight",
+      "root": "/media/endlessblink/data/my-projects/ai-development/game-dev/Archive/Food-Fight",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "bina-meatzevet-management-vault/04_סוכנים",
+      "root": "/media/endlessblink/data/my-projects/ai-development/freelance/bina-meatzevet-actual-courses/bina-meatzevet-management-vault/04_סוכנים",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/freelance/bina-meatzevet-actual-courses/bina-meatzevet-management-vault/04_סוכנים/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "bina-meatzevet-actual-courses/bina-meatzevet-management-vault",
+      "root": "/media/endlessblink/data/my-projects/ai-development/freelance/bina-meatzevet-actual-courses/bina-meatzevet-management-vault",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-24"
+    },
+    {
+      "name": "hermes-upstream-v0.23.4",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/life-boat/_reference/hermes-upstream-v0.23.4",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-25"
+    },
+    {
+      "name": "life-boat",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/life-boat",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-25"
+    },
+    {
+      "name": "hermes-fork-snapshot",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/life-boat/_reference/hermes-fork-snapshot",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/bots+automation/life-boat/_reference/hermes-fork-snapshot/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-25"
+    },
+    {
+      "name": "engine",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/life-boat/engine",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-25"
+    },
+    {
+      "name": "master-plan/templates",
+      "root": "/media/endlessblink/data/my-projects/ai-development/productivity/master-plan/templates",
+      "masterPlan": "/media/endlessblink/data/my-projects/ai-development/productivity/master-plan/templates/MASTER_PLAN.md",
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-11-30"
+    },
+    {
+      "name": "jobrunner/jobrunner",
+      "root": "/media/endlessblink/data/my-projects/ai-development/bots+automation/jobrunner/jobrunner",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-12-01"
+    },
+    {
+      "name": "research",
+      "root": "/home/endlessblink/.local/share/watchpost/boards/research",
+      "masterPlan": "/home/endlessblink/.local/share/watchpost/boards/research/MASTER_PLAN.md",
+      "modules": [],
+      "addedAt": "2026-12-09"
+    },
+    {
+      "name": "wazzzzzup",
+      "root": "/media/endlessblink/data/my-projects/ai-development/wazzzzzup",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-12-12"
+    },
+    {
+      "name": "merge-guard",
+      "root": "/media/endlessblink/data/my-projects/ai-development/devops/merge-guard",
+      "masterPlan": null,
+      "modules": [],
+      "source": "auto-discovered",
+      "addedAt": "2026-12-13"
     }
   ]
 }

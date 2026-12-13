@@ -727,8 +727,8 @@ class BuildManager {
         return this.db.transaction(() => {
             // One fixer at a time per project; one that has said nothing for three hours no longer holds the place.
             const since = new Date(Date.now() - FIXER_HOURS * 3600e3).toISOString();
-            // 'waiting': its terminal is open and starts once Noam allows it, so no second one is opened meanwhile.
-            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND status IN ('held','queued','started','waiting') AND created_at>?").get(job.project, since)) return null;
+            // 'waiting': its terminal is open and waits for Noam's approval, so NEVER open a second fixer regardless of age (S2.108).
+            if (this.db.prepare("SELECT 1 FROM fixers WHERE project=? AND (status='waiting' OR (status IN ('held','queued','started') AND created_at>?))").get(job.project, since)) return null;
             // Two fixers for the same change and it still fails: that needs a person, not a third agent.
             if (this.db.prepare('SELECT COUNT(*) AS n FROM fixers WHERE project=? AND culprit=?').get(job.project, culprit).n >= 2) return null;
             this.endFixers(job.project, 'stale');
@@ -801,7 +801,11 @@ class BuildManager {
         else if (waiting) { const keep = open.pop(); await this.closePanes(setting, open); open = [keep]; }
         this.db.prepare('UPDATE fixers SET status=?,output=?,panes=? WHERE id=?')
             .run(result.ok ? 'started' : waiting ? 'waiting' : 'failed', output.slice(-1000), JSON.stringify(open), fixer.id);
-        if (!result.ok && !waiting) this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
+        if (!result.ok && !waiting) {
+            this.db.prepare('DELETE FROM working WHERE project=? AND agent=?').run(fixer.project, FIXER_AGENT);
+            // S2.108: a failed fixer whose terminal never began must have its unstarted terminal closed immediately.
+            if (open.length) this.closePanes(setting, open).catch(() => {});
+        }
         if (waiting) {
             this.db.prepare('UPDATE working SET title=? WHERE project=? AND agent=?').run('Waiting for your approval to start', fixer.project, FIXER_AGENT);
             // Never a terminal silently waiting for approval: the watcher hears of it at once.
@@ -813,12 +817,13 @@ class BuildManager {
         if (!setting?.close) return;
         for (const pane of panes) await runQuiet(setting.close.map(arg => arg.replace('{pane}', pane)), this.stateDir, 30000);
     }
-    // Ends open fixers; a terminal still waiting for approval is closed, since its task is no longer current.
+    // Ends open fixers; terminals of waiting or failed unstarted fixers are closed so stale terminals never accumulate (S2.108).
     endFixers(projectId, status) {
-        const waiting = this.db.prepare("SELECT panes FROM fixers WHERE project=? AND status='waiting'").all(projectId)
+        const toClose = this.db.prepare("SELECT panes FROM fixers WHERE project=? AND status IN ('waiting','failed') AND panes IS NOT NULL AND panes != '[]'").all(projectId)
             .flatMap(row => { try { return JSON.parse(row.panes); } catch { return []; } });
-        const ended = this.db.prepare("UPDATE fixers SET status=?,ended_at=? WHERE project=? AND status IN ('held','queued','started','waiting')").run(status, now(), projectId).changes;
-        if (waiting.length) this.closePanes(this.fixerSetting(projectId), waiting).catch(() => {});
+        const ended = this.db.prepare("UPDATE fixers SET status=?,ended_at=?,panes='[]' WHERE project=? AND status IN ('held','queued','started','waiting')").run(status, now(), projectId).changes;
+        this.db.prepare("UPDATE fixers SET panes='[]' WHERE project=? AND status='failed' AND panes IS NOT NULL AND panes != '[]'").run(projectId);
+        if (toClose.length) this.closePanes(this.fixerSetting(projectId), toClose).catch(() => {});
         return ended;
     }
     // The release is moving again: the fixer's work is done, whoever fixed it.
