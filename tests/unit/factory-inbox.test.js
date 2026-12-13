@@ -293,3 +293,16 @@ describe('work found in git that nobody registered', () => {
         expect((await call('POST', '', runnerKey, { project: 'desk', words: 'do it' })).status).toBe(403);
     });
 });
+
+describe('hub health for watchers', () => {
+    it('answers with a key and says what waits, without one it refuses', async () => {
+        const inbox = new Inbox(store, { clock: () => clock.t });
+        const r = inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'x', doing: 'self' });
+        inbox.finish(r.id, 'phone-chat', { status: 'needs-noam', result: 'ok?', decision: { kind: 'release' } });
+        expect((await call('GET', '/health')).status).toBe(401);
+        const h = await (await call('GET', '/health', runnerKey)).json();
+        expect(h).toMatchObject({ schema: 'factory-health.v1', waiting_for_noam: 1, requests: { 'needs-noam': 1 } });
+        expect(Array.isArray(h.modes)).toBe(true);
+        expect((await call('GET', '/health', agentKey)).status).toBe(200);
+    });
+});

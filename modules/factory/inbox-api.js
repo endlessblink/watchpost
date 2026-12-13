@@ -100,6 +100,29 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
 
     // Telling Noam goes through his PC (the VPS cannot reach TermFleet): the PC relay pulls what is not yet told and
     // acks each one only after the phone push went through (scripts/factory/relay-to-noam.mjs).
+    // One look at the hub for a watcher (agent or runner key): is it up, what version, what waits, when the GitHub
+    // watcher last ran, the switch per project, and the shadow numbers this hub holds (the shadow replays run on the PC,
+    // so on the VPS hub "shadow" is usually empty; the PC's numbers come from its own factory store).
+    app.get('/api/factory/inbox/health', withInbox((inbox) => {
+        const db = inbox.db, now = inbox.clock();
+        const by = Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM requests GROUP BY status').all().map(r => [r.status, r.n]));
+        const oldest = db.prepare("SELECT MIN(finished_at) t FROM requests WHERE status='needs-noam'").get().t;
+        let github = null;
+        try { github = JSON.parse(fs.readFileSync(path.join(inbox.store.root || home || factoryHome(), 'github-watch-state.json'), 'utf8')).lastRun || null; } catch { /* not running here */ }
+        const { Modes } = require('./modes');
+        let shadow = [];
+        try {
+            const sh = require('./shadow');
+            const projects = db.prepare("SELECT DISTINCT project FROM shadow_tasks").all().map(r => r.project);
+            shadow = projects.map(p => { const r = sh.report(inbox.store, p); return { project: p, streak: r.streak, streak_target: r.streak_target, days_all_met: r.days_all_met, eligible: r.eligible }; });
+        } catch { /* no shadow tables on this hub */ }
+        return {
+            schema: 'factory-health.v1', at: new Date(now).toISOString(), version: hubVersion(), up_seconds: Math.round(process.uptime()),
+            requests: by, waiting_for_noam: by['needs-noam'] || 0,
+            oldest_wait_hours: oldest ? Math.round((now - Date.parse(oldest)) / 360000) / 10 : null,
+            untold: inbox.unreported().length, github_watch: github, modes: new Modes(inbox.store).all(), shadow,
+        };
+    }));
     app.get('/api/factory/inbox/untold', withInbox((inbox, who) => { runnerOnly(who); return { requests: inbox.unreported() }; }));
     app.post('/api/factory/inbox/:id(REQ-\\d+)/told', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
