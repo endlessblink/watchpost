@@ -1453,6 +1453,8 @@
       return [
         `You are an AI coding agent picking up the "${lineState.name}" workstream in the "${projectName}" project.`,
         `Repo path: ${projectPath}`,
+        `Lane: ${lineState.id}${lineState.name ? ` — ${lineState.name}` : ''}`,
+        ...(lineState.description ? [`About this lane: ${lineState.description}`] : []),
         `Lane state: ${lineStateLabel(lineState)} · ${owner} · ${activity}`,
         '',
         '── PRIMARY TASK ──',
@@ -1762,7 +1764,7 @@
             </div>
             <div class="agent-track-main">
               <div class="agent-track-copy">
-                <div class="agent-track-kicker">${escapeHtml(line.name)} <button class="flow-chip" type="button" data-action="copy-lane-id" data-lane-id="${escapeAttr(line.id)}" title="Click to copy the lane ID">${escapeHtml(line.id)} ⧉</button></div>
+                <div class="agent-track-kicker">${escapeHtml(line.name)} <button class="flow-chip" type="button" data-action="copy-lane-id" data-lane-id="${escapeAttr(line.id)}" title="Click to copy this lane with its details, ready to paste to an agent">${escapeHtml(line.id)} ⧉</button></div>
                 ${line.description ? `<p class="agent-track-about">${escapeHtml(line.description)}</p>` : ''}
                 <button class="agent-track-headline" type="button" data-id="${escapeAttr(task?.id || '')}"><span class="agent-track-now">Now</span> ${escapeHtml(taskTitle)}</button>
               </div>
@@ -1820,7 +1822,7 @@
             <div class="flow-row-meta">
               <div class="flow-row-labels">
                 <span class="flow-row-name">${escapeHtml(line.name)}</span>
-                <button class="flow-chip" type="button" data-action="copy-lane-id" data-lane-id="${escapeAttr(line.id)}" title="Click to copy the lane ID">${escapeHtml(line.id)} ⧉</button>
+                <button class="flow-chip" type="button" data-action="copy-lane-id" data-lane-id="${escapeAttr(line.id)}" title="Click to copy this lane with its details, ready to paste to an agent">${escapeHtml(line.id)} ⧉</button>
                 <span class="flow-row-state ${line.state}">${lineStateLabel(line)}</span>
                 <span class="flow-row-owner ${line.owner || activeTrackCount > 0 ? '' : 'unclaimed'}">${ownerLabel}</span>
               </div>
@@ -2556,8 +2558,16 @@
         btn.addEventListener('click', async (e) => {
           e.stopPropagation();
           try {
-            await navigator.clipboard.writeText(btn.dataset.laneId);
-            showToast(`Copied lane ID: ${btn.dataset.laneId}`, 'success');
+            const line = currentDeliveryLines.find(item => item.id === btn.dataset.laneId);
+            const taskById = new Map(allTasks.map(task => [task.id, task]));
+            const lineState = line ? deriveLineStates([line], taskById)[0] : null;
+            if (lineState) {
+              await navigator.clipboard.writeText(buildLineAgentPrompt(lineState, taskById));
+              showToast(`Copied ${line.name || btn.dataset.laneId} with its details`, 'success');
+            } else {
+              await navigator.clipboard.writeText(btn.dataset.laneId);
+              showToast(`Copied lane ID: ${btn.dataset.laneId}`, 'success');
+            }
           } catch {
             showToast('Clipboard copy failed', 'error');
           }

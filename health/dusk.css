@@ -118,3 +118,12 @@ body{overflow:auto}
 .why-detail{color:var(--text-2)}
 .why-pts{text-align:right;font-family:var(--f-mono);color:var(--text)}
 @media (max-width:760px){.why-list li{grid-template-columns:1fr auto}.why-detail{grid-column:1/-1;order:3}}
+
+.paperbot-collection{margin:18px 0;padding:14px 16px;border-radius:12px;background:var(--surface);color:var(--text-2)}
+.paperbot-collection h2{margin:0;font-size:15px;color:var(--text)}
+.paperbot-collection h2 span{margin-inline-start:8px;color:var(--text-3);font-size:12px}
+.paperbot-collection p{margin:6px 0 0;font-size:13px;line-height:1.5}
+.paperbot-collection p:empty{display:none}
+.paperbot-collection[data-state="healthy"] h2 span{color:var(--done)}
+.paperbot-collection[data-state="degraded"] h2 span{color:var(--act)}
+.paperbot-collection[data-state="overdue"] h2 span{color:var(--pause)}

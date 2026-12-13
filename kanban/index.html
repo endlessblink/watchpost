@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="dusk.css">
   <!-- D3.js for Beads dependency graph -->
   <script src="https://d3js.org/d3.v7.min.js"></script>
+<style>.factory-board-link{display:inline-flex;flex:0 0 auto;width:auto;padding-inline:6px;gap:5px;align-items:center;text-decoration:none}.factory-board-link svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.5}</style>
 </head>
 
 <body>
@@ -21,6 +22,7 @@
         <div class="header-actions">
           <button class="nav-tab active" data-view="kanban">Board</button>
           <button class="nav-tab" data-view="archive">Archive</button>
+          <a class="tb factory-board-link" href="/factory" rel="noopener" target="_blank" title="Factory" aria-label="Factory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10l6 3V8l6 3V3h4v18zM7 17h1m4 0h1m4 0h1"/></svg><span>Factory</span></a>
           <div class="search-container" id="search-box">
             <span class="search-icon" onclick="document.getElementById('search-input').focus()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span>
             <input type="text" id="search-input" class="search-input" placeholder="Search tasks" aria-label="Search tasks" oninput="handleSearch(this.value)">
@@ -55,6 +57,7 @@
             </select></label>
           <div id="hide-done-toggle" class="toggle-container tb" role="button" tabindex="0" onclick="toggleHideDone()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleHideDone()}" title="Hide done" aria-label="Hide done"><svg class="eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg><svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6a9.8 9.8 0 011.4-.1C18 5.9 21.5 12 21.5 12a17 17 0 01-3 3.7M6.6 7.7A16 16 0 002.5 12S6 18.1 12 18.1a9.6 9.6 0 004-.9"/></svg></div>
           <a class="tb" href="/docs/task-audit-2026-11-06/task-audit.html" target="_blank" rel="noopener" title="Task audit" aria-label="Task audit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6M9 13l2 2 4-4"/></svg></a>
+          <button class="tb" type="button" id="dot-managed-filter" title="בטיפול Dot" aria-label="סינון משימות בטיפול Dot" aria-pressed="false" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></button>
           <button class="tb" onclick="refreshData()" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 11-2.4-5.7M20 4v5h-5"/></svg></button>
         </div>
       </div>
@@ -435,8 +438,9 @@
       </div>
 
       <div class="task-modal-sync-status" id="modalSyncStatus" role="status"></div>
-
+ 
       <div class="task-modal-actions">
+        <a id="modalTermFleetNote" class="task-modal-btn" lang="he" dir="rtl" rel="noreferrer" style="display:none">הוספת הערה ב־TermFleet</a>
         <button class="task-modal-btn start" id="modalStartBtn" onclick="modalQuickStart()" title="Start" aria-label="Start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>Start</button>
         <button class="task-modal-btn done" id="modalDoneBtn" onclick="modalQuickDone()" title="Mark done" aria-label="Mark done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 12.3l2.5 2.5 4.5-5"/></svg>Done</button>
         <button class="task-modal-btn primary" onclick="saveAndClose()" title="Save and close" aria-label="Save and close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Save</button>
@@ -449,6 +453,24 @@
     const isServer = window.location.hostname !== 'file://';
     // Get parent origin for API calls (iframe is in /kanban/ subfolder)
     const API_BASE = window.location.origin;
+    // A share link stays on this board and does not change the project's browser selection.
+    const boardParams = new URLSearchParams(window.location.search);
+    const linkedTermFleet = boardParams.get('project') === 'termfleet';
+    const termFleetNoteTasks = Object.freeze({'S2-134':'S2.134','S2-138':'S2.138','S2-148':'S2.148'});
+    const termFleetNoteUrl = 'https://control.in-theflow.com/termfleet-plan/owner-note';
+    const focusedTaskIds = linkedTermFleet ? new Set((boardParams.get('tasks') || '').split(',')
+      .map(id => id.trim()).filter(id => /^S\d+-\d+$/.test(id)).slice(0, 40)) : new Set();
+    function boardFetch(input, options) {
+      if (!linkedTermFleet) return fetch(input, options);
+      const url = new URL(input, API_BASE);
+      if (url.origin !== API_BASE || !url.pathname.startsWith('/api/')) return fetch(input, options);
+      if (!['GET','HEAD'].includes(String(options?.method || 'GET').toUpperCase())) {
+        return Promise.resolve(new Response(JSON.stringify({error:'Edit through the project’s regular board, not its viewing link.'}), {status:409, headers:{'Content-Type':'application/json'}}));
+      }
+      url.searchParams.set('project','termfleet');
+      return fetch(url, options);
+    }
+
     const CONFIG = {
       basePath: isServer ? '/' : './',
       files: {
@@ -459,6 +481,18 @@
 
     // Global parsed data cache
     let MASTER_PLAN_DATA = null;
+    const managedFilter = document.getElementById('dot-managed-filter');
+    let onlyDotManaged = boardParams.get('managed') === 'dot';
+    function updateManagedFilter(available) {
+      managedFilter.style.display=available?'':'none';
+      managedFilter.setAttribute('aria-pressed',String(available && onlyDotManaged));
+      if(!available)onlyDotManaged=false;
+    }
+    managedFilter.addEventListener('click',()=>{
+      onlyDotManaged=!onlyDotManaged;
+      managedFilter.setAttribute('aria-pressed',String(onlyDotManaged));
+      applyFilters();
+    });
 
     // SVG Icon definitions for JavaScript-generated content
     const ICONS = {
@@ -564,7 +598,7 @@
       try {
         // Add cache-busting timestamp to prevent stale data
         const cacheBuster = `?t=${Date.now()}`;
-        const response = await fetch(CONFIG.files.masterPlan + cacheBuster);
+        const response = await boardFetch(CONFIG.files.masterPlan + cacheBuster);
 
         // Handle API response format (returns JSON with { content: ... })
         let content;
@@ -1068,7 +1102,7 @@
     async function parseKanbanFile() {
       try {
         const cacheBuster = `?t=${Date.now()}`;
-        const response = await fetch(CONFIG.files.kanban + cacheBuster);
+        const response = await boardFetch(CONFIG.files.kanban + cacheBuster);
         const content = await response.text();
         return parseMarkdownTasks(content);
       } catch (error) {
@@ -1153,12 +1187,13 @@
       if (!CONFIG.useApi) return null;
 
       try {
-        const response = await fetch(`${API_BASE}/api/tasks/list?${includeArchived ? 'includeArchived=1&' : ''}t=${Date.now()}`, { signal: AbortSignal.timeout(3000) });
+        const response = await boardFetch(`${API_BASE}/api/tasks/list?${includeArchived ? 'includeArchived=1&' : ''}t=${Date.now()}`, { signal: AbortSignal.timeout(3000) });
         if (!response.ok) return null;
 
         const json = await response.json();
         if (!Array.isArray(json.tasks)) return null;
         const tasks = json.tasks;
+        updateManagedFilter(tasks.some(task => task.dot_managed === true));
 
         const statusMap = {
           planned: 'todo',
@@ -1173,7 +1208,7 @@
         return {
           ideas: [],
           roadmap: { nearTerm: [], later: [] },
-          activeWork: tasks.map(task => {
+          activeWork: tasks.filter(task => !focusedTaskIds.size || focusedTaskIds.has(task.id)).map(task => {
             const status = statusMap[task.status] || 'todo';
             return {
               id: task.id,
@@ -1182,6 +1217,10 @@
               priority: task.priority || '',
               lane: task.lane || '',
               managedPlan: task.managed_plan || false,
+              dotManaged: task.dot_managed === true,
+              ownerNoteAvailable: task.owner_note_available === true,
+              sourceId: task.sourceId,
+              runtimeObservedAt: task.dot_managed === true && task.runtime?.state === 'running' ? task.runtime.observedAt : null,
               archivedAt: task.archived_at || null,
               archiveDisposition: task.archive_disposition || 'completed',
               auditLabel: task.audit_note && /stale_in_progress/.test(task.audit_note) ? 'Claim needs recheck' : task.audit_note && /needs_verification/.test(task.audit_note) ? 'Verification pending' : task.status === 'in_progress' ? 'Activity unverified' : '',
@@ -1226,7 +1265,7 @@
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         try {
-          const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(projectName)}/plan/create`, { method: 'POST' });
+          const res = await boardFetch(`${API_BASE}/api/projects/${encodeURIComponent(projectName)}/plan/create`, { method: 'POST' });
           const out = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(out.error || 'Could not create the plan file');
           showToast(out.created ? 'Plan file created' : 'Plan file found and linked', 'success');
@@ -1243,14 +1282,20 @@
     async function renderKanban() {
       try {
         // A project can be on without a plan file: offer to create one instead of an empty board.
-        const planState = await fetch(`${API_BASE}/api/status`, { signal: AbortSignal.timeout(5000) })
+        const planState = await boardFetch(`${API_BASE}/api/status`, { signal: AbortSignal.timeout(5000) })
           .then(r => r.ok ? r.json() : null).catch(() => null);
         if (planState && planState.masterPlanExists === false && planState.projectName) {
           showNoPlan(planState.projectName);
           return;
         }
         console.log('[renderKanban] Starting render...');
-        const data = await loadTaskApiKanbanData() || await parseMasterPlan();
+        const nativeData = await loadTaskApiKanbanData();
+        if (linkedTermFleet && !nativeData) {
+          const board = document.getElementById('kanban-board');
+          board.textContent = 'Could not load TermFleet tasks. Refresh to retry.';
+          return;
+        }
+        const data = nativeData || await parseMasterPlan();
         console.log('[renderKanban] Parsed data:', {
           activeWork: data.activeWork.length,
           bugs: data.bugs.length,
@@ -1393,11 +1438,12 @@
               const kind = task.id.startsWith('BUG-') ? 'bug' : task.id.startsWith('ISSUE-') ? 'issue' :
                 task.id.startsWith('ROAD-') ? 'road' : 'task';
               card.setAttribute('data-kind', kind);
+              if (task.dotManaged) card.setAttribute('data-dot-managed','true');
               card.title = String(task.title || '').replace(/\s+/g, ' ').slice(0, 400);
               const showProgress = task.status === 'in-progress' || (progress > 0 && progress < 100);
               const kindText = kind === 'bug' ? 'Bug' : kind === 'issue' ? 'Issue' : kind === 'road' ? 'Roadmap' : 'Task';
               card.innerHTML = `
-              <div class="task-kicker">${task.id}${task.lane ? ' · ' + task.lane : ''}</div>
+              <div class="task-kicker">${task.id}${task.lane ? ' · ' + task.lane : ''}${task.dotManaged ? ' · <bdi>בטיפול Dot</bdi>' : ''}${task.dotManaged ? '<span data-task-runtime hidden> · <bdi>רץ כעת</bdi></span>' : ''}</div>
               <div class="task-title">${cardTitle(task)}</div>
               ${task.auditLabel ? `<div class="task-sub">${task.auditLabel}</div>` : ''}
               ${cardSubtitle(task) ? `<div class="task-sub">${cardSubtitle(task)}</div>` : ''}
@@ -1421,6 +1467,8 @@
                 <span class="sr">${description} ${task.lane || ''} ${complexity}</span>
               </div>
             `;
+
+              if(task.dotManaged) paintRuntimeBadge(card, task.id, task.runtimeObservedAt);
 
               // Add click handler to show modal
               card.addEventListener('click', (e) => {
@@ -1463,7 +1511,7 @@
     async function loadTextFile(filename) {
       try {
         const cacheBuster = `?t=${Date.now()}`;
-        const response = await fetch(filename + cacheBuster);
+        const response = await boardFetch(filename + cacheBuster);
         const content = await response.text();
         return content;
       } catch (error) {
@@ -2195,6 +2243,16 @@
       // Update modal content
       document.getElementById('modalTitle').textContent = item.title;
       document.getElementById('modalId').textContent = item.id || 'N/A';
+      const ownerNote = document.getElementById('modalTermFleetNote');
+      ownerNote.style.display = 'none';
+      ownerNote.removeAttribute('href');
+      if (linkedTermFleet && item.managedPlan && item.dotManaged && item.ownerNoteAvailable &&
+          Object.hasOwn(termFleetNoteTasks, item.id) && termFleetNoteTasks[item.id] === item.sourceId) {
+        const href = new URL(termFleetNoteUrl);
+        href.searchParams.set('task', item.sourceId);
+        ownerNote.href = href.href;
+        ownerNote.style.removeProperty('display');
+      }
 
       // Set status dropdown
       const statusSelect = document.getElementById('modalStatusSelect');
@@ -2317,7 +2375,7 @@
 
       try {
         console.log(`[Modal] Calling API: ${API_BASE}/api/task/${currentEditTask.id}/status`);
-        const response = await fetch(`${API_BASE}/api/task/${currentEditTask.id}/status`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${currentEditTask.id}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: newStatus })
@@ -2355,7 +2413,7 @@
       showSyncStatus('loading', 'Saving priority...');
 
       try {
-        const response = await fetch(`${API_BASE}/api/task/${currentEditTask.id}`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${currentEditTask.id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ property: 'priority', value: newPriority })
@@ -2405,7 +2463,7 @@
       showSyncStatus('loading', 'Saving complexity...');
 
       try {
-        const response = await fetch(`${API_BASE}/api/task/${currentEditTask.id}/complexity`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${currentEditTask.id}/complexity`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ complexity: newComplexity })
@@ -2503,7 +2561,7 @@
       badge.textContent = '...';
 
       try {
-        const response = await fetch(`${API_BASE}/api/task/${taskId}/complexity`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${taskId}/complexity`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ complexity: newComplexity })
@@ -2547,7 +2605,7 @@
 
       try {
         console.log(`[InlineStatus] Calling API: ${API_BASE}/api/task/${taskId}/status`);
-        const response = await fetch(`${API_BASE}/api/task/${taskId}/status`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${taskId}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: newStatus })
@@ -2585,7 +2643,7 @@
       badge.textContent = '...';
 
       try {
-        const response = await fetch(`${API_BASE}/api/task/${taskId}`, {
+        const response = await boardFetch(`${API_BASE}/api/task/${taskId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ property: 'priority', value: newPriority })
@@ -2650,7 +2708,7 @@
       await updateTaskStatus();
       pendingChanges.progress = 100;
       try {
-        await fetch(`${API_BASE}/api/task/${currentEditTask.id}`, {
+        await boardFetch(`${API_BASE}/api/task/${currentEditTask.id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ property: 'progress', value: 100 })
@@ -2853,7 +2911,7 @@
         const searchMatch = searchQuery === '' || cardText.includes(searchQuery);
 
         // Apply visibility
-        if (typeMatch && priorityMatch && searchMatch) {
+        if (typeMatch && priorityMatch && searchMatch && (!onlyDotManaged || card.dataset.dotManaged === 'true')) {
           card.classList.remove('filter-hidden', 'search-dimmed');
           if (searchQuery !== '') {
             card.classList.add('search-highlight');
@@ -2870,7 +2928,7 @@
       // Update results count
       const resultsCount = document.getElementById('search-results-count');
       const totalCards = allCards.length;
-      if (typeFilter !== 'all' || priorityFilter !== 'all' || searchQuery !== '') {
+      if (typeFilter !== 'all' || priorityFilter !== 'all' || searchQuery !== '' || onlyDotManaged) {
         resultsCount.textContent = `${visibleCount} of ${totalCards} tasks`;
       } else {
         resultsCount.textContent = '';
@@ -3294,7 +3352,7 @@
           // Call API
           try {
             showToast(`Updating ${taskId} to ${newStatus}...`, 'info');
-            const response = await fetch(`${API_BASE}/api/task/${taskId}/status`, {
+            const response = await boardFetch(`${API_BASE}/api/task/${taskId}/status`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ status: newStatus })
@@ -3679,11 +3737,11 @@
     async function loadBeadsData() {
       try {
         const [listRes, readyRes, statsRes, closedRes, graphRes] = await Promise.all([
-          fetch(`${API_BASE}/api/beads/list`),
-          fetch(`${API_BASE}/api/beads/ready`),
-          fetch(`${API_BASE}/api/beads/stats`),
-          fetch(`${API_BASE}/api/beads/list?status=closed`),
-          fetch(`${API_BASE}/api/beads/graph`)
+          boardFetch(`${API_BASE}/api/beads/list`),
+          boardFetch(`${API_BASE}/api/beads/ready`),
+          boardFetch(`${API_BASE}/api/beads/stats`),
+          boardFetch(`${API_BASE}/api/beads/list?status=closed`),
+          boardFetch(`${API_BASE}/api/beads/graph`)
         ]);
 
         const listData = await listRes.json();
@@ -3941,7 +3999,7 @@
         const supervisorType = supervisorSelect ? supervisorSelect.value : 'worker';
         showToast('Spawning ' + supervisorType + ' agent for ' + id + '...', 'info');
 
-        const res = await fetch(API_BASE + '/api/beads/claim/' + id, {
+        const res = await boardFetch(API_BASE + '/api/beads/claim/' + id, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ autoStart: true, supervisorType: supervisorType })
@@ -3967,7 +4025,7 @@
     async function mergeBead(id) {
       try {
         showToast('Merging branch for ' + id + '...', 'info');
-        const res = await fetch(API_BASE + '/api/beads/merge/' + id, {
+        const res = await boardFetch(API_BASE + '/api/beads/merge/' + id, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }
         });
         const data = await res.json();
@@ -3987,7 +4045,7 @@
     async function freeBead(id) {
       try {
         await stopAgent(id);
-        await fetch(API_BASE + '/api/beads/close/' + id, {
+        await boardFetch(API_BASE + '/api/beads/close/' + id, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ reason: 'Released - returned to queue' })
@@ -4003,7 +4061,7 @@
 
     async function closeBead(id) {
       try {
-        const res = await fetch(API_BASE + '/api/beads/close/' + id, {
+        const res = await boardFetch(API_BASE + '/api/beads/close/' + id, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ reason: 'Completed via web UI' })
         });
@@ -4014,7 +4072,7 @@
 
     async function loadAgents() {
       try {
-        const res = await fetch(API_BASE + '/api/beads/agents');
+        const res = await boardFetch(API_BASE + '/api/beads/agents');
         const data = await res.json();
         activeAgents = data.agents || [];
 
@@ -4333,7 +4391,7 @@
       input.disabled = true;
 
       try {
-        const res = await fetch(API_BASE + '/api/beads/agents/' + selectedAgent + '/command', {
+        const res = await boardFetch(API_BASE + '/api/beads/agents/' + selectedAgent + '/command', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ command })
@@ -4354,7 +4412,7 @@
 
     async function stopAgent(taskId) {
       try {
-        const res = await fetch(API_BASE + '/api/beads/agents/' + taskId + '/stop', {
+        const res = await boardFetch(API_BASE + '/api/beads/agents/' + taskId + '/stop', {
           method: 'POST'
         });
 
@@ -4369,6 +4427,45 @@
         showToast('Error stopping agent', 'error');
       }
     }
+
+    function isFreshTaskObservation(observedAt, now=Date.now()) {
+      return Number.isFinite(observedAt) && observedAt <= now && now-observedAt <= 30000;
+    }
+
+    function paintRuntimeBadge(card, id, observedAt) {
+      const badge=card.querySelector('[data-task-runtime]');
+      if(!badge)return;
+      badge.dataset.taskId=id;
+      badge.dataset.observedAt=Number.isFinite(observedAt)?String(observedAt):'';
+      badge.hidden=!isFreshTaskObservation(observedAt);
+    }
+
+    let refreshingTaskRuntime=false;
+    async function refreshTaskRuntimeBadges() {
+      const badges=Array.from(document.querySelectorAll('[data-task-runtime]'));
+      for(const badge of badges) {
+        if(!badge.dataset.observedAt || !isFreshTaskObservation(Number(badge.dataset.observedAt)))badge.hidden=true;
+      }
+      if(refreshingTaskRuntime || !badges.length || document.hidden)return;
+      refreshingTaskRuntime=true;
+      try {
+        const response=await boardFetch(`${API_BASE}/api/tasks/list?t=${Date.now()}`,{signal:AbortSignal.timeout(3000)});
+        if(!response.ok)throw Error('Task observations unavailable');
+        const {tasks}=await response.json();
+        const running=new Map(tasks.filter(t=>t.dot_managed===true && t.runtime?.state==='running').map(t=>[t.id,t.runtime.observedAt]));
+        for(const badge of badges) {
+          const at=running.get(badge.dataset.taskId);
+          badge.dataset.observedAt=Number.isFinite(at)?String(at):'';
+          badge.hidden=!isFreshTaskObservation(at);
+        }
+      } catch {
+        for(const badge of badges){badge.dataset.observedAt='';badge.hidden=true;}
+      } finally {
+        refreshingTaskRuntime=false;
+      }
+    }
+    setInterval(refreshTaskRuntimeBadges, 10000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshTaskRuntimeBadges();});
 
     // Poll agents periodically
     setInterval(() => {

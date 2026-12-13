@@ -667,10 +667,10 @@ Owner request 2026-11-10: investigate Desk release races and proven queues; desi
 Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stage; each child names its dependencies and its pass check. Code lives on branch `factory/ai-work-factory` (worktree `.worktrees/factory`); proof files in `docs/factory-proof/`.
 
 
-### TASK-1775: Factory stage 0: one truth for tasks
+### ~~TASK-1775~~: Factory stage 0: one truth for tasks (✅ DONE)
 
 **Priority**: P1
-**Status**: Backlog
+**Status**: Done
 **Lane**: AI Work Factory
 
 **Dependencies**: TASK-1776, TASK-1777, TASK-1778, TASK-1779
@@ -1229,4 +1229,271 @@ Build of `docs/ai-work-factory-plan.md`, stages 0 to 8. One parent task per stag
 **Parent**: TASK-1816
 **Dependencies**: TASK-1818, TASK-1819, TASK-1820, TASK-1821
 **Passes when**: Proof output in docs/factory-proof/stage9-roles.json.
+
+
+### ~~TASK-1823~~: Add a check that catches what broke release d4a64d27 (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Dependencies**: none
+**Passes when**: a check in tests/ fails on d4a64d27e420cdf0f9c9e5a3b6dffd5f23543f91 and passes after the fix. Health said: unhealthy: Watchpost on port 6010 does not answer
+
+### ~~TASK-1824~~: Add a check that catches what broke release 155f529c (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Dependencies**: none
+**Passes when**: a check in tests/ fails on 155f529c4ebc9090f61580be23832115095fc05d and passes after the fix. Health said: unhealthy: Watchpost on port 6010 does not answer
+
+### ~~TASK-1825~~: Add a check that catches what broke release 3be37481 (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+**Lane**: AI Work Factory
+
+**Dependencies**: none
+**Passes when**: a check in tests/ fails on 3be374818e185bf92331089ce941d4e4949f0aba and passes after the fix. Health said: unhealthy: Watchpost on port 6010 does not answer
+
+
+### ~~BUG-1717~~: Release failures reach the agent named in the change, not only a terminal (✅ DONE)
+
+**Priority**: P0
+**Status**: Done
+
+Repeat of the 11.11 Release fixer fix (f98bb51) - it didn't hold: the fixer waits for Noam's approval. Evidence: modules/build-manager.js:473 post() returns when job.terminal is empty; jobs 221/223/226/235 have terminal='' and outbox has no rows (builders are Claude app sessions). Change: when a job has no terminal, address the message to the commit's 'Agent:' name (agent inbox, /api/builds/inbox?agent=<name>), and resolve the name to a delivery address registered by the agent (TermFleet pane -> termfleet-team send; Claude app session -> recorded session id, delivered by the watcher). Done: a failed change saved by 'Lane 16 builder' with no terminal produces an outbox row for that agent within 60 s. Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### ~~TASK-1826~~: Failure event stream the build watcher can wait on (✅ DONE)
+
+**Priority**: P0
+**Status**: Done
+
+Evidence: the watcher only saw runs 223/226 at its timed check; Noam pasted them first. Change: GET /api/builds/events?after=<id> long-poll (or SSE) that returns each failed/interrupted/blocked run with its owner, failing tests and log path the moment it is judged; also an 'every failure' subscriber row in outbox. Done: a waiting client gets the event within 10 s of the job turning failed. After the first task. Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### ~~TASK-1827~~: Agents register where they run when they announce work (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+
+Evidence: /api/builds/working accepts only project, agent, title, plan, done (modules/build-manager-api.js:25-26), so the manager cannot reach an app session. Change: accept 'where' = {kind: termfleet|claude-app|codex, address} and keep the newest per agent name; the build-manager skill tells every agent to send it. Done: the board shows each working agent's platform. After the first task. Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### ~~TASK-1828~~: Release fixer starts only when the owner is not told or silent 20 min (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+
+Evidence: fixers row 9 (job 223) sat 'waiting' for Noam's approval while the owner (Lane 16 builder) fixed it in 4 min (0c66d040). Change: skip the fixer when the owner agent was told and is alive; start it only after 20 min without a fix, and never as a terminal waiting for approval without telling the watcher. Done: test with an alive owner starts no fixer. After the first two tasks. Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### ~~TASK-1829~~: End-to-end test: a failed change without a terminal reaches its owner (✅ DONE)
+
+**Priority**: P1
+**Status**: Done
+
+Change: test in Watchpost that submits a change seen from git with 'Agent: X' and no terminal, makes its check fail, and asserts an inbox row for X, an event on the stream, and a 'told: X' mark on the board card. Fails on today's code (post() drops it). Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### ~~TASK-1830~~: Board shows who was told about each red card; nobody told alerts (✅ DONE)
+
+**Priority**: P2
+**Status**: Done
+
+Evidence: post() drops silently with no log (build-manager.js:473). Change: each red card shows 'told: <agent/terminal> at hh:mm' or 'nobody told'; a red card with nobody told for 5 min raises one health alert and a log line. Report: docs/investigations/2026-11-12-release-failures-reach-nobody.md
+
+
+
+### TASK-1831: Move all coach data to SQLite + Settings profile (🔄 IN PROGRESS)
+
+**Priority**: Medium
+**Status**: In Progress
+**Lane**: health-app
+
+**Key**: coach-sqlite-profile
+
+Noam: אני ארצה שהכל יהיה ב-SQLite; profile out of code; MD mirrors
+
+
+
+### TASK-1832: לתקן את בדיקת השחרור של Desk (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+הרצה חיה של 140 תורות (אישור נועם 12.12 בכרטיס) רצה; ענף claude/desk-gate-refresh ב-Desk. 87 מתוך 94 עברו; נמצא באג שמונע מהבדיקה לעבור, מתקן
+
+
+
+### TASK-1833: לומד המפעל ירוץ בלי GPT, על תשובות שמורות (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+בנוי בענף factory/shadow-learner-playback ב-Watchpost; הרצת Watchpost ידנית עברה, הרצת Desk ידנית רצה; מחכה לבדיקה ולאישור נועם להפעיל מחדש
+
+
+
+### TASK-1834: בדיקה שבורה מראש: לעצור ולשלוח כרטיס אחד (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+בנוי בענף factory/shadow-learner-playback: הפרויקט מושהה, כרטיס אחד לכל בדיקה שבורה, בדיקה יומית משחררת לבד
+
+
+
+### TASK-1835: מכסה נגמרה: לבקש מנועם להגדיל במקום להיכשל (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+בנוי בענף factory/shadow-learner-playback: לפי הספירה האמיתית, כרטיס אחד ביום; המפעל לא משנה את התקרה בעצמו
+
+
+
+### TASK-1836: הלקחים של המפעל ייכנסו לתכנון ולבנייה (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+בנוי בענף factory/shadow-learner-playback: טבלת לקחים, קובץ lessons/<project>.md, נכנס לפרומפט של המתכנן ולכל בונה
+
+
+
+### TASK-1837: לנקות את תור הלומד לענף הראשי בלבד (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+416 שורות מחוץ לענף הראשי סומנו pruned (גיבוי ב-watchpost-backups/2026-12-12-shadow-queue-prune); התיקון בקוד בענף factory/shadow-learner-playback, עוד לא חי
+
+
+
+### TASK-1838: בדיקת השחרור של Desk ישנה גם בענף הראשי בשרת
+
+**Priority**: P1
+**Status**: Todo
+**Lane**: AI Work Factory
+
+origin/main של Desk מקדים ב-216 שמירות את main המקומי; גם בו כל 113 המקרים מסומנים כנוגעים (טקסט הכלים השתנה ב-12.12 ו-program:chatgpt נמדד אחרת). רענון אמיתי צריך ריצה חיה של כ-113 מקרים על origin/main, באישור נועם בלבד. ההרצה של 140 התורות היום רוענה על main המקומי הישן.
+
+
+
+### TASK-1839: Desk: 'עובד מהבית בחמישי' נשמר בפרופיל ולא בידע
+
+**Priority**: P1
+**Status**: Todo
+**Lane**: AI Work Factory
+
+בהרצה החיה על 06ebf00 (12.12) המודל שמר 'מעכשיו אני עובד מהבית בכל חמישי' עם profile_set במקום know_add, פעמיים היום (פעם אחת ב-1.12). כנראה מאז PR 111 (11.12) שבו ChatGPT רואה את הכלים בתחילת התור. לבדוק מה חסר למודל כדי להבדיל בין השניים, או אם המקרה קשוח מדי.
+
+
+
+### TASK-1840: Desk: התזכורת למעלה עדיין לא יורדת כשהוא אומר שיחכה (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+המקרה של נועם מ-11.12 ('דיברתי עם הבוט על זה והוא השאיר את התזכורת סתם'). PR 139 היה אמור לתקן, ובהרצה החיה על 06ebf00 המקרה עדיין אדום: הבוט שואל 'ממי אתה מתכוון לבקש' ומשאיר את התזכורת למעלה.
+
+
+
+### TASK-1841: המפעל: הרצת צל של Desk תיקח דקות ולא שעה (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+בנוי בענף factory/shadow-learner-playback (b011731): בדיקות הדפדפן רצות רק כשהשינוי נוגע במסך, השרת או הקובץ שלהן, הגרסה הקודמת מריצה רק מה שנכשל, 2 במקביל. מדידה אמיתית רצה.
+
+
+
+### TASK-1842: Desk: שינוי בפרומפט מביא איתו את ההרצות החיות שלו (👀 REVIEW)
+
+**Priority**: P1
+**Status**: Review
+**Lane**: AI Work Factory
+
+כלל: שינוי שנוגע במה שהמודל מקבל חייב להביא בדיקות חיות טריות למקרים שהוא נוגע בהם, בתוך המכסה של אותו יום; אחרת בדיקת השחרור נכשלת. ענף ו-PR ב-Desk, בלי מיזוג.
+
+
+
+### TASK-1843: Factory: factory-stage1 lease test flaky under shadow load
+
+**Priority**: P2
+**Status**: Backlog
+
+12.12: shadow replay 503 (f8515db) failed once on tests/unit/factory-stage1 lease message (expected empty output to contain REQ-3 lease 1 is no longer valid); alone it passes 9/9 twice. The shadow now reruns a failed check once (9f7f859). Find why the lease message is missing under load and fix the test or the script.
+
+
+
+### TASK-1844: Desk A2: storeroom reminder gets no day on GPT
+
+**Priority**: P2
+**Status**: Backlog
+
+Noam 12.12 card: out of the Desk release gate as a measurement (still runs and is counted), with a fix task each. Fails on_day for 'מחסן' (26 of 35 on GPT since 30.11). Fix what the model is missing, run 3 times, then take A2 off tests/measuring.json.
+
+
+
+### TASK-1845: Desk H1: tie between two of his items not made on GPT
+
+**Priority**: P2
+**Status**: Backlog
+
+Noam 12.12 card: out of the Desk release gate as a measurement (still runs and is counted), with a fix task each. Turn 1 'tied: 0 ties' (red on 30.11, 1.12, 3.12, 5.12, 12.12). Fix, run 3 times, take H1 off the list.
+
+
+
+### TASK-1846: Desk N2: reply does not name the number 20 on GPT
+
+**Priority**: P2
+**Status**: Backlog
+
+Noam 12.12 card: out of the Desk release gate as a measurement (still runs and is counted), with a fix task each. reply_names ['20'] missing (red 1.12, 3.12, 9.12, 12.12). Fix, run 3 times, take N2 off the list.
+
+
+
+### TASK-1847: Desk R3: reply misses his named items (HR, college...) on GPT
+
+**Priority**: P2
+**Status**: Backlog
+
+Noam 12.12 card: out of the Desk release gate as a measurement (still runs and is counted), with a fix task each. reply_names misses several of his items; long-flaky. Fix, run 3 times, take R3 off the list.
+
+
+
+### TASK-1848: Desk R18: parts not marked or turn times out on GPT
+
+**Priority**: P2
+**Status**: Backlog
+
+Noam 12.12 card: out of the Desk release gate as a measurement (still runs and is counted), with a fix task each. marked_parts 0 of 1, once a 240s timeout. Fix, run 3 times, take R18 off the list.
+
+
+
+### BUG-1718: Board shows tasks as open that their plan already marks DONE/DECIDED/EXTERNAL
+
+**Priority**: High
+**Status**: Backlog
+**Lane**: Board accuracy
+
+Found in the 13 Dec cleanup. The plan file says done but the board reads planned, and the status endpoint answers 'format not supported', so they cannot be closed from Watchpost either. Examples: rough-cut-mvp TASK-055, 056, 216, 217, 218, 222, 263 (headers '### TASK-055 Title' without a colon; table cells like '✅ DONE (2026-05-19)', 'EXTERNAL', 'DECIDED'); bina-meatzevet-courses TASK-283 (bold id in table); botson T-171; arthouse ARTH-132, 134, 135. Fix the parser and the write-back for the whole class (all table and header variants across every registered plan), with a check that scans every plan for ids the plan marks done but the board shows open.
 
