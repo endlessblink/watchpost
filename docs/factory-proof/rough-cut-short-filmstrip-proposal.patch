@@ -1,0 +1,21 @@
+diff --git a/apps/desktop/src/main/clip-visuals.mjs b/apps/desktop/src/main/clip-visuals.mjs
+index b6def00..142b852 100644
+--- a/apps/desktop/src/main/clip-visuals.mjs
++++ b/apps/desktop/src/main/clip-visuals.mjs
+@@ -48,6 +48,16 @@ export function filmstripPlan(durationSec, targetTiles) {
+ export function buildFilmstripArgs(sourcePath, outPath, durationSec, targetTiles) {
+   const { tiles, intervalSec } = filmstripPlan(durationSec, targetTiles);
+   const cover = `scale=${FILMSTRIP_TILE_WIDTH}:${FILMSTRIP_HEIGHT}:force_original_aspect_ratio=increase,crop=${FILMSTRIP_TILE_WIDTH}:${FILMSTRIP_HEIGHT}`;
++  // The keyframe-only FPS filter can reach EOF before emitting any frame
++  // for a sub-second source. Fill its strip with the first decoded frame.
++  if (durationSec > 0 && durationSec < 1) {
++    return [
++      '-y', '-i', sourcePath,
++      '-vf', `loop=loop=${tiles - 1}:size=1:start=0,${cover},tile=${tiles}x1`,
++      '-frames:v', '1',
++      outPath,
++    ];
++  }
+   return [
+     '-y',
+     // Keyframe-only decode: sampling one frame every few seconds doesn't

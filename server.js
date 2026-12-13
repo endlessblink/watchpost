@@ -4,6 +4,21 @@ const path = require('path');
 const { execSync } = require('child_process');
 require('dotenv').config();
 const taskEngine = require('./modules/task-engine');
+const {configuredTermFleetBinding,createTermFleetEngine}=require('./modules/termfleet-canonical-plan');
+const tfTaskRoot='/media/endlessblink/data/my-projects/ai-development/devops/termfleet';
+const tfTaskPlan=path.join(tfTaskRoot,'MASTER_PLAN.md');
+const planDbWrite = require('./modules/plan-db-write');
+const tfTaskDb=path.join(require('os').homedir(),'.local/share/termfleet/plan-tasks.db');
+const {createRuntimeRead}=require('./modules/task-runtime-registry.cjs');
+const readTermFleetTaskRuntime=createRuntimeRead(path.join(require('os').homedir(),'.local/state/watchpost-termfleet-runtime/active-runs.json'));
+const hasTermFleetPlan=project=>configuredTermFleetBinding(project,tfTaskRoot,tfTaskPlan);
+const {createOwnerNoteVisibility}=require('./modules/termfleet-owner-note-capability');
+const termFleetOwnerNoteVisibility=createOwnerNoteVisibility(path.join(require('os').homedir(),'.local/state/termcontrol-owner-note/readiness.sock'));
+const isTermFleetPlanPath=value=>{
+    if(value===tfTaskPlan)return true;
+    if(typeof value!=='string'||!value)return false;
+    try{return fs.realpathSync(value)===tfTaskPlan;}catch{return false;}
+};
 const projectScanner = require('./modules/project-scanner');
 const { resolveMasterPlanPath } = require('./modules/master-plan-path');
 const { resolveBindHost } = require('./modules/network-access');
@@ -226,6 +241,7 @@ mountVpsRoutes(app);
 
 // 8. Mount Bots catalog routes (/api/bots, /api/bots/index.md, /api/bots/resolve)
 mountBotsRoutes(app);
+require('./health/paperbot-api').mountPaperbotHealth(app);
 
 // Usage snapshot (plan limits) - written to ~/.watchpost/data/usage.json by whoever reads the Claude Code usage card
 app.get('/api/usage', (req, res) => {
@@ -542,6 +558,10 @@ function projectForRequest(req) {
 
 // Legacy quick edits cannot bypass the managed plan's revision/evidence gates.
 app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
+    const selected=projectForRequest(req);
+    const explicitlyTermFleet=req.query?.project==='termfleet'||req.body?.project==='termfleet';
+    if(!['GET','HEAD'].includes(req.method)&&(explicitlyTermFleet||hasTermFleetPlan(selected)||isTermFleetPlanPath(resolvePlanForRequest(req))))
+        return res.status(409).json({error:'Use the canonical TermFleet plan editor; this view does not write through the legacy task cache.',code:'CANONICAL_PLAN_WRITE_REQUIRED'});
     if (req.method === 'GET' || !projectForRequest(req)?.planDoor) return next();
     return res.status(409).json({ error: gateMessage, code: 'PLAN_EVIDENCE_REQUIRED' });
 });
@@ -789,6 +809,11 @@ const taskEngines = new Map(); // projectRoot -> { engine, planPath, mtime }
 function getEngineForPlan(masterPlanPath, selectedProject = null) {
     if (!masterPlanPath || !fs.existsSync(masterPlanPath)) return null;
     const selected = selectedProject || projectForRequest(null);
+    if(isTermFleetPlanPath(masterPlanPath)){
+        if(!hasTermFleetPlan(selected))throw Error('Select the registered TermFleet project.');
+        const engine=createTermFleetEngine(tfTaskDb);
+        return {engine,count:engine.getTasks().length};
+    }
     if (selected?.planDoor && selected.masterPlan === masterPlanPath) {
         const engine = createPlanDoorEngine(selected);
         return { engine, count: engine.getTasks().length };
@@ -804,6 +829,12 @@ function getEngineForPlan(masterPlanPath, selectedProject = null) {
         engine.initDb(path.join(watchpostDir, 'db.sqlite'));
         entry = { engine, planPath: masterPlanPath, mtime: null };
         taskEngines.set(projectRoot, entry);
+    }
+    // DB-first projects (initialized via `plan-db init`): .watchpost/db.sqlite is the single source of truth;
+    // never overwrite it from MASTER_PLAN.md (which is an auto-rendered reflection).
+    if (entry.engine.isDbFirst && entry.engine.isDbFirst()) {
+        entry.count = entry.engine.getTasks().length;
+        return entry;
     }
     // The plan file is the source: re-read it whenever it changed on disk (Noam 2 Nov).
     const mtime = fs.statSync(masterPlanPath).mtimeMs;
@@ -908,11 +939,36 @@ app.get('/api/next-id', (req, res) => {
     });
 });
 
+// Database-mode projects: the markdown is only a rendering, so writes must go through plan-db.
+function dbFirstRoot(masterPlanPath) {
+    if (!masterPlanPath) return null;
+    const root = getProjectRoot(masterPlanPath);
+    return root && planDbWrite.isDbFirst(root) ? root : null;
+}
+
+// GET /api/task/by-key?key=&project= - find a task added with a stable key (database-mode projects)
+app.get('/api/task/by-key', (req, res) => {
+    const key = String(req.query.key || '');
+    const match = req.query.project && readProjects().projects.find(p => p.name === req.query.project);
+    const root = dbFirstRoot(match ? match.masterPlan : resolvePlanForRequest(req));
+    if (!key || !root) return res.status(404).json({ error: 'not found' });
+    const task = planDbWrite.findByKey(root, key);
+    return task ? res.json({ task }) : res.status(404).json({ error: 'not found' });
+});
+
 // API Endpoint to update task status
 app.post('/api/task/:id/status', (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
     const masterPlanPath = resolvePlanForRequest(req);
+    const dbRoot = dbFirstRoot(masterPlanPath);
+    if (dbRoot) {
+        try {
+            return res.json({ success: true, mode: 'db_first', ...planDbWrite.setStatus(dbRoot, id, status, req.body.why) });
+        } catch (e) {
+            return res.status(400).json({ error: `plan-db refused: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
+        }
+    }
     console.log(`[API] Updating task ${id} status to ${status}`);
 
     fs.readFile(masterPlanPath, 'utf8', (err, data) => {
@@ -1283,6 +1339,16 @@ app.post('/api/task/add', (req, res) => {
             title_length: title.length,
             max_length: MAX_TITLE_LENGTH
         });
+    }
+
+    const dbRoot = dbFirstRoot(masterPlanPath);
+    if (dbRoot) {
+        try {
+            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why });
+            return res.json({ success: true, mode: 'db_first', existed: task.existed, task });
+        } catch (e) {
+            return res.status(500).json({ error: `plan-db add failed: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
+        }
     }
 
     // Validate type
@@ -3882,7 +3948,7 @@ app.get('/api/tasks/stats', requireTaskEngine, (req, res) => {
 });
 
 // GET /api/tasks/list - All tasks (optional ?status=X&priority=X)
-app.get('/api/tasks/list', requireTaskEngine, (req, res) => {
+app.get('/api/tasks/list', requireTaskEngine, async (req, res) => {
     try {
         const filters = {};
         if (req.query.status) filters.status = req.query.status;
@@ -3890,7 +3956,10 @@ app.get('/api/tasks/list', requireTaskEngine, (req, res) => {
         if (req.query.includeArchived === '1') filters.includeArchived = true;
         if (req.query.archived === '1') filters.archivedOnly = true;
         const tasks = req.taskEngine.getTasks(Object.keys(filters).length ? filters : undefined);
-        res.json({ tasks });
+        const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath);
+        if(canonical)res.set('Cache-Control','no-store');
+        const withRuntime=canonical ? await readTermFleetTaskRuntime(tasks,'termfleet') : tasks;
+        res.json({tasks:await termFleetOwnerNoteVisibility(withRuntime,canonical)});
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -3972,6 +4041,9 @@ app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
 // POST /api/tasks/sync - Re-sync from MASTER_PLAN.md
 app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
     try {
+        if (req.taskEngine.isDbFirst && req.taskEngine.isDbFirst()) {
+            return res.json({ success: true, mode: 'db_first', skipped: true, count: req.taskEngine.getTasks().length });
+        }
         const masterPlanPath = req.masterPlanPath;
         const count = req.taskEngine.syncFromMarkdown(masterPlanPath);
         res.json({ success: true, synced: count });
