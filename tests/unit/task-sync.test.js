@@ -41,6 +41,7 @@ function fakeWatchpost({ hang = false } = {}) {
             if (req.method === 'POST' && req.url === '/api/task/add') {
                 if (state.refuseAdd) return send(400, { error: 'Title too long' });
                 if (state.failTitles.has(b.title)) return send(500, { error: 'Internal error' });
+                if (state.htmlFailTitles && state.htmlFailTitles.has(b.title)) { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('<pre>TypeError</pre>'); }
                 if (state.onAdd) state.onAdd(b);
                 const ids = [...state.md.matchAll(/TASK-(\d+)/g)].map(m => Number(m[1]));
                 const id = `TASK-${String(Math.max(0, ...ids) + 1).padStart(3, '0')}`;
@@ -378,6 +379,26 @@ describe('wp-task sync', () => {
         expect(r.result && r.result.id).toMatch(/TASK-/);
         expect(Date.now() - t0).toBeLessThan(4000);
     }, 30000);
+
+    it('one task whose route throws holds only that task, not the rest of its project', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.htmlFailTitles = new Set(['Throws']);
+        sync.enqueue(cfg, add('throws', 'Throws'));
+        const second = sync.enqueue(cfg, add('innocent', 'Innocent'));
+        const f2 = path.join(cfg.queueDir, second);
+        fs.writeFileSync(f2, JSON.stringify({ ...JSON.parse(fs.readFileSync(f2, 'utf8')), failedAnswers: 1, firstFailedAt: new Date().toISOString() }));
+        const f = await sync.flush(cfg);
+        expect(f.sent).toBe(1);
+        expect(sync.findTask(wp.state.md, 'innocent')).not.toBeNull();
+    });
+
+    it('an outage leaves the change at the head of the queue untouched as to failures', async () => {
+        const cfg = cfgFor(DOWN);
+        await sync.submit(cfg, add('head', 'Head'));
+        const it = JSON.parse(fs.readFileSync(path.join(cfg.queueDir, sync.queueFiles(cfg)[0]), 'utf8'));
+        expect(it.failedAnswers || 0).toBe(0);
+    });
 
     it('tries while Watchpost gave no answer do not count toward parking', async () => {
         const down = cfgFor(DOWN);
