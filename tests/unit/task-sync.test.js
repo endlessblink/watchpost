@@ -140,8 +140,7 @@ describe('wp-task sync', () => {
         // fails on a real hang, which would never return.
         expect(r.queued).toBe(true);
         expect(r.error).toMatch(/Watchpost unreachable \(timeout\)/);
-        // The cut-off call, then one quick question to tell a down Watchpost from one slow change (14.12); both time out.
-        expect(wp.state.calls).toHaveLength(2);
+        expect(wp.state.calls).toHaveLength(1);
         expect(Date.now() - t0).toBeLessThan(10000);
     });
 
@@ -350,6 +349,35 @@ describe('wp-task sync', () => {
         expect(sync.deadFiles(cfg)).toEqual([first]);
         expect(fs.existsSync(otherItem)).toBe(true);
     });
+
+    it('a refused write key (401) holds the queue as it is and never parks anything', async () => {
+        const wp = await up();
+        const keyless = http.createServer((req, res) => {
+            if (req.method === 'GET') { req.pipe(http.request(wp.url + req.url, { method: 'GET' }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); })); return; }
+            req.resume(); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'write key required' }));
+        });
+        await new Promise(r => keyless.listen(0, '127.0.0.1', r));
+        servers.push({ server: keyless });
+        const cfg = cfgFor(`http://127.0.0.1:${keyless.address().port}`);
+        for (const k of ['k-one', 'k-two', 'k-three']) sync.enqueue(cfg, add(k, k));
+        const later = Date.now() + 3 * sync.PARK_AGE_MS;
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 2; i++) await sync.flush(cfg, { now: () => (i ? later : Date.now()) });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(3);
+    });
+
+    it('with the real timeouts, a slow project at the head of the queue does not stop the others', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url }); // production defaults: 2 s per call
+        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' });
+        wp.state.slowFor = new Set(['slow']);
+        for (const k of ['s-a', 's-b', 's-c']) sync.enqueue(cfg, add(k, k, { project: '/tmp/slow' }));
+        await sync.flush(cfg); // the slow project fails once and is known as troubled from now on
+        const t0 = Date.now();
+        const r = await sync.submit(cfg, add('healthy', 'Healthy')); // default 4 s deadline
+        expect(r.result && r.result.id).toMatch(/TASK-/);
+        expect(Date.now() - t0).toBeLessThan(4000);
+    }, 30000);
 
     it('tries while Watchpost gave no answer do not count toward parking', async () => {
         const down = cfgFor(DOWN);
