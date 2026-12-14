@@ -574,7 +574,13 @@ const writeProjects = (data) => {
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
 // Which projects Assembly Line (the PC runner) works on: one switch per project, read by the runner (Noam 14.12.2026).
-require('./modules/assembly-line').mountAssemblyLineRoutes(app, { readProjects, who: writeGuard.who });
+// A tapped suggestion becomes one task in Assembly Line's own plan (its .watchpost/db.sqlite), for the agents to connect it.
+require('./modules/assembly-line').mountAssemblyLineRoutes(app, { readProjects, who: writeGuard.who,
+    addTask: ({ title, key, why }) => {
+        const home = (readProjects().projects || []).find(p => p.name === 'assembly-line' && !p.archived);
+        if (!home || !fs.existsSync(path.join(home.root, '.watchpost', 'db.sqlite'))) throw new Error('the assembly-line project has no task database');
+        return planDbWrite.add(home.root, { title, key, lane: 'general', priority: 'high', why, agent: 'watchpost-assembly-line' });
+    } });
 
 // Optional plugins (plugins/<name>/plugin.js, off unless turned on in ~/.config/watchpost/plugins.json).
 require('./lib/plugins').loadPlugins(app, { services: require('./lib/plugins/services').createServices({
