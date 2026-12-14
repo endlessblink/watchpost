@@ -43,6 +43,16 @@ const contractFor = (settings, task, touches = [`work/${task}.txt`]) =>
     createContract(store, { project: 'demo', repo, settings, task, done: [{ name: 'x', run: 'true' }], touches });
 const behave = (task, b) => fs.writeFileSync(path.join(root, 'behaviour', task), b);
 const status = id => d.runs(id).map(r => r.status);
+// Wait for a builder's spend to be on disk, however busy the machine is (a fixed sleep raced, 14.12).
+async function spendWritten(id, timeoutMs = 15000) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+        const run = d.running().find(r => r.task === id);
+        try { if (run && JSON.parse(fs.readFileSync(path.join(d.runDir(run), 'progress.json'), 'utf8')).spentUsd) return; } catch { /* not written yet */ }
+        if (Date.now() > end) throw new Error(`${id}: no spend written within ${timeoutMs} ms`);
+        await sleep(50);
+    }
+}
 async function settle(ms = 4000) {
     const until = Date.now() + ms;
     while (Date.now() < until) { d.tick(); if (!d.running().length) return; await sleep(50); }
@@ -120,7 +130,7 @@ describe('dispatcher', () => {
         contractFor(s, 'TASK-1'); behave('TASK-1', 'stuck');
         contractFor(s, 'TASK-2'); behave('TASK-2', 'spender');
         d.step();
-        await sleep(300); d.tick();
+        await spendWritten('TASK-2'); d.tick();
         expect(status('TASK-2')).toEqual(['over-spend']);
         await sleep(1200); d.tick();
         expect(status('TASK-1')).toEqual(['over-time']);
@@ -128,6 +138,17 @@ describe('dispatcher', () => {
         expect(q.map(x => [x.task, x.kind, x.safety]).sort()).toEqual([['TASK-1', 'over-time', 1], ['TASK-2', 'over-spend', 1]]);
         expect(d.plan.task('TASK-1').status).toBe('paused');
         expect(d.pick()).toEqual([]);
+    });
+
+    it('a run over both its spend and its time is stopped for its spend (14.12: the over-spend test raced on a busy PC)', async () => {
+        const s = setup({ minutesPerTask: 0.02, stallMinutes: 10 });
+        contractFor(s, 'TASK-2'); behave('TASK-2', 'spender');
+        d.step();
+        await spendWritten('TASK-2');
+        const now = Date.now();
+        d.clock = () => now + 60 * 1000; // the first look comes after the time limit, as on a loaded machine
+        d.tick();
+        expect(status('TASK-2')).toEqual(['over-spend']);
     });
 
     it('a retry is told why the earlier attempt was not accepted', async () => {

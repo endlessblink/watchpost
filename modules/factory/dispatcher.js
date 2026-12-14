@@ -289,8 +289,10 @@ class Dispatcher {
                 continue;
             }
             const elapsed = (t - Date.parse(run.started_at)) / 1000;
-            if (elapsed > this.limits.minutesPerTask * 60) { this.stop(run, 'over-time', `over its time limit (${this.limits.minutesPerTask} min)`); continue; }
+            // Spend first: a run over both limits is stopped for the one that costs money, so Noam decides on the spend
+            // (14.12: on a busy PC the first look came after the time limit and named a spending run "over-time").
             if (spend > this.limits.spendPerTaskUsd) { this.stop(run, 'over-spend', `over its usage limit ($${spend.toFixed(2)} of $${this.limits.spendPerTaskUsd}, the CLI's own estimate; on sign-in no money is charged per use)`); continue; }
+            if (elapsed > this.limits.minutesPerTask * 60) { this.stop(run, 'over-time', `over its time limit (${this.limits.minutesPerTask} min)`); continue; }
             let lastCommit = 0;
             try { lastCommit = Number(git(run.copy, 'log', '-1', '--format=%ct')) * 1000; } catch { /* no commits */ }
             // A file the builder edited in its copy is progress too (8.12.2026 Desk attempt 5: a builder whose log stays empty
