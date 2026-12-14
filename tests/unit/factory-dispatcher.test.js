@@ -53,6 +53,21 @@ async function spendWritten(id, timeoutMs = 15000) {
         await sleep(50);
     }
 }
+// Wait for a real event on disk or in the dispatcher, not a fixed clock (TASK-1863, 14.12: at load 16-18 a builder's start
+// took longer than the 1.2 s the old sleeps allowed).
+async function until(what, cond, timeoutMs = 15000) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+        if (cond()) return;
+        if (Date.now() > end) throw new Error(`${what}: not within ${timeoutMs} ms`);
+        await sleep(50);
+    }
+}
+const copyOf = id => d.running().find(r => r.task === id)?.copy;
+const progressWritten = id => { const run = d.running().find(r => r.task === id); return !!run && fs.existsSync(path.join(d.runDir(run), 'progress.json')); };
+async function tickUntil(id, want, timeoutMs = 15000) {
+    await until(`${id} ${want}`, () => { d.tick(); return status(id).includes(want); }, timeoutMs);
+}
 async function settle(ms = 4000) {
     const until = Date.now() + ms;
     while (Date.now() < until) { d.tick(); if (!d.running().length) return; await sleep(50); }
@@ -98,7 +113,7 @@ describe('dispatcher', () => {
     });
 
     it('each builder works in its own copy and branch; the plan follows', async () => {
-        const s = setup();
+        const s = setup({ stallMinutes: 10 }); // about copies and branches, not stalls: a slow start on a busy PC is no stall (TASK-1863)
         for (const t of ['TASK-1', 'TASK-2', 'TASK-3']) contractFor(s, t);
         const ids = d.step();
         expect(ids).toHaveLength(3);
@@ -117,8 +132,10 @@ describe('dispatcher', () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'stuck');
         d.step();
-        await sleep(1600);
+        await until('TASK-1 progress note', () => progressWritten('TASK-1'));
         d.tick();
+        expect(status('TASK-1')).toEqual(['building']); // its note is fresh: not stalled yet
+        await tickUntil('TASK-1', 'stalled');
         expect(status('TASK-1')).toEqual(['stalled']);
         expect(store.db.prepare("SELECT detail FROM events WHERE kind='stalled'").get().detail).toMatch(/no progress/);
         expect(d.plan.task('TASK-1').status).toBe('planned');
@@ -132,7 +149,7 @@ describe('dispatcher', () => {
         d.step();
         await spendWritten('TASK-2'); d.tick();
         expect(status('TASK-2')).toEqual(['over-spend']);
-        await sleep(1200); d.tick();
+        await tickUntil('TASK-1', 'over-time');
         expect(status('TASK-1')).toEqual(['over-time']);
         const q = store.openQuestions('demo');
         expect(q.map(x => [x.task, x.kind, x.safety]).sort()).toEqual([['TASK-1', 'over-time', 1], ['TASK-2', 'over-spend', 1]]);
@@ -367,6 +384,8 @@ describe('dispatcher', () => {
         // a builder that only edits files (no note, no log, no commit) is not stalled while it keeps editing
         behave('TASK-2', 'editor'); // edits for 3s, stall limit 1.2s
         d.start('TASK-2');
+        // from its first edit on (a busy PC may take over 1.2 s to start it, TASK-1863), its edits keep it alive
+        await until('TASK-2 first edit', () => { const c = copyOf('TASK-2'); return !!c && fs.existsSync(path.join(c, 'scratch.txt')); });
         for (let i = 0; i < 6; i++) { await sleep(500); d.tick(); }
         expect(status('TASK-2')).not.toContain('stalled');
         await settle();
