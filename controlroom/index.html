@@ -77,6 +77,11 @@
                 <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
             </button>
             <p class="line-sub" id="lineSub">הפרויקטים שפס הייצור בודק, ממזג ומשחרר במחשב.</p>
+            <!-- Active lately and not covered by the line (Noam 14.12.2026): a one-tap suggestion to add each -->
+            <div class="line-suggest" id="lineSuggest" hidden>
+                <p class="line-suggest-title">פעיל לאחרונה ולא בפס</p>
+                <div class="line-suggest-list" id="lineSuggestList"></div>
+            </div>
             <div class="line-list" id="lineList"></div>
             <button class="line-more" id="lineMore" type="button" aria-expanded="false" hidden></button>
             <p class="line-error" id="lineError" role="alert" hidden></p>
@@ -1392,6 +1397,7 @@ const line = {
 function lineOpen(open) {
     line.head.setAttribute('aria-expanded', String(open));
     line.list.hidden = line.sub.hidden = !open;
+    if (line.suggest) renderSuggest();
     line.more.hidden = !open || line.items.every(p => p.on);
     localStorage.setItem('cr-line-open', open ? '1' : '0');
 }
@@ -1413,12 +1419,54 @@ function renderLine() {
         </label>` : '').join('');
 }
 line.more.addEventListener('click', () => { line.showOff = !line.showOff; renderLine(); });
+// Suggestions: projects Noam worked in during the last days that the line does not really cover (not on GitHub, not
+// connected, off, only checking, or running live from another copy). Assembly Line finds them; one tap adds.
+line.suggest = document.getElementById('lineSuggest');
+line.suggestList = document.getElementById('lineSuggestList');
+line.suggestions = [];
+function renderSuggest() {
+    line.suggest.hidden = !line.suggestions.length || line.list.hidden;
+    const onLine = s => line.items.some(p => p.on && (p.project === s.project || (s.repo && (p.repos || [p.repo]).some(r => String(r || '').toLowerCase() === s.repo.toLowerCase()))));
+    line.suggestList.innerHTML = line.suggestions.map((s, i) => `
+        <div class="line-suggest-row" data-i="${i}">
+            <span class="line-text">
+                <span class="line-name"><bdi>${escHtml(s.project)}</bdi></span>
+                <span class="line-why">${escHtml(s.gaps.map(g => g.text).join(' · ')).replace(/(\d+) /g, '$1&nbsp;')}</span>
+            </span>
+            ${s.added
+                ? `<span class="line-added">נוסף${s.added.task ? ` · משימה ${escHtml(s.added.task.id)}` : ''}</span>`
+                : `<span class="line-acts">
+                    <button class="line-act add" type="button" data-act="add">${onLine(s) ? 'להשלים' : 'להוסיף'}</button>
+                    <button class="line-act" type="button" data-act="later">לא עכשיו</button>
+                </span>`}
+        </div>`).join('');
+}
+line.suggestList.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.line-act');
+    const row = btn && btn.closest('.line-suggest-row');
+    const s = row && line.suggestions[Number(row.dataset.i)];
+    if (!s) return;
+    row.classList.add('busy');
+    line.error.hidden = true;
+    try {
+        const res = await fetch('/api/assembly-line/suggestions/' + encodeURIComponent(s.project), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: btn.dataset.act }) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        await loadLine();
+    } catch (err) {
+        row.classList.remove('busy');
+        line.error.textContent = `לא נשמר: ${err.message}`;
+        line.error.hidden = false;
+    }
+});
 async function loadLine() {
     const data = await apiFetch('/api/assembly-line/projects');
     if (!data || !Array.isArray(data.projects)) return;
     line.items = data.projects;
-    line.section.hidden = !line.items.length;
+    line.suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
+    line.section.hidden = !line.items.length && !line.suggestions.length;
     renderLine();
+    renderSuggest();
 }
 line.head.addEventListener('click', () => lineOpen(line.head.getAttribute('aria-expanded') !== 'true'));
 line.list.addEventListener('change', async (e) => {

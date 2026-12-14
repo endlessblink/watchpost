@@ -10,6 +10,13 @@
 //   GET  /api/assembly-line/projects        every project that has a GitHub repo, with on/off (the runner reads this)
 //   POST /api/assembly-line/projects/:name  {"on": true|false}: only Noam (his key, a paired phone) or a Watchpost page;
 //                                           an agent's key may not flip it.
+// Suggestions (Noam 14.12.2026, after life-boat was on but never ran: "אם אני פעיל בפרויקט, אז אולי אסמבלי ... צריך
+// להציע לי להוסיף אותו"): Assembly Line writes coverage.json (merge_guard/coverage.py) with every project he was active in
+// lately and what keeps it off the line. The GET above also returns those with a gap as `suggestions`.
+//   POST /api/assembly-line/suggestions/:name  {"action": "add"}   switch on (when it has a repo) + one Assembly Line
+//                                                                  task to connect it, listing the reasons
+//                                              {"action": "later"} hidden for 30 days
+//   Same rule: only Noam or a Watchpost page.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -19,14 +26,52 @@ function storeFile(env = process.env) {
     return env.WATCHPOST_ASSEMBLY_LINE_FILE || path.join(env.HOME || os.homedir(), '.local', 'share', 'watchpost', 'assembly-line.json');
 }
 
+function coverageFile(env = process.env) {
+    return env.WATCHPOST_ASSEMBLY_LINE_COVERAGE || path.join(env.HOME || os.homedir(), '.local', 'share', 'merge-guard', 'coverage.json');
+}
+
+const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
 function readStore(file) {
     try {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return { projects: data.projects && typeof data.projects === 'object' ? data.projects : {}, changes: Array.isArray(data.changes) ? data.changes : [] };
-    } catch { return { projects: {}, changes: [] }; }
+        return { projects: obj(data.projects), changes: Array.isArray(data.changes) ? data.changes : [],
+            later: obj(data.later), added: obj(data.added) };
+    } catch { return { projects: {}, changes: [], later: {}, added: {} }; }
+}
+
+function readCoverage(file) {
+    try {
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return Array.isArray(data.projects) ? data : null;
+    } catch { return null; }
+}
+
+const STALE_S = 3 * 3600; // an answer older than this (the watchdog writes every 30 min) shows nothing rather than old news
+const LATER_MS = 30 * 24 * 3600 * 1000;
+
+// The active projects that Assembly Line does not cover, minus the ones Noam put off. One he tapped "add" on stays,
+// marked `added` with its task, until the gaps are gone.
+function listSuggestions(coverage, store, now = Date.now()) {
+    if (!coverage || now / 1000 - (coverage.at || 0) > STALE_S) return [];
+    return coverage.projects.filter(p => p && p.project && Array.isArray(p.gaps) && p.gaps.length).filter(p => {
+        const later = store.later?.[p.project];
+        return !(later && Date.parse(later.until) > now);
+    }).map(p => ({ project: p.project, repo: p.repo || null, root: p.root || null, activeAt: p.active_at || null,
+        gaps: p.gaps.map(g => ({ code: g.code, text: g.text })), added: store.added?.[p.project] || null }));
+}
+
+// The task that hands the connecting to the agents: what is missing, in the order it has to be fixed.
+function connectTask(s) {
+    const label = s.project;
+    return { title: `לחבר את ${label} לפס הייצור`.slice(0, 80), key: `assembly-line-connect-${label}`.replace(/[^A-Za-z0-9._-]+/g, '-'),
+        why: `פעיל לאחרונה ולא מכוסה בפס: ${s.gaps.map(g => g.text).join('; ')}. תיקייה: ${s.root || '?'}. ` +
+            'Noam tapped "להוסיף" in Watchpost (14.12 rule: active projects get suggested). Follow docs/HOW-IT-WORKS.md ' +
+            '"Connect a new repo"; save and push the work first; never push a live bot\'s folder without checking what runs.' };
 }
 
 function writeStore(file, data) {
+    for (const k of ['later', 'added']) if (data[k] && !Object.keys(data[k]).length) delete data[k];
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 1) + '\n');
@@ -112,13 +157,45 @@ function setOn(store, project, on, by, at = new Date().toISOString()) {
     return store.projects[project.name];
 }
 
-function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), repoOf = makeRemoteReader(), express = require('express') } = {}) {
+function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), coverage = coverageFile(), addTask = null,
+    repoOf = makeRemoteReader(), now = Date.now, express = require('express') } = {}) {
     const projectsNow = () => readProjects().projects || [];
     app.get('/api/assembly-line/projects', (_req, res) => {
         const store = readStore(file);
         const projects = projectsNow();
         const owner = ownOwner(repoOf, { projects, store });
-        res.set('Cache-Control', 'no-store').json({ projects: listSelection(projects, store, repoOf, { owner }), changes: store.changes.slice(0, 20) });
+        const cov = readCoverage(coverage);
+        res.set('Cache-Control', 'no-store').json({ projects: listSelection(projects, store, repoOf, { owner }), changes: store.changes.slice(0, 20),
+            suggestions: listSuggestions(cov, store, now()), coverageAt: cov?.at || null });
+    });
+    app.post('/api/assembly-line/suggestions/:name', express.json(), async (req, res) => {
+        const by = who(req);
+        if (!['noam', 'page'].includes(by)) return res.status(403).json({ error: 'only Noam, or a Watchpost page he opened, can act on a suggestion' });
+        const action = req.body?.action;
+        if (!['add', 'later'].includes(action)) return res.status(400).json({ error: 'send {"action": "add"} or {"action": "later"}' });
+        const s = listSuggestions(readCoverage(coverage), readStore(file), now()).find(x => x.project === req.params.name);
+        if (!s) return res.status(404).json({ error: `no open suggestion for "${String(req.params.name).slice(0, 200)}"` });
+        const at = new Date(now()).toISOString();
+        const byName = by === 'page' ? 'noam (Watchpost page)' : 'noam';
+        if (action === 'later') {
+            const store = readStore(file);
+            store.later[s.project] = { until: new Date(now() + LATER_MS).toISOString(), at, by: byName };
+            writeStore(file, store);
+            return res.json({ project: s.project, later: store.later[s.project] });
+        }
+        let task = null;
+        try {
+            task = addTask ? await addTask(connectTask(s)) : null;
+        } catch (e) {
+            return res.status(500).json({ error: `the task was not created: ${String(e.message || e).slice(0, 200)}` });
+        }
+        const store = readStore(file);
+        const project = projectsNow().find(p => namesOf(p).includes(s.project) || (s.root && p.root === s.root));
+        const on = !!(project && s.repo);
+        if (on) setOn(store, project, true, byName, at);
+        store.added[s.project] = { at, by: byName, task: task ? { id: task.id, title: task.title } : null, switchedOn: on };
+        writeStore(file, store);
+        res.json({ project: s.project, on, task: store.added[s.project].task });
     });
     app.post('/api/assembly-line/projects/:name', express.json(), (req, res) => {
         const by = who(req);
@@ -133,4 +210,4 @@ function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), r
     });
 }
 
-module.exports = { mountAssemblyLineRoutes, listSelection, ownOwner, setOn, readStore, writeStore, githubRepo, makeRemoteReader, findEntry, storeFile };
+module.exports = { mountAssemblyLineRoutes, listSelection, listSuggestions, connectTask, readCoverage, coverageFile, ownOwner, setOn, readStore, writeStore, githubRepo, makeRemoteReader, findEntry, storeFile };
