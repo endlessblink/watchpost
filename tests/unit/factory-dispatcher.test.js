@@ -130,6 +130,17 @@ describe('dispatcher', () => {
         expect(d.pick()).toEqual([]);
     });
 
+    it('a run over both its spend and its time is stopped for its spend (14.12: the over-spend test raced on a busy PC)', async () => {
+        const s = setup({ minutesPerTask: 0.02, stallMinutes: 10 });
+        contractFor(s, 'TASK-2'); behave('TASK-2', 'spender');
+        d.step();
+        await sleep(300);
+        const now = Date.now();
+        d.clock = () => now + 60 * 1000; // the first look comes after the time limit, as on a loaded machine
+        d.tick();
+        expect(status('TASK-2')).toEqual(['over-spend']);
+    });
+
     it('a retry is told why the earlier attempt was not accepted', async () => {
         const s = setup();
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
