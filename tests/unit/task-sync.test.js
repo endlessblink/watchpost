@@ -15,7 +15,8 @@ const PROJECT = '/tmp/fake-project';
 
 // A small stand-in for Watchpost's three task endpoints, writing the same plan format.
 function fakeWatchpost({ hang = false } = {}) {
-    const state = { md: '# Plan\n\n## Roadmap\n\n### TASK-001: Old task\n\n**Status**: Todo\n', calls: [], refuseAdd: false };
+    const state = { md: '# Plan\n\n## Roadmap\n\n### TASK-001: Old task\n\n**Status**: Todo\n', calls: [], refuseAdd: false,
+        failTitles: new Set(), extraProjects: [], noPlan: new Set() };
     const server = http.createServer((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -25,14 +26,23 @@ function fakeWatchpost({ hang = false } = {}) {
             if (hang) return; // never answers
             const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
             const b = body ? JSON.parse(body) : {};
-            if (req.method === 'GET' && req.url === '/api/projects') return send(200, { projects: [{ name: 'fake', root: PROJECT }, { name: 'other', root: '/tmp/other' }] });
+            if (req.method === 'GET' && req.url === '/api/projects') return send(200, { projects: [{ name: 'fake', root: PROJECT }, { name: 'other', root: '/tmp/other' }, ...state.extraProjects] });
             if (req.method === 'GET' && req.url.startsWith('/api/master-plan')) {
+                const asked = new URL(req.url, 'http://x').searchParams.get('project');
+                // Express's default page when a route throws: a 500 that is not JSON.
+                if (state.throwsFor && state.throwsFor.has(asked)) { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('<pre>TypeError: boom</pre>'); }
+                if (state.slowFor && state.slowFor.has(asked)) return; // never answers for that project
+                // Watchpost's real answer when the project's plan file does not exist (server.js /api/master-plan).
+                if (state.noPlan.has(asked)) return send(500, { error: 'Failed to read MASTER_PLAN.md', details: `ENOENT: no such file or directory, open '/tmp/${asked}/MASTER_PLAN.md'` });
                 if (!req.url.includes('project=fake')) return send(200, { content: 'WRONG PLAN' });
                 return send(200, { content: state.md });
             }
             if (req.method === 'POST' && b.project !== 'fake') return send(500, { error: 'wrote to the wrong project' });
             if (req.method === 'POST' && req.url === '/api/task/add') {
                 if (state.refuseAdd) return send(400, { error: 'Title too long' });
+                if (state.failTitles.has(b.title)) return send(500, { error: 'Internal error' });
+                if (state.htmlFailTitles && state.htmlFailTitles.has(b.title)) { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('<pre>TypeError</pre>'); }
+                if (state.onAdd) state.onAdd(b);
                 const ids = [...state.md.matchAll(/TASK-(\d+)/g)].map(m => Number(m[1]));
                 const id = `TASK-${String(Math.max(0, ...ids) + 1).padStart(3, '0')}`;
                 state.md += `\n### ${id}: ${b.title}\n\n**Priority**: ${b.priority}\n**Status**: Backlog\n\n${b.description}\n`;
@@ -227,6 +237,239 @@ describe('wp-task sync', () => {
         await sync.submit(cfg, add('stuck', 'Stuck'));
         const r = await sync.reconcile(cfg, { now: Date.now() + 3600000 });
         expect(r.issues.join('\n')).toMatch(/Waiting in queue \d+ min: add "stuck"/);
+    });
+
+    // 14.12: the queue is shared by every project. One change that kept failing (139 times) held 54 changes
+    // of all projects for 14 hours, because flush stopped at the first failure.
+    it('one change that keeps failing never holds the changes of other tasks', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Stuck task');
+        await sync.submit(cfg, add('stuck', 'Stuck task'));
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'stuck', to: 'done' });
+        const r = await sync.submit(cfg, add('behind', 'Behind it'));
+        expect(r.result && r.result.id).toMatch(/TASK-/);
+        expect(sync.findTask(wp.state.md, 'behind')).not.toBeNull();
+        // Order still holds within the stuck task: its status change waits behind its add.
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
+        expect(wp.state.calls.filter(c => c.startsWith('POST /api/task/TASK'))).toHaveLength(0);
+        wp.state.failTitles.clear();
+        const f = await sync.flush(cfg);
+        expect(f).toMatchObject({ sent: 2, pending: 0 });
+        expect(sync.findTask(wp.state.md, 'stuck').status).toBe('done');
+    });
+
+    it('stops at once when Watchpost does not answer, since every change would fail alike', async () => {
+        const cfg = cfgFor(DOWN);
+        await sync.submit(cfg, add('a-down', 'A'));
+        await sync.submit(cfg, add('b-down', 'B'));
+        const log = fs.readFileSync(cfg.logFile, 'utf8').split('\n').filter(l => /will retry/.test(l));
+        // Each submit tried only the first change, never walked the whole queue against a dead address.
+        expect(log).toHaveLength(2);
+        expect(log.every(l => l.includes('"key":"a-down"'))).toBe(true);
+    });
+
+    it('a change filed under a folder with no plan is refused at once, naming the projects inside it', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.extraProjects.push({ name: 'umbrella', root: '/tmp/umbrella' }, { name: 'paper-bot', root: '/tmp/umbrella/paper-bot' });
+        wp.state.noPlan.add('umbrella');
+        const r = await sync.submit(cfg, { kind: 'status', project: '/tmp/umbrella', key: 'paperbot-voice-writer', to: 'done' });
+        expect(r.refused).toBe(true);
+        const dead = JSON.parse(fs.readFileSync(path.join(cfg.deadDir, sync.deadFiles(cfg)[0]), 'utf8'));
+        expect(dead.error).toMatch(/no MASTER_PLAN\.md.*wrong --project folder.*paper-bot/);
+        const rep = await sync.reconcile(cfg);
+        expect(rep.report).toMatch(/Refused by Watchpost: status "paperbot-voice-writer"/);
+    });
+
+    it('parks a change that failed again and again for hours, with the later changes of that task, and raises it', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Never lands');
+        await sync.submit(cfg, add('never', 'Never lands'));
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'never', to: 'done' });
+        // Same failure, but not yet long enough: it stays queued.
+        const [first] = sync.queueFiles(cfg);
+        const f1 = path.join(cfg.queueDir, first);
+        fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fs.readFileSync(f1, 'utf8')), failedAnswers: sync.PARK_ATTEMPTS + 5 }));
+        await sync.flush(cfg);
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
+        // Hours later it is parked, and the status change behind it goes with it.
+        const later = Date.now() + sync.PARK_AGE_MS + 60000;
+        const f = await sync.flush(cfg, { now: () => later });
+        expect(f).toMatchObject({ parked: 2, pending: 0 });
+        expect(sync.deadFiles(cfg)).toHaveLength(2);
+        const rep = await sync.reconcile(cfg);
+        expect(rep.report).toMatch(/Parked after failing again and again: add "never": Watchpost failed it \d+ times over \d+ min/);
+        expect(rep.report).toMatch(/Parked after failing again and again: status "never": an earlier change of this task was parked/);
+        expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/"level":"error","msg":"parked in dead-letter/);
+    });
+
+    it('a proxy answering 502 while Watchpost is down parks nothing, however long it lasts', async () => {
+        const proxy = http.createServer((req, res) => { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); res.end('<html>Bad Gateway</html>'); });
+        await new Promise(r => proxy.listen(0, '127.0.0.1', r));
+        servers.push({ server: proxy });
+        const cfg = cfgFor(`http://127.0.0.1:${proxy.address().port}`);
+        await sync.submit(cfg, add('p-one', 'One'));
+        await sync.submit(cfg, add('p-two', 'Two', { project: '/tmp/other' }));
+        const later = Date.now() + 10 * sync.PARK_AGE_MS;
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 5; i++) await sync.flush(cfg, { now: () => later });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
+        expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/Watchpost unreachable \(502/);
+    });
+
+    it('a project whose route throws (a 500 that is not JSON) or never answers holds only its own changes, then parks', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.extraProjects.push({ name: 'broken', root: '/tmp/broken' }, { name: 'slow', root: '/tmp/slow' });
+        wp.state.throwsFor = new Set(['broken']);
+        wp.state.slowFor = new Set(['slow']);
+        await sync.submit(cfg, add('b-1', 'B', { project: '/tmp/broken' }));
+        await sync.submit(cfg, add('s-1', 'S', { project: '/tmp/slow' }));
+        const r = await sync.submit(cfg, add('fine-1', 'Fine'), { deadlineMs: 8000 });
+        expect(r.result && r.result.id).toMatch(/TASK-/);
+        const t0 = Date.now();
+        // One flush every 7 minutes: 20 counted failures over 2 h 13 min.
+        for (let i = 0; i <= sync.PARK_ATTEMPTS; i++) await sync.flush(cfg, { deadlineMs: 8000, now: () => t0 + i * 7 * 60000 });
+        expect(sync.queueFiles(cfg)).toHaveLength(0);
+        expect(sync.deadFiles(cfg)).toHaveLength(2);
+    }, 60000);
+
+    it('parking a change never parks another project\'s change with the same key', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Same key here');
+        await sync.submit(cfg, add('same-key', 'Same key here'));
+        const [first] = sync.queueFiles(cfg);
+        const f1 = path.join(cfg.queueDir, first);
+        fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fs.readFileSync(f1, 'utf8')), failedAnswers: sync.PARK_ATTEMPTS, firstFailedAt: new Date(0).toISOString() }));
+        const otherItem = path.join(cfg.queueDir, '999999999999999-other.json');
+        fs.writeFileSync(otherItem, JSON.stringify({ ...add('same-key', 'Other', { project: '/tmp/other' }), queuedAt: new Date().toISOString(), attempts: 0 }));
+        wp.state.failTitles.add('Other'); // keep it queued; it must not be parked with the first
+        await sync.flush(cfg);
+        expect(sync.deadFiles(cfg)).toEqual([first]);
+        expect(fs.existsSync(otherItem)).toBe(true);
+    });
+
+    it('a refused write key (401) holds the queue as it is and never parks anything', async () => {
+        const wp = await up();
+        const keyless = http.createServer((req, res) => {
+            if (req.method === 'GET') { req.pipe(http.request(wp.url + req.url, { method: 'GET' }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); })); return; }
+            req.resume(); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'write key required' }));
+        });
+        await new Promise(r => keyless.listen(0, '127.0.0.1', r));
+        servers.push({ server: keyless });
+        const cfg = cfgFor(`http://127.0.0.1:${keyless.address().port}`);
+        for (const k of ['k-one', 'k-two', 'k-three']) sync.enqueue(cfg, add(k, k));
+        const later = Date.now() + 3 * sync.PARK_AGE_MS;
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 2; i++) await sync.flush(cfg, { now: () => (i ? later : Date.now()) });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(3);
+    });
+
+    it('with the real timeouts, a slow project at the head of the queue does not stop the others', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url }); // production defaults: 2 s per call
+        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' });
+        wp.state.slowFor = new Set(['slow']);
+        for (const k of ['s-a', 's-b', 's-c']) sync.enqueue(cfg, add(k, k, { project: '/tmp/slow' }));
+        await sync.flush(cfg); // the slow project fails once and is known as troubled from now on
+        const t0 = Date.now();
+        const r = await sync.submit(cfg, add('healthy', 'Healthy')); // default 4 s deadline
+        expect(r.result && r.result.id).toMatch(/TASK-/);
+        expect(Date.now() - t0).toBeLessThan(4000);
+    }, 30000);
+
+    it('one task whose route throws holds only that task, not the rest of its project', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.htmlFailTitles = new Set(['Throws']);
+        sync.enqueue(cfg, add('throws', 'Throws'));
+        const second = sync.enqueue(cfg, add('innocent', 'Innocent'));
+        const f2 = path.join(cfg.queueDir, second);
+        fs.writeFileSync(f2, JSON.stringify({ ...JSON.parse(fs.readFileSync(f2, 'utf8')), failedAnswers: 1, firstFailedAt: new Date().toISOString() }));
+        const f = await sync.flush(cfg);
+        expect(f.sent).toBe(1);
+        expect(sync.findTask(wp.state.md, 'innocent')).not.toBeNull();
+    });
+
+    it('an outage leaves the change at the head of the queue untouched as to failures', async () => {
+        const cfg = cfgFor(DOWN);
+        await sync.submit(cfg, add('head', 'Head'));
+        const it = JSON.parse(fs.readFileSync(path.join(cfg.queueDir, sync.queueFiles(cfg)[0]), 'utf8'));
+        expect(it.failedAnswers || 0).toBe(0);
+    });
+
+    it('many flushes in a few minutes count as one failure, so parking really takes hours', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Burst');
+        sync.enqueue(cfg, add('burst', 'Burst'));
+        const t0 = Date.now();
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 10; i++) await sync.flush(cfg, { now: () => t0 + i * 1000 });
+        await sync.flush(cfg, { now: () => t0 + sync.PARK_AGE_MS + 60000 });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        const it = JSON.parse(fs.readFileSync(path.join(cfg.queueDir, sync.queueFiles(cfg)[0]), 'utf8'));
+        expect(it.failedAnswers).toBe(2);
+    });
+
+    it('a flush never runs past its own deadline, even when one call would take longer', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url, WP_TASK_REQUEST_TIMEOUT_MS: '2000' });
+        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' }, { name: 'slow2', root: '/tmp/slow2' });
+        wp.state.slowFor = new Set(['slow', 'slow2']);
+        sync.enqueue(cfg, add('slow-1', 'Slow', { project: '/tmp/slow' }));
+        sync.enqueue(cfg, add('slow-2', 'Slow too', { project: '/tmp/slow2' }));
+        const t0 = Date.now();
+        // The first change gets its full 2 s; the second is cut at the 2.5 s deadline (else 4 s).
+        await sync.flush(cfg, { deadlineMs: 2500 });
+        expect(Date.now() - t0).toBeLessThan(3300);
+    });
+
+    it('slow projects that never answer go behind a healthy change within a few runs', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url }); // production: 2 s per call, 4 s per run
+        wp.state.slowFor = new Set(['s1', 's2', 's3']);
+        for (const n of ['s1', 's2', 's3']) {
+            wp.state.extraProjects.push({ name: n, root: `/tmp/${n}` });
+            sync.enqueue(cfg, add(`k-${n}`, n, { project: `/tmp/${n}` }));
+        }
+        sync.enqueue(cfg, add('healthy-late', 'Healthy late'));
+        for (let i = 0; i < 4 && !sync.findTask(wp.state.md, 'healthy-late'); i++) await sync.flush(cfg);
+        expect(sync.findTask(wp.state.md, 'healthy-late')).not.toBeNull();
+    }, 40000);
+
+    it('tries while Watchpost gave no answer do not count toward parking', async () => {
+        const down = cfgFor(DOWN);
+        await sync.submit(down, add('after-outage', 'After outage'));
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 2; i++) await sync.flush(down);
+        const wp = await up();
+        wp.state.failTitles.add('After outage');
+        const cfg = cfgFor(wp.url);
+        const f = await sync.flush(cfg, { now: () => Date.now() + 3 * sync.PARK_AGE_MS });
+        expect(f.parked).toBe(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(1);
+    });
+
+    it('a change queued while a flush runs is still sent in that run', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        sync.enqueue(cfg, add('first', 'First'));
+        wp.state.onAdd = b => { if (b.title === 'First') sync.enqueue(cfg, add('meanwhile', 'Meanwhile')); };
+        const f = await sync.flush(cfg);
+        expect(f).toMatchObject({ sent: 2, pending: 0 });
+        expect(sync.findTask(wp.state.md, 'meanwhile')).not.toBeNull();
+    });
+
+    it('order holds per Watchpost project, also when two folders of it file the same task', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Sub add');
+        await sync.submit(cfg, add('shared', 'Sub add', { project: PROJECT + '/health-app' }));
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'shared', to: 'done' });
+        expect(sync.deadFiles(cfg)).toHaveLength(0); // the status change waited instead of being refused
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
     });
 
     it('CLI: exit 0 and "queued" when Watchpost is down, exit 2 on a bad call', () => {
