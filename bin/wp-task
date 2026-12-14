@@ -65,7 +65,7 @@ async function main() {
     }
     if (cmd === 'flush') {
         const r = await sync.flush(cfg, { deadlineMs });
-        say(`wp-task: sent ${r.sent}, refused ${r.dead}, waiting ${r.pending}${r.error ? ` (${r.error})` : ''}`);
+        say(`wp-task: sent ${r.sent}, refused ${r.dead - r.parked}, parked ${r.parked}, waiting ${r.pending}${r.error ? ` (${r.error})` : ''}`);
         return 0;
     }
     if (cmd === 'reconcile') {
