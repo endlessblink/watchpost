@@ -185,4 +185,15 @@ describe('write guard, warn (the default)', () => {
         expect(lines[1]).toMatchObject({ why: 'unknown key', cwd: '/some/folder' });
         expect(JSON.stringify(lines)).not.toContain('wpf_');
     });
+
+    it('even in warn mode, an Assembly Line switch moves only for Noam or a page, never for an agent key or no key', async () => {
+        const flip = (headers, on) => s.call('POST', '/api/assembly-line/projects/scratch', { headers, body: { on } });
+        expect((await flip({}, true)).status).toBe(403);
+        expect((await flip(s.bearer(s.keys.agent), true)).status).toBe(403);
+        expect((await flip(s.bearer(s.keys.termfleet), true)).status).toBe(200);
+        const token = await s.page('/controlroom/');
+        expect((await flip({ 'X-Watchpost-Page': token, Origin: `http://localhost:${s.port}` }, false)).status).toBe(200);
+        const stored = JSON.parse(fs.readFileSync(path.join(s.home, '.local/share/watchpost/assembly-line.json'), 'utf8'));
+        expect(stored.projects.scratch).toMatchObject({ on: false, by: 'noam (Watchpost page)' });
+    });
 });

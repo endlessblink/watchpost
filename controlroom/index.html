@@ -69,6 +69,19 @@
 <!-- Main layout: projects on the left, notes beside them on wide screens -->
 <main class="layout">
     <div class="content-scroll" id="contentScroll">
+        <!-- Assembly Line: which projects the PC runner checks, merges and releases (Noam 14.12.2026) -->
+        <section class="line-section" id="lineSection" dir="rtl" lang="he" aria-labelledby="lineTitle" hidden>
+            <button class="line-head" id="lineHead" type="button" aria-expanded="true" aria-controls="lineList">
+                <span class="line-title" id="lineTitle">פס ייצור</span>
+                <span class="line-count" id="lineCount"></span>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <p class="line-sub" id="lineSub">הפרויקטים שפס הייצור בודק, ממזג ומשחרר במחשב.</p>
+            <div class="line-list" id="lineList"></div>
+            <button class="line-more" id="lineMore" type="button" aria-expanded="false" hidden></button>
+            <p class="line-error" id="lineError" role="alert" hidden></p>
+        </section>
+
         <div id="categorizedGrid">
             <div class="loading-state"><div class="spinner"></div> Loading projects</div>
         </div>
@@ -1366,6 +1379,73 @@ if (savedCustomOrder) {
 // Restore group-by preference from localStorage
 currentGroupBy = localStorage.getItem('cr-groupby') || 'category';
 document.getElementById('groupBySelect').value = currentGroupBy;
+
+// ── Assembly Line switches (Noam 14.12.2026) ──────────────────────────────
+// One switch per project with a GitHub repo. The PC runner reads the same list every minute; a project that is off
+// is not checked, merged or released by it. Writes go through the page's own token (an agent's key cannot flip one).
+const line = {
+    section: document.getElementById('lineSection'), head: document.getElementById('lineHead'),
+    list: document.getElementById('lineList'), sub: document.getElementById('lineSub'),
+    count: document.getElementById('lineCount'), error: document.getElementById('lineError'),
+    more: document.getElementById('lineMore'), items: [], showOff: false,
+};
+function lineOpen(open) {
+    line.head.setAttribute('aria-expanded', String(open));
+    line.list.hidden = line.sub.hidden = !open;
+    line.more.hidden = !open || line.items.every(p => p.on);
+    localStorage.setItem('cr-line-open', open ? '1' : '0');
+}
+// The ones on are always shown; the rest wait behind one button, so the list stays short.
+function renderLine() {
+    const on = line.items.filter(p => p.on).length;
+    const off = line.items.length - on;
+    line.count.textContent = `דלוקים: ${on}`;
+    line.more.textContent = line.showOff ? 'הסתר את הכבויים' : `עוד ${off} כבויים`;
+    line.more.setAttribute('aria-expanded', String(line.showOff));
+    line.more.hidden = !off || line.list.hidden;
+    line.list.innerHTML = line.items.map((p, i) => (p.on || line.showOff || p._shown) ? `
+        <label class="line-row${p.on ? '' : ' off'}" data-i="${i}">
+            <input class="line-switch" type="checkbox" role="switch" ${p.on ? 'checked' : ''} aria-label="${escHtml((p.label || p.project) + ': פס ייצור')}">
+            <span class="line-text">
+                <span class="line-name">${escHtml(p.label || p.project)}</span>
+                <span class="line-repo" dir="ltr">${escHtml((p.repo || '').split('/').pop() || p.project)}</span>
+            </span>
+        </label>` : '').join('');
+}
+line.more.addEventListener('click', () => { line.showOff = !line.showOff; renderLine(); });
+async function loadLine() {
+    const data = await apiFetch('/api/assembly-line/projects');
+    if (!data || !Array.isArray(data.projects)) return;
+    line.items = data.projects;
+    line.section.hidden = !line.items.length;
+    renderLine();
+}
+line.head.addEventListener('click', () => lineOpen(line.head.getAttribute('aria-expanded') !== 'true'));
+line.list.addEventListener('change', async (e) => {
+    const box = e.target.closest('.line-switch');
+    const row = box && box.closest('.line-row');
+    const p = row && line.items[Number(row.dataset.i)];
+    if (!p) return;
+    const want = box.checked;
+    row.classList.add('busy');
+    line.error.hidden = true;
+    try {
+        const res = await fetch('/api/assembly-line/projects/' + encodeURIComponent(p.project), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: want }) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        p.on = want;
+        p._shown = true; // a row just turned off stays where it is until the page reloads
+    } catch (err) {
+        box.checked = !want;
+        line.error.textContent = `לא נשמר: ${err.message}`;
+        line.error.hidden = false;
+    }
+    row.classList.remove('busy');
+    renderLine();
+});
+lineOpen(localStorage.getItem('cr-line-open') !== '0');
+loadLine();
+window.addEventListener('message', (e) => { if (e.data?.type === 'tab-activated') loadLine(); });
 </script>
 <script src="../dusk-select.js"></script>
 </body>
