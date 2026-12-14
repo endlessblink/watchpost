@@ -824,7 +824,36 @@ def main() -> int:
 
     args = ap.parse_args()
     root = resolve_root(args.cwd)
+    if args.cmd in WRITE_COMMANDS and plan_file_owns_tasks(root):
+        print(
+            f"refused: {root} keeps its tasks in MASTER_PLAN.md (not in database mode). Watchpost refills "
+            ".watchpost/db.sqlite from that file and deletes what the file does not have, so this write would be lost. "
+            "Write the task in MASTER_PLAN.md, or switch the project to database mode with `plan-db init`.",
+            file=sys.stderr,
+        )
+        return 2
     return args.fn(args, root)
+
+
+# Writes that a project whose plan file is the source would undo on Watchpost's next sync (14.12.2026: two tasks lost).
+WRITE_COMMANDS = {"add", "claim", "touch", "release", "handoff", "status", "done", "stale-hours"}
+
+
+def plan_file_owns_tasks(root: Path) -> bool:
+    if not (root / "MASTER_PLAN.md").exists():
+        return False
+    db_path = root / ".watchpost" / "db.sqlite"
+    if not db_path.exists():
+        return True
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15.0)
+        try:
+            row = conn.execute("select value from plan_meta where key = 'mode'").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True  # no plan_meta yet: never initialized, so the plan file is still the source
+    return not (row and row[0] == "db_first")
 
 
 if __name__ == "__main__":
