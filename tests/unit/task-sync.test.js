@@ -29,6 +29,9 @@ function fakeWatchpost({ hang = false } = {}) {
             if (req.method === 'GET' && req.url === '/api/projects') return send(200, { projects: [{ name: 'fake', root: PROJECT }, { name: 'other', root: '/tmp/other' }, ...state.extraProjects] });
             if (req.method === 'GET' && req.url.startsWith('/api/master-plan')) {
                 const asked = new URL(req.url, 'http://x').searchParams.get('project');
+                // Express's default page when a route throws: a 500 that is not JSON.
+                if (state.throwsFor && state.throwsFor.has(asked)) { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('<pre>TypeError: boom</pre>'); }
+                if (state.slowFor && state.slowFor.has(asked)) return; // never answers for that project
                 // Watchpost's real answer when the project's plan file does not exist (server.js /api/master-plan).
                 if (state.noPlan.has(asked)) return send(500, { error: 'Failed to read MASTER_PLAN.md', details: `ENOENT: no such file or directory, open '/tmp/${asked}/MASTER_PLAN.md'` });
                 if (!req.url.includes('project=fake')) return send(200, { content: 'WRONG PLAN' });
@@ -137,7 +140,8 @@ describe('wp-task sync', () => {
         // fails on a real hang, which would never return.
         expect(r.queued).toBe(true);
         expect(r.error).toMatch(/Watchpost unreachable \(timeout\)/);
-        expect(wp.state.calls).toHaveLength(1);
+        // The cut-off call, then one quick question to tell a down Watchpost from one slow change (14.12); both time out.
+        expect(wp.state.calls).toHaveLength(2);
         expect(Date.now() - t0).toBeLessThan(10000);
     });
 
@@ -313,6 +317,38 @@ describe('wp-task sync', () => {
         expect(sync.deadFiles(cfg)).toHaveLength(0);
         expect(sync.queueFiles(cfg)).toHaveLength(2);
         expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/Watchpost unreachable \(502/);
+    });
+
+    it('a project whose route throws (a 500 that is not JSON) or never answers holds only its own changes, then parks', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.extraProjects.push({ name: 'broken', root: '/tmp/broken' }, { name: 'slow', root: '/tmp/slow' });
+        wp.state.throwsFor = new Set(['broken']);
+        wp.state.slowFor = new Set(['slow']);
+        await sync.submit(cfg, add('b-1', 'B', { project: '/tmp/broken' }));
+        await sync.submit(cfg, add('s-1', 'S', { project: '/tmp/slow' }));
+        const r = await sync.submit(cfg, add('fine-1', 'Fine'), { deadlineMs: 8000 });
+        expect(r.result && r.result.id).toMatch(/TASK-/);
+        const later = Date.now() + sync.PARK_AGE_MS + 60000;
+        for (let i = 0; i < sync.PARK_ATTEMPTS; i++) await sync.flush(cfg, { deadlineMs: 8000, now: () => (i ? later : Date.now()) });
+        expect(sync.queueFiles(cfg)).toHaveLength(0);
+        expect(sync.deadFiles(cfg)).toHaveLength(2);
+    }, 60000);
+
+    it('parking a change never parks another project\'s change with the same key', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Same key here');
+        await sync.submit(cfg, add('same-key', 'Same key here'));
+        const [first] = sync.queueFiles(cfg);
+        const f1 = path.join(cfg.queueDir, first);
+        fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fs.readFileSync(f1, 'utf8')), failedAnswers: sync.PARK_ATTEMPTS, firstFailedAt: new Date(0).toISOString() }));
+        const otherItem = path.join(cfg.queueDir, '999999999999999-other.json');
+        fs.writeFileSync(otherItem, JSON.stringify({ ...add('same-key', 'Other', { project: '/tmp/other' }), queuedAt: new Date().toISOString(), attempts: 0 }));
+        wp.state.failTitles.add('Other'); // keep it queued; it must not be parked with the first
+        await sync.flush(cfg);
+        expect(sync.deadFiles(cfg)).toEqual([first]);
+        expect(fs.existsSync(otherItem)).toBe(true);
     });
 
     it('tries while Watchpost gave no answer do not count toward parking', async () => {
