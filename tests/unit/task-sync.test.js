@@ -329,8 +329,9 @@ describe('wp-task sync', () => {
         await sync.submit(cfg, add('s-1', 'S', { project: '/tmp/slow' }));
         const r = await sync.submit(cfg, add('fine-1', 'Fine'), { deadlineMs: 8000 });
         expect(r.result && r.result.id).toMatch(/TASK-/);
-        const later = Date.now() + sync.PARK_AGE_MS + 60000;
-        for (let i = 0; i < sync.PARK_ATTEMPTS; i++) await sync.flush(cfg, { deadlineMs: 8000, now: () => (i ? later : Date.now()) });
+        const t0 = Date.now();
+        // One flush every 7 minutes: 20 counted failures over 2 h 13 min.
+        for (let i = 0; i <= sync.PARK_ATTEMPTS; i++) await sync.flush(cfg, { deadlineMs: 8000, now: () => t0 + i * 7 * 60000 });
         expect(sync.queueFiles(cfg)).toHaveLength(0);
         expect(sync.deadFiles(cfg)).toHaveLength(2);
     }, 60000);
@@ -399,6 +400,43 @@ describe('wp-task sync', () => {
         const it = JSON.parse(fs.readFileSync(path.join(cfg.queueDir, sync.queueFiles(cfg)[0]), 'utf8'));
         expect(it.failedAnswers || 0).toBe(0);
     });
+
+    it('many flushes in a few minutes count as one failure, so parking really takes hours', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Burst');
+        sync.enqueue(cfg, add('burst', 'Burst'));
+        const t0 = Date.now();
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 10; i++) await sync.flush(cfg, { now: () => t0 + i * 1000 });
+        await sync.flush(cfg, { now: () => t0 + sync.PARK_AGE_MS + 60000 });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        const it = JSON.parse(fs.readFileSync(path.join(cfg.queueDir, sync.queueFiles(cfg)[0]), 'utf8'));
+        expect(it.failedAnswers).toBe(2);
+    });
+
+    it('a flush never runs past its own deadline, even when one call would take longer', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url, WP_TASK_REQUEST_TIMEOUT_MS: '2000' });
+        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' });
+        wp.state.slowFor = new Set(['slow']);
+        sync.enqueue(cfg, add('slow-1', 'Slow', { project: '/tmp/slow' }));
+        const t0 = Date.now();
+        await sync.flush(cfg, { deadlineMs: 700 });
+        expect(Date.now() - t0).toBeLessThan(1300);
+    });
+
+    it('slow projects that never answer go behind a healthy change within a few runs', async () => {
+        const wp = await up();
+        const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url }); // production: 2 s per call, 4 s per run
+        wp.state.slowFor = new Set(['s1', 's2', 's3']);
+        for (const n of ['s1', 's2', 's3']) {
+            wp.state.extraProjects.push({ name: n, root: `/tmp/${n}` });
+            sync.enqueue(cfg, add(`k-${n}`, n, { project: `/tmp/${n}` }));
+        }
+        sync.enqueue(cfg, add('healthy-late', 'Healthy late'));
+        for (let i = 0; i < 4 && !sync.findTask(wp.state.md, 'healthy-late'); i++) await sync.flush(cfg);
+        expect(sync.findTask(wp.state.md, 'healthy-late')).not.toBeNull();
+    }, 40000);
 
     it('tries while Watchpost gave no answer do not count toward parking', async () => {
         const down = cfgFor(DOWN);
