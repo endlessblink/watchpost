@@ -1426,16 +1426,17 @@ line.suggestList = document.getElementById('lineSuggestList');
 line.suggestions = [];
 function renderSuggest() {
     line.suggest.hidden = !line.suggestions.length || line.list.hidden;
+    const onLine = s => line.items.some(p => p.on && (p.project === s.project || (s.repo && (p.repos || [p.repo]).some(r => String(r || '').toLowerCase() === s.repo.toLowerCase()))));
     line.suggestList.innerHTML = line.suggestions.map((s, i) => `
         <div class="line-suggest-row" data-i="${i}">
             <span class="line-text">
-                <span class="line-name">${escHtml(s.project)}</span>
-                <span class="line-why">${escHtml(s.gaps.map(g => g.text).join(' · '))}</span>
+                <span class="line-name"><bdi>${escHtml(s.project)}</bdi></span>
+                <span class="line-why">${escHtml(s.gaps.map(g => g.text).join(' · ')).replace(/(\d+) /g, '$1&nbsp;')}</span>
             </span>
             ${s.added
                 ? `<span class="line-added">נוסף${s.added.task ? ` · משימה ${escHtml(s.added.task.id)}` : ''}</span>`
                 : `<span class="line-acts">
-                    <button class="line-act add" type="button" data-act="add">להוסיף</button>
+                    <button class="line-act add" type="button" data-act="add">${onLine(s) ? 'להשלים' : 'להוסיף'}</button>
                     <button class="line-act" type="button" data-act="later">לא עכשיו</button>
                 </span>`}
         </div>`).join('');
