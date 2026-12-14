@@ -87,9 +87,9 @@ function createWriteGuard({ port, listProjects = () => [], home, logFile, env = 
 
     // { ok } or { ok: false, why }
     function check(req) {
-        if (noamWriter(req, { dir: keyDir, ownerLogins: () => [], otherWriter: key => writers.map(w => w(key)).find(Boolean) || null })) return { ok: true };
+        if (noamWriter(req, { dir: keyDir, ownerLogins: () => [], otherWriter: key => writers.map(w => w(key)).find(Boolean) || null })) return { ok: true, by: 'noam' };
         const key = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-        if (key && ['agent', 'runner'].includes(whoIs(keyDir, key)?.role)) return { ok: true };
+        if (key && ['agent', 'runner'].includes(whoIs(keyDir, key)?.role)) return { ok: true, by: 'agent' };
         const page = String(req.get(PAGE_HEADER) || '');
         if (!page) return { ok: false, why: key ? 'unknown key' : 'no key' };
         const origin = req.get('origin');
@@ -97,7 +97,7 @@ function createWriteGuard({ port, listProjects = () => [], home, logFile, env = 
         if (!/^[0-9a-f]{64}$/.test(page) || !same(page, token)) return { ok: false, why: 'old page', stale: true };
         const logins = pageLogins();
         if (viaServe(req) && logins.length && !logins.includes(String(req.get('tailscale-user-login') || '').toLowerCase())) return { ok: false, why: 'page opened without the owner login' };
-        return { ok: true };
+        return { ok: true, by: 'page' };
     }
 
     // The project or folder a write names and Watchpost does not know, else null.
@@ -177,7 +177,11 @@ function createWriteGuard({ port, listProjects = () => [], home, logFile, env = 
         console.log(`[write guard] ${mode}${mode === 'warn' ? `: keyless writes are let through and noted in ${log}` : ''}`);
     }
 
-    return { mode, mount, pages, addWriter: fn => writers.push(fn) };
+    // Who is writing, whatever the mode: 'noam', 'agent', 'page', or null. For routes that let only Noam write
+    // (Assembly Line's switches): a page Watchpost served counts as his, an agent's key does not.
+    const who = req => { const r = check(req); return r.ok ? r.by : null; };
+
+    return { mode, mount, pages, who, addWriter: fn => writers.push(fn) };
 }
 
 module.exports = { createWriteGuard, withScript, isWrite, PAGE_HEADER };

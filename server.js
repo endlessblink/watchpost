@@ -573,6 +573,8 @@ const writeProjects = (data) => {
 };
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
+// Which projects Assembly Line (the PC runner) works on: one switch per project, read by the runner (Noam 14.12.2026).
+require('./modules/assembly-line').mountAssemblyLineRoutes(app, { readProjects, who: writeGuard.who });
 
 // Optional plugins (plugins/<name>/plugin.js, off unless turned on in ~/.config/watchpost/plugins.json).
 require('./lib/plugins').loadPlugins(app, { services: require('./lib/plugins/services').createServices({
