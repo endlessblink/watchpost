@@ -38,6 +38,7 @@ function fakeWatchpost({ hang = false } = {}) {
             if (req.method === 'POST' && req.url === '/api/task/add') {
                 if (state.refuseAdd) return send(400, { error: 'Title too long' });
                 if (state.failTitles.has(b.title)) return send(500, { error: 'Internal error' });
+                if (state.onAdd) state.onAdd(b);
                 const ids = [...state.md.matchAll(/TASK-(\d+)/g)].map(m => Number(m[1]));
                 const id = `TASK-${String(Math.max(0, ...ids) + 1).padStart(3, '0')}`;
                 state.md += `\n### ${id}: ${b.title}\n\n**Priority**: ${b.priority}\n**Status**: Backlog\n\n${b.description}\n`;
@@ -286,7 +287,7 @@ describe('wp-task sync', () => {
         // Same failure, but not yet long enough: it stays queued.
         const [first] = sync.queueFiles(cfg);
         const f1 = path.join(cfg.queueDir, first);
-        fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fs.readFileSync(f1, 'utf8')), attempts: sync.PARK_ATTEMPTS + 5 }));
+        fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fs.readFileSync(f1, 'utf8')), failedAnswers: sync.PARK_ATTEMPTS + 5 }));
         await sync.flush(cfg);
         expect(sync.queueFiles(cfg)).toHaveLength(2);
         // Hours later it is parked, and the status change behind it goes with it.
@@ -295,8 +296,55 @@ describe('wp-task sync', () => {
         expect(f).toMatchObject({ parked: 2, pending: 0 });
         expect(sync.deadFiles(cfg)).toHaveLength(2);
         const rep = await sync.reconcile(cfg);
-        expect(rep.report).toMatch(/Parked after failing again and again: add "never": parked after \d+ failed tries/);
+        expect(rep.report).toMatch(/Parked after failing again and again: add "never": Watchpost failed it \d+ times over \d+ min/);
+        expect(rep.report).toMatch(/Parked after failing again and again: status "never": an earlier change of this task was parked/);
         expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/"level":"error","msg":"parked in dead-letter/);
+    });
+
+    it('a proxy answering 502 while Watchpost is down parks nothing, however long it lasts', async () => {
+        const proxy = http.createServer((req, res) => { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); res.end('<html>Bad Gateway</html>'); });
+        await new Promise(r => proxy.listen(0, '127.0.0.1', r));
+        servers.push({ server: proxy });
+        const cfg = cfgFor(`http://127.0.0.1:${proxy.address().port}`);
+        await sync.submit(cfg, add('p-one', 'One'));
+        await sync.submit(cfg, add('p-two', 'Two', { project: '/tmp/other' }));
+        const later = Date.now() + 10 * sync.PARK_AGE_MS;
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 5; i++) await sync.flush(cfg, { now: () => later });
+        expect(sync.deadFiles(cfg)).toHaveLength(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
+        expect(fs.readFileSync(cfg.logFile, 'utf8')).toMatch(/Watchpost unreachable \(502/);
+    });
+
+    it('tries while Watchpost gave no answer do not count toward parking', async () => {
+        const down = cfgFor(DOWN);
+        await sync.submit(down, add('after-outage', 'After outage'));
+        for (let i = 0; i < sync.PARK_ATTEMPTS + 2; i++) await sync.flush(down);
+        const wp = await up();
+        wp.state.failTitles.add('After outage');
+        const cfg = cfgFor(wp.url);
+        const f = await sync.flush(cfg, { now: () => Date.now() + 3 * sync.PARK_AGE_MS });
+        expect(f.parked).toBe(0);
+        expect(sync.queueFiles(cfg)).toHaveLength(1);
+    });
+
+    it('a change queued while a flush runs is still sent in that run', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        sync.enqueue(cfg, add('first', 'First'));
+        wp.state.onAdd = b => { if (b.title === 'First') sync.enqueue(cfg, add('meanwhile', 'Meanwhile')); };
+        const f = await sync.flush(cfg);
+        expect(f).toMatchObject({ sent: 2, pending: 0 });
+        expect(sync.findTask(wp.state.md, 'meanwhile')).not.toBeNull();
+    });
+
+    it('order holds per Watchpost project, also when two folders of it file the same task', async () => {
+        const wp = await up();
+        const cfg = cfgFor(wp.url);
+        wp.state.failTitles.add('Sub add');
+        await sync.submit(cfg, add('shared', 'Sub add', { project: PROJECT + '/health-app' }));
+        await sync.submit(cfg, { kind: 'status', project: PROJECT, key: 'shared', to: 'done' });
+        expect(sync.deadFiles(cfg)).toHaveLength(0); // the status change waited instead of being refused
+        expect(sync.queueFiles(cfg)).toHaveLength(2);
     });
 
     it('CLI: exit 0 and "queued" when Watchpost is down, exit 2 on a bad call', () => {
