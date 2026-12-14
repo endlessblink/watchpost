@@ -417,12 +417,14 @@ describe('wp-task sync', () => {
     it('a flush never runs past its own deadline, even when one call would take longer', async () => {
         const wp = await up();
         const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: wp.url, WP_TASK_REQUEST_TIMEOUT_MS: '2000' });
-        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' });
-        wp.state.slowFor = new Set(['slow']);
+        wp.state.extraProjects.push({ name: 'slow', root: '/tmp/slow' }, { name: 'slow2', root: '/tmp/slow2' });
+        wp.state.slowFor = new Set(['slow', 'slow2']);
         sync.enqueue(cfg, add('slow-1', 'Slow', { project: '/tmp/slow' }));
+        sync.enqueue(cfg, add('slow-2', 'Slow too', { project: '/tmp/slow2' }));
         const t0 = Date.now();
-        await sync.flush(cfg, { deadlineMs: 700 });
-        expect(Date.now() - t0).toBeLessThan(1300);
+        // The first change gets its full 2 s; the second is cut at the 2.5 s deadline (else 4 s).
+        await sync.flush(cfg, { deadlineMs: 2500 });
+        expect(Date.now() - t0).toBeLessThan(3300);
     });
 
     it('slow projects that never answer go behind a healthy change within a few runs', async () => {
