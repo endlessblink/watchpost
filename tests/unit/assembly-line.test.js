@@ -115,3 +115,77 @@ describe('Assembly Line routes', () => {
         expect(r.body.projects).toEqual([expect.objectContaining({ project: 'imaginebox', on: true, repos: ['endlessblink/imaginebox'] })]);
     });
 });
+
+// Noam 14.12.2026, after life-boat was on but never ran (never pushed, the live bot ran from an old August copy):
+// "זה משהו שאנחנו צריכים לזהות. אם אני פעיל בפרויקט, אז אולי אסמבלי ... צריך להציע לי להוסיף אותו".
+describe('Assembly Line suggestions: active projects the line does not cover', () => {
+    const NOW = Date.parse('2026-12-14T22:00:00Z');
+    const covFile = data => { const f = tmpFile().replace('assembly-line.json', 'coverage.json'); fs.writeFileSync(f, JSON.stringify(data)); return f; };
+    const lifeBoat = { project: 'life-boat', root: '/p/lb', repo: 'endlessblink/life-boat', active_at: NOW / 1000 - 60,
+        gaps: [{ code: 'unpushed', text: '1 שמירות לא עלו לגיטהאב' }, { code: 'runs_elsewhere', text: 'מה שרץ חי רץ מעותק ישן אחר' }] };
+    const coverage = { at: NOW / 1000 - 600, projects: [lifeBoat, { project: 'imaginebox', root: '/p/box', gaps: [] },
+        { project: 'income-zen', root: '/p/iz', repo: null, gaps: [{ code: 'no_git', text: 'אין לו git' }] }] };
+    const projects = { projects: [{ name: 'life-boat', root: '/p/lb' }, { name: 'imaginebox', root: '/p/box' }, { name: 'income-zen', root: '/p/iz' }] };
+    const mount = (opts) => {
+        const { app, call } = fakeApp();
+        al.mountAssemblyLineRoutes(app, { readProjects: () => projects, repoOf, now: () => NOW, express: { json: () => null }, ...opts });
+        return call;
+    };
+
+    it('lists only projects with a gap; nothing from an old answer', () => {
+        expect(al.listSuggestions(coverage, al.readStore('/none'), NOW).map(s => s.project)).toEqual(['life-boat', 'income-zen']);
+        expect(al.listSuggestions({ ...coverage, at: NOW / 1000 - 4 * 3600 }, al.readStore('/none'), NOW)).toEqual([]);
+        expect(al.listSuggestions(null, al.readStore('/none'), NOW)).toEqual([]);
+    });
+
+    it('GET returns the suggestions beside the switches', async () => {
+        const call = mount({ who: () => null, file: tmpFile(), coverage: covFile(coverage) });
+        const r = await call('GET /api/assembly-line/projects', {});
+        expect(r.body.suggestions.map(s => [s.project, s.gaps.length])).toEqual([['life-boat', 2], ['income-zen', 1]]);
+        expect(r.body.coverageAt).toBe(coverage.at);
+    });
+
+    it('"add" turns the switch on, opens one connect task with the reasons, and keeps showing it as added', async () => {
+        const file = tmpFile();
+        const tasks = [];
+        const call = mount({ who: () => 'page', file, coverage: covFile(coverage), addTask: t => { tasks.push(t); return { id: 'T-011', title: t.title }; } });
+        const r = await call('POST /api/assembly-line/suggestions/:name', { params: { name: 'life-boat' }, body: { action: 'add' } });
+        expect(r.body).toEqual({ project: 'life-boat', on: true, task: { id: 'T-011', title: 'לחבר את life-boat לפס הייצור' } });
+        expect(tasks[0].key).toBe('assembly-line-connect-life-boat');
+        expect(tasks[0].why).toContain('1 שמירות לא עלו לגיטהאב; מה שרץ חי רץ מעותק ישן אחר');
+        const store = al.readStore(file);
+        expect(store.projects['life-boat']).toMatchObject({ on: true, by: 'noam (Watchpost page)' });
+        const get = await call('GET /api/assembly-line/projects', {});
+        expect(get.body.suggestions[0].added).toMatchObject({ task: { id: 'T-011' }, switchedOn: true });
+    });
+
+    it('"add" for a project with no repo opens the task but switches nothing', async () => {
+        const file = tmpFile();
+        const call = mount({ who: () => 'noam', file, coverage: covFile(coverage), addTask: t => ({ id: 'T-012', title: t.title }) });
+        const r = await call('POST /api/assembly-line/suggestions/:name', { params: { name: 'income-zen' }, body: { action: 'add' } });
+        expect(r.body.on).toBe(false);
+        expect(al.readStore(file).projects).toEqual({});
+    });
+
+    it('"later" hides it for 30 days', async () => {
+        const file = tmpFile();
+        const cov = covFile(coverage);
+        const call = mount({ who: () => 'noam', file, coverage: cov });
+        await call('POST /api/assembly-line/suggestions/:name', { params: { name: 'life-boat' }, body: { action: 'later' } });
+        const at = ms => ({ ...coverage, at: ms / 1000 });
+        expect(al.listSuggestions(at(NOW + 29 * 864e5), al.readStore(file), NOW + 29 * 864e5).map(s => s.project)).toEqual(['income-zen']);
+        expect(al.listSuggestions(at(NOW + 31 * 864e5), al.readStore(file), NOW + 31 * 864e5).map(s => s.project)).toEqual(['life-boat', 'income-zen']);
+    });
+
+    it('an agent cannot act on a suggestion; a failed task writes nothing; unknown names and actions are refused', async () => {
+        const file = tmpFile();
+        const cov = covFile(coverage);
+        const agent = mount({ who: () => 'agent', file, coverage: cov });
+        expect((await agent('POST /api/assembly-line/suggestions/:name', { params: { name: 'life-boat' }, body: { action: 'add' } })).status).toBe(403);
+        const noam = mount({ who: () => 'noam', file, coverage: cov, addTask: () => { throw new Error('plan-db down'); } });
+        expect((await noam('POST /api/assembly-line/suggestions/:name', { params: { name: 'life-boat' }, body: { action: 'add' } })).status).toBe(500);
+        expect((await noam('POST /api/assembly-line/suggestions/:name', { params: { name: 'imaginebox' }, body: { action: 'add' } })).status).toBe(404);
+        expect((await noam('POST /api/assembly-line/suggestions/:name', { params: { name: 'life-boat' }, body: { action: 'go' } })).status).toBe(400);
+        expect(fs.existsSync(file)).toBe(false);
+    });
+});

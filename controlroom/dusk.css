@@ -306,6 +306,24 @@ body:has(.detail-overlay.open) .toast-container{bottom:92px}
 .line-more:hover{background:var(--card);color:var(--text)}
 .line-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .line-more[hidden]{display:none}
+/* active lately and not on the line: a suggestion to add it (Noam 14.12.2026) */
+.line-suggest{margin:0 0 12px;padding:10px 12px;border-radius:var(--r-btn);background:var(--card);box-shadow:inset 0 0 0 1px var(--accent)}
+.line-suggest[hidden]{display:none}
+.line-suggest-title{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--text)}
+.line-suggest-list{display:flex;flex-direction:column;gap:4px}
+.line-suggest-row{display:flex;align-items:center;gap:12px;min-height:48px;padding:4px 0;transition:opacity .15s}
+.line-suggest-row+.line-suggest-row{border-top:1px solid var(--line)}
+.line-suggest-row.busy{pointer-events:none;opacity:.4}
+.line-suggest-row .line-text{flex:1}
+.line-why{font-size:12.5px;color:var(--text-2);line-height:1.4}
+.line-acts{display:flex;gap:6px;flex:0 0 auto}
+.line-act{height:36px;padding:0 12px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text-2);font:inherit;font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.line-act:hover{background:var(--card-2);color:var(--text)}
+.line-act.add{background:var(--accent);color:var(--on-accent);font-weight:500}
+.line-act.add:hover{filter:brightness(1.08);background:var(--accent);color:var(--on-accent)}
+.line-act:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-added{flex:0 0 auto;font-size:12.5px;color:var(--text-3)}
+@media (max-width:760px){.line-suggest-row{flex-wrap:wrap}.line-acts{margin-inline-start:auto}}
 .line-error{margin:8px 4px 0;font-size:13px;color:var(--pause)}
 .line-error[hidden]{display:none}
 @media (max-width:760px){
