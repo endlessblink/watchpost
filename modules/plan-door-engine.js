@@ -3,7 +3,8 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
 
-const statusMap = { PLANNED: 'planned', 'IN PROGRESS': 'in_progress', READY: 'review', DONE: 'done' };
+const statusMap = { PLANNED: 'planned', 'IN PROGRESS': 'in_progress', READY: 'review', DONE: 'done', DROPPED: 'dropped' };
+const closed = status => status === 'done' || status === 'dropped'; // an owner-dropped task is closed, not open work
 const gateMessage = 'This project uses the evidence-gated plan tracker. Use tools/plan_tracker.py with the current revision and required evidence; quick status changes cannot bypass those checks.';
 
 function createPlanDoorEngine(project, run = execFileSync) {
@@ -13,8 +14,8 @@ function createPlanDoorEngine(project, run = execFileSync) {
     const tasks = all.filter(task => task.lane === project.planCategory);
     // Watchpost archives completed presentation records without modifying the
     // evidence-gated tracker. Canonical records still satisfy dependencies.
-    const active = tasks.filter(task => task.status !== 'done');
-    const archived = tasks.filter(task => task.status === 'done');
+    const active = tasks.filter(task => !closed(task.status));
+    const archived = tasks.filter(task => closed(task.status));
     const done = new Set(all.filter(task => task.status === 'done').map(task => task.id));
     const ready = task => task.deps.every(dep => done.has(dep));
     const reject = () => { throw new Error(gateMessage); };
@@ -23,7 +24,7 @@ function createPlanDoorEngine(project, run = execFileSync) {
         getTasks: filters => (filters?.archivedOnly ? archived : filters?.includeArchived ? tasks : active).filter(task => (!filters?.status || task.status === filters.status) && (!filters?.priority || task.priority === filters.priority)),
         getTask: id => tasks.find(task => task.id === id) || null,
         getReady: () => active.filter(task => task.status === 'planned' && ready(task)),
-        getBlocked: () => tasks.filter(task => task.status !== 'done' && !ready(task)),
+        getBlocked: () => tasks.filter(task => !closed(task.status) && !ready(task)),
         getGraph: () => ({ nodes: tasks, links: tasks.flatMap(task => task.deps.map(dep => ({ source: dep, target: task.id }))) }),
         getStats: () => ({ total: active.length, archived: archived.length, byStatus: counts(active, 'status'), byPriority: counts(active, 'priority') }),
         projectStats: () => ({ total: active.length, done: 0, archived: archived.length, inProgress: active.filter(t => t.status === 'in_progress').length, planned: active.filter(t => t.status === 'planned').length, paused: 0, review: active.filter(t => t.status === 'review').length }),
