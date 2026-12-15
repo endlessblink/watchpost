@@ -43,12 +43,19 @@ describe('plan-db in a project whose tasks live in MASTER_PLAN.md', () => {
         expect(boardIds()).toEqual(['TASK-1']);
     });
 
-    it('refuses claims and status changes there too (the next sync would undo them)', () => {
+    // 15.12.2026 (reliable claiming, test I): a claim in such a project is kept in the project's claims store and its
+    // status is written into MASTER_PLAN.md, so Watchpost's refill keeps it instead of undoing it.
+    it('claims and status changes go into the plan file and survive Watchpost refilling its copy', () => {
         fs.writeFileSync(path.join(root, 'MASTER_PLAN.md'), PLAN);
         watchpost();
-        expect(run(['claim', 'TASK-1', '--by', 'claude']).status).toBe(2);
-        expect(run(['done', 'TASK-1', '--by', 'claude', '--why', 'x']).status).toBe(2);
-        expect(run(['status', 'TASK-1', 'blocked', '--by', 'claude', '--why', 'x']).status).toBe(2);
+        expect(run(['claim', 'TASK-1', '--by', 'claude']).status).toBe(2); // a shared name holds nothing
+        const c = run(['claim', 'TASK-1', '--by', 'claude:planfile-01']);
+        expect(c.status, c.stderr).toBe(0);
+        const token = JSON.parse(c.stdout).token;
+        expect(watchpost(e => e.getTask('TASK-1').status)).toBe('in_progress');
+        expect(run(['claim', 'TASK-1', '--by', 'codex:planfile-02']).status).toBe(3);
+        expect(run(['done', 'TASK-1', '--by', 'claude:planfile-01', '--token', token, '--why', 'live']).status).toBe(0);
+        expect(watchpost(e => e.getTask('TASK-1').status)).toBe('done');
     });
 
     it('reading still works', () => {

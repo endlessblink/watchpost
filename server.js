@@ -9,6 +9,7 @@ const {configuredTermFleetBinding,createTermFleetEngine}=require('./modules/term
 const tfTaskRoot='/media/endlessblink/data/my-projects/ai-development/devops/termfleet';
 const tfTaskPlan=path.join(tfTaskRoot,'MASTER_PLAN.md');
 const planDbWrite = require('./modules/plan-db-write');
+const taskClaims = require('./modules/task-claims');
 const tfTaskDb=path.join(require('os').homedir(),'.local/share/termfleet/plan-tasks.db');
 const {createRuntimeRead}=require('./modules/task-runtime-registry.cjs');
 const readTermFleetTaskRuntime=createRuntimeRead(path.join(require('os').homedir(),'.local/state/watchpost-termfleet-runtime/active-runs.json'));
@@ -957,6 +958,17 @@ function dbFirstRoot(masterPlanPath) {
     return root && planDbWrite.isDbFirst(root) ? root : null;
 }
 
+// Claims (Noam 15.12.2026): next, claim, lease (touch/release/handoff), holders. Before POST /api/task/:id, which would
+// take /api/task/next for a task id. Every status route below checks with plan-db first (taskClaims.checkStatus).
+function claimRootFor(req) {
+    // A project named but not registered is an unknown task, never the default project's (leases are per project).
+    const named = (req.query && req.query.project) || (req.body && req.body.project);
+    if (named && !readProjects().projects.some(p => p.name === named)) return null;
+    const plan = resolvePlanForRequest(req);
+    return plan && fs.existsSync(plan) ? getProjectRoot(plan) : null;
+}
+taskClaims.mountClaimRoutes(app, { rootFor: claimRootFor, who: writeGuard.who });
+
 // GET /api/task/by-key?key=&project= - find a task added with a stable key (database-mode projects)
 app.get('/api/task/by-key', (req, res) => {
     const key = String(req.query.key || '');
@@ -974,11 +986,14 @@ app.post('/api/task/:id/status', (req, res) => {
     const masterPlanPath = resolvePlanForRequest(req);
     const dbRoot = dbFirstRoot(masterPlanPath);
     if (dbRoot) {
-        try {
-            return res.json({ success: true, mode: 'db_first', ...planDbWrite.setStatus(dbRoot, id, status, req.body.why, undefined, req.body.agent) });
-        } catch (e) {
-            return res.status(400).json({ error: `plan-db refused: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
-        }
+        const c = taskClaims.checkStatus(dbRoot, id, status, req, writeGuard.who, { writePlan: true });
+        if (!c.ok) return res.status(c.status).json(c.body);
+        return res.json({ success: true, mode: 'db_first', ...c.result, id, status: planDbWrite.TO_BOARD[c.result.status] || status });
+    }
+    if (masterPlanPath && fs.existsSync(masterPlanPath)) {
+        // Markdown mode: the claim check and the lease first; then the plan file as before.
+        const c = taskClaims.checkStatus(getProjectRoot(masterPlanPath), id, status, req, writeGuard.who);
+        if (!c.ok && c.status !== 404) return res.status(c.status).json(c.body);
     }
     console.log(`[API] Updating task ${id} status to ${status}`);
 
@@ -2244,6 +2259,9 @@ function setPlanStatus(taskId, status, req = null) {
         const planPath = req ? resolvePlanForRequest(req) : getMasterPlanPath();
         const entry = getEngineForPlan(planPath, req ? projectForRequest(req) : null);
         if (!entry || !entry.engine.getTask(taskId)) return false;
+        // The claim check (a held task moves only by its holder's token, close-on-live or Noam).
+        const c = taskClaims.checkStatus(getProjectRoot(planPath), taskId, status, req || { body: {} }, writeGuard.who);
+        if (!c.ok && c.status !== 404) { console.error(`[Plan] ${taskId}: ${c.body.error}`); return false; }
         // The plan is the source: change the board only when the plan took the change (BUG-1718).
         const written = entry.engine.writeBackStatus(planPath, taskId, status);
         if (written.found && !written.ok) { console.error(`[Plan] ${taskId}: the plan's wording could not be changed to ${status}`); return false; }
@@ -3871,6 +3889,9 @@ app.get('/api/tasks/list', requireTaskEngine, async (req, res) => {
         const tasks = req.taskEngine.getTasks(Object.keys(filters).length ? filters : undefined);
         const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath);
         if(canonical)res.set('Cache-Control','no-store');
+        // Who holds each task, how long since its last sign of life, and its lease time left (Noam 15.12.2026).
+        const leases = taskClaims.readLeases(req.masterPlanPath ? getProjectRoot(req.masterPlanPath) : null);
+        for (const t of tasks) if (leases[t.id]) t.lease = leases[t.id];
         const withRuntime=canonical ? await readTermFleetTaskRuntime(tasks,'termfleet') : tasks;
         res.json({tasks:await termFleetOwnerNoteVisibility(withRuntime,canonical)});
     } catch (err) {
@@ -3926,6 +3947,8 @@ app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
         if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'in_progress', req, writeGuard.who);
+        if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
         // The plan first: never say claimed when the plan (and so the board, after its next sync) keeps the old status.
         const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'in_progress');
         if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
@@ -3941,6 +3964,8 @@ app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
         if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'done', req, writeGuard.who);
+        if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
         // The plan first: never say closed when the plan (and so the board, after its next sync) keeps it open.
         const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'done');
         if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });

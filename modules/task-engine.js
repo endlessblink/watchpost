@@ -616,6 +616,8 @@ return {
   isDbFirst,
   syncFromMarkdown,
   readPlanStatus,
+  // Every task of a plan's text as the board reads it (plan-db reads markdown-mode plans with it, bin/plan-md).
+  parsePlan: (mdContent) => Array.from(mergeParsed(parseMarkdown(mdContent)).values()),
   // The status the board reads from a header's trailing "( ... )" (null: it is a note, not a status).
   readSuffixStatus: (value) => parseStatus(value, null, null),
   writeBackStatus,
