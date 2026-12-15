@@ -17,6 +17,10 @@
 //                                                                  task to connect it, listing the reasons
 //                                              {"action": "later"} hidden for 30 days
 //   Same rule: only Noam or a Watchpost page.
+// The reviver (Noam 15.12.2026: "למה הדברים האלה שנופלים מתישהו לא חוזרים אף פעם לבד?" ... "משהו פומבי שקל להבין ... שאני
+// יכול לראות אותו עובד בצורה פשוטה ולא מספימה"): Assembly Line writes reviver-status.json (merge_guard/reviver.py) every
+// 15 min: what stalled, what it started again and how that ended, what waits on Noam. The GET above returns it, trimmed,
+// as `reviver` for one calm card. Read only: nothing here notifies anyone.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,6 +32,32 @@ function storeFile(env = process.env) {
 
 function coverageFile(env = process.env) {
     return env.WATCHPOST_ASSEMBLY_LINE_COVERAGE || path.join(env.HOME || os.homedir(), '.local', 'share', 'merge-guard', 'coverage.json');
+}
+
+function reviverFile(env = process.env) {
+    return env.WATCHPOST_ASSEMBLY_LINE_REVIVER || path.join(env.HOME || os.homedir(), '.local', 'share', 'merge-guard', 'reviver-status.json');
+}
+
+const REVIVER_STALE_S = 3600; // it writes every 15 min; older than this means it is not running
+const REVIVER_KEEP = 10;
+
+// The card's data, or null when there is no file. `running: false` when the file is old (the reviver stopped).
+function readReviver(file, now = Date.now()) {
+    let d;
+    try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+    if (!d || typeof d !== 'object') return null;
+    const short = x => ({ repo: String(x.repo || '').split('/').pop(), pr: x.pr ?? null, class: x.class || null,
+        why: String(x.why || '').slice(0, 160) });
+    const watching = Array.isArray(d.watching) ? d.watching : [];
+    return {
+        at: d.at || null, mode: ['observe', 'act', 'off'].includes(d.mode) ? d.mode : 'observe',
+        running: now / 1000 - (d.at || 0) <= REVIVER_STALE_S,
+        watching: watching.length,
+        handsOff: watching.filter(x => x.note && /reported only/.test(x.note)).length,
+        waiting: watching.filter(x => x.waits_on_noam).slice(0, REVIVER_KEEP).map(x => ({ ...short(x), stalledMin: x.stalled_min || 0 })),
+        recent: (Array.isArray(d.recent) ? d.recent : []).slice(0, REVIVER_KEEP).map(x => ({ ...short(x), time: x.time || null,
+            action: String(x.action || ''), mode: x.mode || null, outcome: String(x.outcome || '').slice(0, 160) })),
+    };
 }
 
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -157,7 +187,7 @@ function setOn(store, project, on, by, at = new Date().toISOString()) {
     return store.projects[project.name];
 }
 
-function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), coverage = coverageFile(), addTask = null,
+function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), coverage = coverageFile(), reviver = reviverFile(), addTask = null,
     repoOf = makeRemoteReader(), now = Date.now, express = require('express') } = {}) {
     const projectsNow = () => readProjects().projects || [];
     app.get('/api/assembly-line/projects', (_req, res) => {
@@ -166,7 +196,7 @@ function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), c
         const owner = ownOwner(repoOf, { projects, store });
         const cov = readCoverage(coverage);
         res.set('Cache-Control', 'no-store').json({ projects: listSelection(projects, store, repoOf, { owner }), changes: store.changes.slice(0, 20),
-            suggestions: listSuggestions(cov, store, now()), coverageAt: cov?.at || null });
+            suggestions: listSuggestions(cov, store, now()), coverageAt: cov?.at || null, reviver: readReviver(reviver, now()) });
     });
     app.post('/api/assembly-line/suggestions/:name', express.json(), async (req, res) => {
         const by = who(req);
@@ -210,4 +240,4 @@ function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), c
     });
 }
 
-module.exports = { mountAssemblyLineRoutes, listSelection, listSuggestions, connectTask, readCoverage, coverageFile, ownOwner, setOn, readStore, writeStore, githubRepo, makeRemoteReader, findEntry, storeFile };
+module.exports = { mountAssemblyLineRoutes, readReviver, reviverFile, listSelection, listSuggestions, connectTask, readCoverage, coverageFile, ownOwner, setOn, readStore, writeStore, githubRepo, makeRemoteReader, findEntry, storeFile };
