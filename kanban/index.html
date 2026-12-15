@@ -57,6 +57,7 @@
             </select></label>
           <div id="hide-done-toggle" class="toggle-container tb" role="button" tabindex="0" onclick="toggleHideDone()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleHideDone()}" title="Hide done" aria-label="Hide done"><svg class="eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg><svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6a9.8 9.8 0 011.4-.1C18 5.9 21.5 12 21.5 12a17 17 0 01-3 3.7M6.6 7.7A16 16 0 002.5 12S6 18.1 12 18.1a9.6 9.6 0 004-.9"/></svg></div>
           <a class="tb" href="/docs/task-audit-2026-11-06/task-audit.html" target="_blank" rel="noopener" title="Task audit" aria-label="Task audit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6M9 13l2 2 4-4"/></svg></a>
+          <button class="tb" type="button" id="free-filter" title="Free tasks" aria-label="Show only free tasks" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg></button>
           <button class="tb" type="button" id="dot-managed-filter" title="בטיפול Dot" aria-label="סינון משימות בטיפול Dot" aria-pressed="false" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></button>
           <button class="tb" onclick="refreshData()" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 11-2.4-5.7M20 4v5h-5"/></svg></button>
         </div>
@@ -488,6 +489,31 @@
       managedFilter.setAttribute('aria-pressed',String(available && onlyDotManaged));
       if(!available)onlyDotManaged=false;
     }
+    // Free tasks (Noam 15.12.2026): what an agent's `next` could take now: to do, or in progress with no live lease.
+    const freeFilter = document.getElementById('free-filter');
+    let onlyFree = boardParams.get('free') === '1';
+    freeFilter.setAttribute('aria-pressed', String(onlyFree));
+    freeFilter.addEventListener('click', () => {
+      onlyFree = !onlyFree;
+      freeFilter.setAttribute('aria-pressed', String(onlyFree));
+      applyFilters();
+    });
+    const ago = s => s < 90 ? `${Math.max(1, Math.round(s))}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
+    // The holder line of an in-progress card: who, last seen, lease time left; or who it waits for.
+    function holderLine(task) {
+      const l = task.lease;
+      const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      if (l && l.holder && task.status === 'in-progress') {
+        const who = esc(l.display || `${l.tool}·${String(l.holder).split(':').slice(1).join(':').slice(0, 6)}`);
+        const left = l.state === 'live' ? `${ago(l.seconds_left)} left` : 'ran out';
+        return `<div class="task-holder ${l.state}" title="${esc(l.holder)} · generation ${l.generation}"><span class="dot"></span>${who} · ${ago(l.seen_ago_seconds)} ago · ${left}</div>`;
+      }
+      if (l && !l.holder && l.wanted_reason) return `<div class="task-holder wanted" title="handed over"><span class="dot"></span>waiting for ${esc(l.reserved_for || 'any agent')} · ${esc(l.wanted_reason)}</div>`;
+      if (task.status === 'in-progress') return `<div class="task-holder none"><span class="dot"></span>no holder</div>`;
+      return '';
+    }
+    const isFree = task => task.status === 'todo' || (task.status === 'in-progress' && !(task.lease && task.lease.holder && task.lease.state === 'live'));
+
     managedFilter.addEventListener('click',()=>{
       onlyDotManaged=!onlyDotManaged;
       managedFilter.setAttribute('aria-pressed',String(onlyDotManaged));
@@ -1218,12 +1244,13 @@
               lane: task.lane || '',
               managedPlan: task.managed_plan || false,
               dotManaged: task.dot_managed === true,
+              lease: task.lease || null,
               ownerNoteAvailable: task.owner_note_available === true,
               sourceId: task.sourceId,
               runtimeObservedAt: task.dot_managed === true && task.runtime?.state === 'running' ? task.runtime.observedAt : null,
               archivedAt: task.archived_at || null,
               archiveDisposition: task.archive_disposition || 'completed',
-              auditLabel: task.audit_note && /stale_in_progress/.test(task.audit_note) ? 'Claim needs recheck' : task.audit_note && /needs_verification/.test(task.audit_note) ? 'Verification pending' : task.status === 'in_progress' ? 'Activity unverified' : '',
+              auditLabel: task.audit_note && /stale_in_progress/.test(task.audit_note) ? 'Claim needs recheck' : task.audit_note && /needs_verification/.test(task.audit_note) ? 'Verification pending' : '',
               notes: [task.audit_note, task.audit_note?.startsWith(task.archive_reason || '\u0000') ? null : task.archive_reason].filter(Boolean).map(value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))).join('<br><br>'),
               section: 'activeWork',
               description: '',
@@ -1439,12 +1466,14 @@
                 task.id.startsWith('ROAD-') ? 'road' : 'task';
               card.setAttribute('data-kind', kind);
               if (task.dotManaged) card.setAttribute('data-dot-managed','true');
+              if (isFree(task)) card.setAttribute('data-free','true');
               card.title = String(task.title || '').replace(/\s+/g, ' ').slice(0, 400);
               const showProgress = task.status === 'in-progress' || (progress > 0 && progress < 100);
               const kindText = kind === 'bug' ? 'Bug' : kind === 'issue' ? 'Issue' : kind === 'road' ? 'Roadmap' : 'Task';
               card.innerHTML = `
               <div class="task-kicker">${task.id}${task.lane ? ' · ' + task.lane : ''}${task.dotManaged ? ' · <bdi>בטיפול Dot</bdi>' : ''}${task.dotManaged ? '<span data-task-runtime hidden> · <bdi>רץ כעת</bdi></span>' : ''}</div>
               <div class="task-title">${cardTitle(task)}</div>
+              ${holderLine(task)}
               ${task.auditLabel ? `<div class="task-sub">${task.auditLabel}</div>` : ''}
               ${cardSubtitle(task) ? `<div class="task-sub">${cardSubtitle(task)}</div>` : ''}
               ${showProgress ? `<div class="task-progress" title="Progress ${progress}%">
@@ -2911,7 +2940,7 @@
         const searchMatch = searchQuery === '' || cardText.includes(searchQuery);
 
         // Apply visibility
-        if (typeMatch && priorityMatch && searchMatch && (!onlyDotManaged || card.dataset.dotManaged === 'true')) {
+        if (typeMatch && priorityMatch && searchMatch && (!onlyDotManaged || card.dataset.dotManaged === 'true') && (!onlyFree || card.dataset.free === 'true')) {
           card.classList.remove('filter-hidden', 'search-dimmed');
           if (searchQuery !== '') {
             card.classList.add('search-highlight');

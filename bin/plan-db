@@ -5,9 +5,11 @@ Works 100% offline with or without Watchpost installed.
 - One SQLite DB per project at <main-repo-root>/.watchpost/db.sqlite (WAL + flock).
 - Auto-resolves the main repo root even from inside git worktrees.
 - Validates status transitions, prevents double-claiming, logs every change with agent & reason.
-- One holder per task, handed between agents (Noam 13.12.2026): claim, touch, release, handoff with a note on the
-  state of the work, and a claim with no sign of life for N hours (plan_meta claim_stale_hours, default 8) can be
-  taken by the next agent, who gets the last note. `plan-db holders` shows who holds what.
+- Leases (Noam 15.12.2026, reliable claiming): one holder per task, one identity per agent session (<tool>:<session-id>),
+  a lease (default 30 min, `plan-db lease-seconds`) renewed with `touch`, and a token whose generation goes up on every
+  new claim; every later write of the holder needs its current token. `next` claims the most important free task in one
+  step. Leases work in markdown mode too (the lease here, the status in MASTER_PLAN.md). Exit codes: 0 ok, 1 not
+  found, 2 refused (bad name or arguments), 3 held by someone else or your token is old, 5 none free.
 - Auto-renders <main-repo-root>/MASTER_PLAN.md after every write while preserving any
   <!-- NOTES --> ... <!-- /NOTES --> freeform block at the top of the file.
 """
@@ -20,8 +22,10 @@ import os
 import re
 import shutil
 import sqlite3
+import secrets
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,7 +124,8 @@ def open_db(root: Path):
         conn.execute("pragma journal_mode=WAL")
         conn.execute("pragma busy_timeout=10000")
         conn.executescript(SCHEMA)
-        backfill_claims(conn)
+        conn.executescript(LEASE_SCHEMA)
+        migrate_claims(conn)
         try:
             yield conn
         finally:
@@ -142,11 +147,6 @@ def next_id(conn: sqlite3.Connection, prefix: str = "T") -> str:
     return f"{prefix}-{max(nums, default=0) + 1:03d}"
 
 
-# ---------- holders (Noam 13.12.2026: agents hand tasks to each other; nothing stays stuck with one that stopped) ----------
-
-DEFAULT_STALE_HOURS = 8.0
-
-
 def parse_iso(ts: str) -> datetime:
     """Times written here are %Y-%m-%dT%H:%M:%SZ; other writers may use a space or fractions. Unreadable = now."""
     try:
@@ -155,65 +155,144 @@ def parse_iso(ts: str) -> datetime:
         return datetime.now(timezone.utc)
 
 
-def stale_hours(conn: sqlite3.Connection) -> float:
-    for raw in (os.environ.get("PLAN_DB_STALE_HOURS"),
-                (conn.execute("select value from plan_meta where key = 'claim_stale_hours'").fetchone() or {"value": None})["value"]):
-        try:
-            if raw not in (None, "") and float(raw) >= 0:
-                return float(raw)
-        except ValueError:
-            pass
-    return DEFAULT_STALE_HOURS
+# ---------- leases (Noam 15.12.2026, watchpost-reliable-claiming) ----------
+# One claims store per project, whatever holds the task text: the `leases` table of <root>/.watchpost/db.sqlite,
+# written only under the project's flock. A claim is a lease: a holder (one identity per agent session,
+# "<tool>:<session-id>"), an expiry (default 30 min, per project), and a token "<generation>.<random>". The generation
+# goes up on every new claim of the task and never goes down, so a holder that comes back after its lease was taken
+# (a zombie) presents an old token and every write it tries is refused. Watchpost's own writes never take a hold.
+
+DEFAULT_LEASE_SECONDS = 1800.0
+IDENT_RE = re.compile(r"^([a-z][a-z0-9-]{1,30}):([A-Za-z0-9][A-Za-z0-9._-]{3,99})$")
+GENERIC_NAMES = {"", "watchpost-api", "watchpost", "claude", "claude-code", "codex", "gpt", "agent", "unknown", "plan-db",
+                 "ai", "bot", "assistant", "openai", "anthropic", "session", "default", "anonymous", "user"}
+# Who may close (done/dropped) a task another identity holds: Assembly Line's close-on-live and Noam (14.12 rule:
+# a task is done only once it is live). Everything else is refused and logged.
+CLOSERS = {"assembly-line:close-on-live", "assembly-line", "noam"}
+EXIT_HELD = 3       # held by someone else, or your token is no longer the current one
+EXIT_NONE_FREE = 5  # `next` found no free task
+
+LEASE_SCHEMA = """
+create table if not exists leases (
+  task_id text primary key,
+  holder text,
+  display text not null default '',
+  token text,
+  generation integer not null default 0,
+  claimed_at real,
+  seen_at real,
+  expires_at real,
+  note text not null default '',
+  released_at real,
+  reserved_for text,
+  wanted_reason text
+);
+create table if not exists plan_events (
+  id integer primary key autoincrement,
+  task_id text not null,
+  action text not null,
+  old_status text,
+  new_status text,
+  agent text not null,
+  reason text not null,
+  at text not null
+);
+create table if not exists plan_meta (
+  key text primary key,
+  value text not null
+);
+"""
+
+
+def now_s() -> float:
+    return time.time()
+
+
+def iso_of(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
+
+
+def identity_problem(by: str | None) -> str | None:
+    """None when `by` names one agent session; else why not (the message the agent sees)."""
+    b = (by or "").strip()
+    if b.casefold() in GENERIC_NAMES:
+        return (f"refused: '{b or '(no name)'}' is not one agent session. Claim as <tool>:<session-id>, for example "
+                "claude:$CLAUDE_CODE_SESSION_ID or codex:$CODEX_SESSION_ID (wp-task fills it in for you).")
+    m = IDENT_RE.match(b)
+    if not m:
+        return (f"refused: '{b}' is not <tool>:<session-id> (tool: lower-case letters, session id: 4-100 letters, digits, . _ -), "
+                "for example claude:01Bq7f3c.")
+    if m.group(2).casefold() in GENERIC_NAMES:
+        return f"refused: '{b}' has no real session id after the colon."
+    return None
+
+
+def is_closer(by: str | None) -> bool:
+    b = (by or "").strip().casefold()
+    return b in CLOSERS or b.startswith("noam:")
 
 
 def same_agent(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and a.strip().casefold() == b.strip().casefold()
 
 
-def backfill_claims(conn: sqlite3.Connection) -> None:
-    """Once per DB: every task already in progress gets its holder from the last agent that wrote it."""
-    if conn.execute("select 1 from plan_meta where key = 'claims_backfilled'").fetchone():
-        return
-    if not conn.execute("select 1 from tasks limit 1").fetchone():
-        return  # empty (or not yet imported): tasks claimed from here on get their holder as they are claimed
-    ts = now_iso()
-    with conn:
-        for t in conn.execute("select id, updated_at from tasks where status = 'in_progress' and archived_at is null").fetchall():
-            ev = conn.execute(
-                "select agent from plan_events where task_id = ? and action in ('claim','add','status','import') order by id desc limit 1",
-                (t["id"],),
-            ).fetchone()
-            seen = t["updated_at"] or ts
-            conn.execute(
-                "insert or ignore into claims (task_id, holder, claimed_at, seen_at, note) values (?, ?, ?, ?, '')",
-                (t["id"], ev["agent"] if ev else "unknown", seen, seen),
-            )
-        conn.execute("insert or ignore into plan_meta (key, value) values ('claims_backfilled', ?)", (ts,))
+def lease_seconds(conn: sqlite3.Connection) -> float:
+    for raw in (os.environ.get("PLAN_DB_LEASE_SECONDS"),
+                (conn.execute("select value from plan_meta where key = 'lease_seconds'").fetchone() or {"value": None})["value"]):
+        try:
+            if raw not in (None, "") and float(raw) > 0:
+                return float(raw)
+        except ValueError:
+            pass
+    return DEFAULT_LEASE_SECONDS
 
 
-def claim_of(conn: sqlite3.Connection, tid: str):
-    # A hold counts only while the task is in progress and not archived: other writers (the Watchpost server) change
-    # statuses in the same DB without touching claims, and a task they closed must not stay held.
-    row = conn.execute(
-        "select c.* from claims c join tasks t on t.id = c.task_id "
-        "where c.task_id = ? and t.status = 'in_progress' and t.archived_at is null", (tid,)
-    ).fetchone()
+def lease_of(conn: sqlite3.Connection, tid: str, now: float | None = None) -> dict | None:
+    row = conn.execute("select * from leases where task_id = ?", (tid,)).fetchone()
     if not row:
         return None
-    age_h = (datetime.now(timezone.utc) - parse_iso(row["seen_at"])).total_seconds() / 3600
     d = dict(row)
-    d["age_hours"] = round(age_h, 1)
-    d["stale"] = age_h >= stale_hours(conn)
+    now = now if now is not None else now_s()
+    if d["holder"] and is_db_first(conn):
+        # Another writer may change a status straight in the database (the factory, an old script): a task that is
+        # not in progress there holds nothing.
+        t = conn.execute("select status, archived_at from tasks where id = ?", (tid,)).fetchone()
+        if t and (t["status"] != "in_progress" or t["archived_at"] is not None):
+            d["holder"] = None
+    if d["holder"]:
+        d["state"] = "live" if (d["expires_at"] or 0) > now else "expired"
+        d["seconds_left"] = max(0, round((d["expires_at"] or 0) - now, 1))
+        d["seen_ago_seconds"] = round(now - (d["seen_at"] or now), 1)
+    else:
+        d["state"] = "free"
     return d
 
 
+def public_lease(l: dict | None) -> dict | None:
+    if not l:
+        return None
+    out = {k: l.get(k) for k in ("holder", "display", "generation", "state", "seconds_left", "seen_ago_seconds", "note",
+                                 "reserved_for", "wanted_reason")}
+    out["expires_at"] = iso_of(l.get("expires_at"))
+    out["seen_at"] = iso_of(l.get("seen_at"))
+    out["claimed_at"] = iso_of(l.get("claimed_at"))
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+def log_event(conn, tid, action, old, new, agent, reason, ts):
+    conn.execute(
+        "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, ?, ?, ?, ?, ?, ?)",
+        (tid, action, old, new, agent or "(none)", reason or "", ts),
+    )
+
+
 def last_note(conn: sqlite3.Connection, tid: str) -> str:
-    c = claim_of(conn, tid)
-    if c and c["note"]:
-        return c["note"]
+    l = lease_of(conn, tid)
+    if l and l.get("note"):
+        return l["note"]
     row = conn.execute(
-        "select reason from plan_events where task_id = ? and action in ('release','handoff','take','note') order by id desc limit 1", (tid,)
-    ).fetchone()
+        "select reason from plan_events where task_id = ? and action in ('release','handoff','take','note','unheld') "
+        "order by id desc limit 1", (tid,)).fetchone()
     return row["reason"] if row else ""
 
 
@@ -224,36 +303,219 @@ def build_note(args) -> str:
         if val:
             parts.append(f"{label}: {val}")
     note = (getattr(args, "note", None) or "").strip()
-    return " | ".join([note, *parts]) if parts else note
+    return " | ".join([x for x in [note, *parts] if x])
 
 
-def set_holder(conn: sqlite3.Connection, tid: str, holder: str, ts: str, note: str | None = None, keep_claimed_at: bool = False):
-    old = conn.execute("select * from claims where task_id = ?", (tid,)).fetchone()
-    claimed_at = old["claimed_at"] if (old and keep_claimed_at) else ts
+def issue_lease(conn, tid: str, by: str, display: str, now: float, note: str = "") -> dict:
+    """A new claim: generation + 1 and a fresh token. The row is never deleted, so the generation only goes up."""
+    old = conn.execute("select generation from leases where task_id = ?", (tid,)).fetchone()
+    gen = (old["generation"] if old else 0) + 1
+    token = f"{gen}.{secrets.token_hex(16)}"
+    secs = lease_seconds(conn)
     conn.execute(
-        "insert into claims (task_id, holder, claimed_at, seen_at, note) values (?, ?, ?, ?, ?) "
-        "on conflict(task_id) do update set holder = excluded.holder, claimed_at = excluded.claimed_at, "
-        "seen_at = excluded.seen_at, note = excluded.note",
-        (tid, holder, claimed_at, ts, note if note is not None else (old["note"] if old else "")),
+        "insert into leases (task_id, holder, display, token, generation, claimed_at, seen_at, expires_at, note, released_at, "
+        "reserved_for, wanted_reason) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, null) on conflict(task_id) do update set "
+        "holder = excluded.holder, display = excluded.display, token = excluded.token, generation = excluded.generation, "
+        "claimed_at = excluded.claimed_at, seen_at = excluded.seen_at, expires_at = excluded.expires_at, note = excluded.note, "
+        "released_at = null, reserved_for = null, wanted_reason = null",
+        (tid, by, display or "", token, gen, now, now, now + secs, note or ""),
     )
+    return {"token": token, "generation": gen, "expires_at": iso_of(now + secs), "lease_seconds": secs}
 
 
-def log_event(conn, tid, action, old, new, agent, reason, ts):
+def free_lease(conn, tid: str, now: float, reserved_for: str | None = None, wanted: str | None = None, note: str | None = None):
     conn.execute(
-        "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, ?, ?, ?, ?, ?, ?)",
-        (tid, action, old, new, agent, reason, ts),
+        "insert into leases (task_id, holder, token, generation, released_at, reserved_for, wanted_reason, note) "
+        "values (?, null, null, 0, ?, ?, ?, ?) on conflict(task_id) do update set holder = null, token = null, "
+        "released_at = excluded.released_at, reserved_for = excluded.reserved_for, wanted_reason = excluded.wanted_reason, "
+        "note = coalesce(?, leases.note)",
+        (tid, now, reserved_for, wanted, note or "", note),
     )
 
 
-def refuse_held(c: dict, tid: str, by: str) -> int:
-    print(json.dumps({"ok": False, "id": tid, "refused": "held", "holder": c["holder"], "age_hours": c["age_hours"]}, ensure_ascii=False))
-    print(
-        f"refused: {tid} is held by {c['holder']} (last sign of life {c['age_hours']}h ago; it can be taken after "
-        f"{c.get('limit', DEFAULT_STALE_HOURS):g}h without one). Ask {c['holder']} to hand it to you "
-        f"(they run: plan-db handoff {tid} --to {by} --note ...), or pick another task.",
-        file=sys.stderr,
-    )
-    return 2
+def token_problem(l: dict | None, by: str, token: str | None) -> str | None:
+    """None when `by` holds the task with this exact token (a lease past its time still counts until someone takes it)."""
+    if not l or not l.get("holder"):
+        return "refused: nobody holds this task now (your lease ended or it was released); claim it again with next or claim"
+    if not same_agent(l["holder"], by):
+        return (f"refused: {l['holder']} holds it now (generation {l['generation']}); your lease was taken after it ran out. "
+                "Stop working on it; write your note with `plan-db show` reading the last state, or take another task.")
+    if not token:
+        return f"refused: give your lease token (--token); you got it from claim/next (generation {l['generation']})"
+    if token != l["token"]:
+        try:
+            gen = int(str(token).split(".", 1)[0])
+        except ValueError:
+            gen = "?"
+        return f"refused: token of generation {gen} is not the current one ({l['generation']}); you no longer hold this task"
+    return None
+
+
+def refuse(payload: dict, message: str, code: int) -> int:
+    print(json.dumps({"ok": False, **payload, "message": message}, ensure_ascii=False))
+    print(message, file=sys.stderr)
+    return code
+
+
+def held_message(tid: str, l: dict) -> str:
+    return (f"refused: {tid} is held by {l['holder']}{' (' + l['display'] + ')' if l.get('display') else ''}, lease "
+            f"{l['seconds_left']:g}s left (generation {l['generation']}). Take another task (next), or ask the holder to "
+            "hand it over.")
+
+
+# ---------- the task list: the database, or the plan file (markdown mode) ----------
+
+DONE_STATES = ("done", "dropped")
+PRIO_BUCKET = {"high": 0, "p0": 0, "p1": 0, "critical": 0, "normal": 1, "medium": 1, "p2": 1, "low": 2, "p3": 2, "p4": 2}
+BUCKET_NAME = {0: "high", 1: "normal", 2: "low"}
+MD_STATUS = {"planned": "open", "in_progress": "in_progress", "paused": "blocked", "review": "review", "done": "done"}
+TO_PLAN_FILE = {"open": "todo", "in_progress": "in-progress", "blocked": "paused", "done": "done", "dropped": "done"}
+
+
+def id_key(tid: str):
+    m = re.match(r"^(.*?)(\d+)([a-z]?)$", tid)
+    return (m.group(1), int(m.group(2)), m.group(3)) if m else (tid, 0, "")
+
+
+def plan_md_cmd() -> list[str] | None:
+    given = os.environ.get("PLAN_MD_PATH")
+    here = Path(os.path.realpath(__file__)).parent
+    for cand in ([given] if given else []) + [str(here / "plan-md"), str(Path.home() / ".watchpost" / "bin" / "plan-md")]:
+        if cand and Path(cand).exists():
+            return ["node", cand]
+    return None
+
+
+class Tasks:
+    """Database mode: the tasks table. Markdown mode: MASTER_PLAN.md read with Watchpost's own board parser (plan-md),
+    and a status written with Watchpost's own plan writer, or the project's own tool (plan_meta status_cmd)."""
+
+    def __init__(self, conn, root: Path):
+        self.conn, self.root = conn, root
+        self.db_mode = is_db_first(conn)
+        self._md = None
+
+    def _cache_path(self) -> Path:
+        return self.root / ".watchpost" / "plan-md-cache.json"
+
+    def _stamp(self):
+        st = (self.root / "MASTER_PLAN.md").stat()
+        return [st.st_mtime_ns, st.st_size]
+
+    def _save_cache(self):
+        try:
+            tmp = self._cache_path().with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"stamp": self._stamp(), "tasks": self._md}), encoding="utf-8")
+            os.replace(tmp, self._cache_path())
+        except OSError:
+            pass
+
+    def _plan(self) -> dict:
+        if self._md is None:
+            # Reading a big plan takes a node start and a parse: kept per file version (time and size), under the flock.
+            try:
+                cached = json.loads(self._cache_path().read_text(encoding="utf-8"))
+                if cached.get("stamp") == self._stamp():
+                    self._md = cached["tasks"]
+                    return self._md
+            except (OSError, ValueError, KeyError):
+                pass
+        if self._md is None:
+            cmd = plan_md_cmd()
+            if not cmd:
+                raise RuntimeError("markdown mode needs Watchpost's plan reader (plan-md) next to plan-db or in ~/.watchpost/bin")
+            out = subprocess.run([*cmd, "tasks", str(self.root / "MASTER_PLAN.md")], capture_output=True, text=True, timeout=60)
+            if out.returncode != 0:
+                raise RuntimeError(f"could not read MASTER_PLAN.md: {out.stderr.strip()[:300]}")
+            self._md = {}
+            for t in json.loads(out.stdout):
+                self._md[t["id"]] = {"id": t["id"], "title": t.get("title") or "", "status": MD_STATUS.get(t.get("status"), "open"),
+                                     "prio": PRIO_BUCKET.get(str(t.get("priority") or "").lower(), 1), "lane": t.get("lane") or "",
+                                     "deps": list(t.get("deps") or []), "updated": None, "archived": False}
+            self._save_cache()
+        return self._md
+
+    def get(self, tid: str) -> dict | None:
+        if not self.db_mode:
+            return self._plan().get(tid)
+        r = self.conn.execute("select * from tasks where id = ?", (tid,)).fetchone()
+        if not r:
+            return None
+        deps = [d["depends_on"] for d in self.conn.execute("select depends_on from deps where task_id = ?", (tid,))]
+        return {"id": r["id"], "title": r["title"], "status": r["status"], "prio": PRIO_BUCKET.get(str(r["priority"]).lower(), 1),
+                "lane": r["lane"], "deps": deps, "updated": parse_iso(r["updated_at"]).timestamp() if r["updated_at"] else None,
+                "archived": r["archived_at"] is not None}
+
+    def all(self) -> list[dict]:
+        if not self.db_mode:
+            return list(self._plan().values())
+        return [self.get(r["id"]) for r in self.conn.execute("select id from tasks where archived_at is null")]
+
+    def dep_open(self, t: dict) -> bool:
+        for d in t["deps"]:
+            dt = self.get(d)
+            if not dt or dt["status"] not in DONE_STATES:
+                return True
+        return False
+
+    def set_status_db(self, tid: str, status: str, ts: str):
+        """Database mode only, inside the caller's transaction."""
+        if self.db_mode:
+            closed = ts if status in DONE_STATES else None
+            self.conn.execute("update tasks set status = ?, updated_at = ?, closed_at = ? where id = ?", (status, ts, closed, tid))
+
+    def write_plan_file(self, tid: str, status: str) -> str | None:
+        """Markdown mode, after the lease is saved: the plan file shows the status. None = written; else why not."""
+        if self.db_mode:
+            return None
+        row = self.conn.execute("select value from plan_meta where key = 'status_cmd'").fetchone()
+        board = TO_PLAN_FILE.get(status, status)
+        if row:
+            argv = [a.replace("{id}", tid).replace("{status}", board) for a in json.loads(row["value"])]
+        else:
+            cmd = plan_md_cmd()
+            if not cmd:
+                return "plan-md not found"
+            argv = [*cmd, "set-status", str(self.root / "MASTER_PLAN.md"), tid, board]
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=str(self.root))
+        if out.returncode == 0 and not row:
+            # The file now differs from the cache by this one status: keep the cache in step instead of reading it again.
+            self._plan()
+            if tid in self._md:
+                self._md[tid]["status"] = status
+                self._save_cache()
+        return None if out.returncode == 0 else (out.stderr or out.stdout).strip()[:300]
+
+
+def migrate_claims(conn: sqlite3.Connection) -> None:
+    """Once per project: the old `claims` holds become leases. A hold by a real session keeps its holder (a lease
+    from its last sign of life); a hold by Watchpost itself or by a shared name (watchpost-api, claude, ...) held
+    nothing real, so the task stays in progress with no holder, logged (Noam 15.12, gap 2 and fix 9)."""
+    if conn.execute("select 1 from plan_meta where key = 'leases_migrated'").fetchone():
+        return
+    has_claims = conn.execute("select 1 from sqlite_master where type = 'table' and name = 'claims'").fetchone()
+    has_tasks = conn.execute("select 1 from sqlite_master where type = 'table' and name = 'tasks'").fetchone()
+    ts, now = now_iso(), now_s()
+    secs = lease_seconds(conn)
+    with conn:
+        if has_claims and has_tasks:
+            for c in conn.execute("select c.* from claims c join tasks t on t.id = c.task_id "
+                                  "where t.status = 'in_progress' and t.archived_at is null").fetchall():
+                if conn.execute("select 1 from leases where task_id = ?", (c["task_id"],)).fetchone():
+                    continue
+                if identity_problem(c["holder"]) is None:
+                    seen = parse_iso(c["seen_at"]).timestamp()
+                    conn.execute("insert into leases (task_id, holder, token, generation, claimed_at, seen_at, expires_at, note) "
+                                 "values (?, ?, ?, 1, ?, ?, ?, ?)",
+                                 (c["task_id"], c["holder"], f"1.{secrets.token_hex(16)}", parse_iso(c["claimed_at"]).timestamp(),
+                                  seen, seen + secs, c["note"] or ""))
+                else:
+                    free_lease(conn, c["task_id"], now, note=c["note"] or None)
+                    log_event(conn, c["task_id"], "unheld", "in_progress", "in_progress", "plan-db",
+                              f"in progress, no holder: the hold by '{c['holder']}' named no agent session "
+                              f"(Watchpost's own write or a shared name); free to take after {secs:g}s without activity", ts)
+            conn.execute("delete from claims")
+        conn.execute("insert or ignore into plan_meta (key, value) values ('leases_migrated', ?)", (ts,))
 
 
 def extract_notes(plan_path: Path) -> str:
@@ -276,11 +538,9 @@ def render_markdown(conn: sqlite3.Connection, root: Path) -> Path:
         )
     ]
     holders = {}
-    for r in conn.execute("select task_id from claims"):
-        c = claim_of(conn, r["task_id"])
-        if not c:
-            continue
-        holders[r["task_id"]] = f"{c['holder']} ({'stale ' if c['stale'] else ''}{c['age_hours']:g}h)"
+    for r in conn.execute("select task_id from leases where holder is not null"):
+        l = lease_of(conn, r["task_id"])
+        holders[r["task_id"]] = f"{l['holder']} ({'lease ran out' if l['state'] == 'expired' else str(int(l['seconds_left'] // 60)) + ' min left'})"
 
     by_status = {s: [r for r in rows if r["status"] == s] for s in VALID_STATUSES}
     out = [
@@ -489,227 +749,374 @@ def cmd_add(args, root: Path) -> int:
                 (tid, args.status, args.by, args.why, ts),
             )
             if args.status == "in_progress":
-                set_holder(conn, tid, args.by, ts, note="")
+                if identity_problem(args.by) is None:
+                    issue_lease(conn, tid, args.by, "", now_s())
+                else:
+                    free_lease(conn, tid, now_s())
         if is_db_first(conn):
             render_markdown(conn, root)
     print(json.dumps({"ok": True, "id": tid, "status": args.status}, ensure_ascii=False))
     return 0
 
 
-def cmd_claim(args, root: Path) -> int:
-    ts = now_iso()
-    with open_db(root) as conn:
-        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
-        if not row:
-            print(f"task not found: {args.id}", file=sys.stderr)
-            return 1
-        c = claim_of(conn, args.id)
-        took_from = None
-        if c and not same_agent(c["holder"], args.by):
-            if not c["stale"] and not args.force:
-                c["limit"] = stale_hours(conn)
-                return refuse_held(c, args.id, args.by)
-            took_from = c
-        note = last_note(conn, args.id)
-        with conn:
-            conn.execute("update tasks set status = 'in_progress', updated_at = ?, closed_at = null where id = ?", (ts, args.id))
-            if took_from:
-                why = (f"took over from {took_from['holder']} "
-                       f"({'forced: ' + args.why if args.force and not took_from['stale'] else 'no sign of life for ' + str(took_from['age_hours']) + 'h'})"
-                       f"; their last note: {took_from['note'] or note or '(none)'}")
-                log_event(conn, args.id, "take", row["status"], "in_progress", args.by, why, ts)
-                set_holder(conn, args.id, args.by, ts, note="")
-            else:
-                set_holder(conn, args.id, args.by, ts, keep_claimed_at=bool(c))
-            log_event(conn, args.id, "claim", row["status"], "in_progress", args.by, args.why, ts)
-        if is_db_first(conn):
-            render_markdown(conn, root)
-    out = {"ok": True, "id": args.id, "status": "in_progress", "by": args.by}
-    if took_from:
-        out["took_from"] = took_from["holder"]
+def reserved_match(reserved: str | None, by: str) -> bool:
+    if not reserved or reserved == "any":
+        return True
+    if ":" in reserved:
+        return same_agent(reserved, by)
+    return by.strip().casefold().startswith(reserved.strip().casefold() + ":")
+
+
+def grant(conn, tasks: Tasks, t: dict, by: str, display: str, why: str, now: float, ts: str, l: dict | None, forced: bool = False):
+    """The claim itself, inside the caller's flock: status in progress (database mode), a new lease, the events."""
+    note = last_note(conn, t["id"])
+    took = l if (l and l.get("holder") and not same_agent(l["holder"], by)) else None
+    with conn:
+        tasks.set_status_db(t["id"], "in_progress", ts)
+        if took:
+            how = ("forced: " + why) if forced and took["state"] == "live" else f"its lease ran out {round(now - (took['expires_at'] or now))}s ago"
+            log_event(conn, t["id"], "take", t["status"], "in_progress", by,
+                      f"took over from {took['holder']} (generation {took['generation']}, {how}); their last note: {took['note'] or note or '(none)'}", ts)
+        lease = issue_lease(conn, t["id"], by, display, now, note="")
+        log_event(conn, t["id"], "claim", t["status"], "in_progress", by, f"{why} (generation {lease['generation']})", ts)
+    problem = tasks.write_plan_file(t["id"], "in_progress") if t["status"] != "in_progress" else None
+    out = {"ok": True, "id": t["id"], "title": t["title"], "status": "in_progress", "holder": by, **lease,
+           "branch": f"task/{t['id'].lower()}-g{lease['generation']}", "worktree": f".worktrees/{t['id']}-g{lease['generation']}"}
+    if took:
+        out["took_from"] = took["holder"]
     if note:
         out["last_note"] = note
+    if problem:
+        out["plan_file_not_written"] = problem
+    return out
+
+
+def do_claim(conn, tasks: Tasks, tid: str, by: str, display: str, why: str, force: bool) -> tuple[int, dict | str]:
+    problem = identity_problem(by)
+    if problem:
+        return 2, problem
+    t = tasks.get(tid)
+    if not t:
+        return 1, f"task not found: {tid}"
+    if t["status"] in DONE_STATES:
+        return 2, f"refused: {tid} is {t['status']}; there is nothing to claim"
+    now, ts = now_s(), now_iso()
+    l = lease_of(conn, tid, now)
+    if l and l.get("holder"):
+        if same_agent(l["holder"], by):  # the same session claiming again: its lease, renewed (same token)
+            secs = lease_seconds(conn)
+            with conn:
+                conn.execute("update leases set seen_at = ?, expires_at = ? where task_id = ?", (now, now + secs, tid))
+            return 0, {"ok": True, "id": tid, "title": t["title"], "status": "in_progress", "holder": by, "token": l["token"],
+                       "generation": l["generation"], "expires_at": iso_of(now + secs), "lease_seconds": secs, "already_yours": True}
+        if l["state"] == "live" and not force:
+            return EXIT_HELD, {"refused": "held", "id": tid, "holder": l["holder"], "seconds_left": l["seconds_left"],
+                               "generation": l["generation"], "message": held_message(tid, l)}
+    if l and not l.get("holder") and not reserved_match(l.get("reserved_for"), by) and not force \
+            and now - (l.get("released_at") or 0) < lease_seconds(conn):
+        return EXIT_HELD, {"refused": "reserved", "id": tid, "reserved_for": l["reserved_for"],
+                           "message": f"refused: {tid} was handed to {l['reserved_for']}; it is free for others after the lease time"}
+    return 0, grant(conn, tasks, t, by, display, why, now, ts, l, forced=force)
+
+
+def finish(code: int, res) -> int:
+    if code == 0:
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+    if isinstance(res, str):
+        return refuse({}, res, code)
+    msg = res.pop("message", "refused")
+    return refuse(res, msg, code)
+
+
+def cmd_claim(args, root: Path) -> int:
+    with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        code, res = do_claim(conn, tasks, args.id, args.by, args.display, args.why, args.force)
+        if code == 0 and tasks.db_mode:
+            render_markdown(conn, root)
+    return finish(code, res)
+
+
+def cmd_next(args, root: Path) -> int:
+    problem = identity_problem(args.by)
+    if problem:
+        return refuse({}, problem, 2)
+    with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        now, ts = now_s(), now_iso()
+        secs = lease_seconds(conn)
+        lane = (args.lane or "").strip().casefold()
+        prio = (args.priority or "").strip().lower()
+        prio = BUCKET_NAME.get(PRIO_BUCKET.get(prio, -1)) if prio else ""
+        cands, start_clock = [], []
+        for t in tasks.all():
+            if t["archived"] or t["status"] not in ("open", "in_progress"):
+                continue
+            if lane and str(t["lane"]).casefold() != lane:
+                continue
+            if prio and BUCKET_NAME[t["prio"]] != prio:
+                continue
+            l = lease_of(conn, t["id"], now)
+            if l and l.get("holder"):
+                if l["state"] == "live":
+                    continue
+            else:
+                if l and not reserved_match(l.get("reserved_for"), args.by) and now - (l.get("released_at") or 0) < secs:
+                    continue
+                if t["status"] == "in_progress":
+                    # In progress with no holder (Watchpost's own write, a hand edit, an old shared-name hold):
+                    # it is offered once nothing touched it for a lease time.
+                    since = max(t["updated"] or 0, (l or {}).get("released_at") or 0)
+                    if not since:
+                        start_clock.append(t["id"])
+                        continue
+                    if now - since < secs:
+                        continue
+            if tasks.dep_open(t):
+                continue
+            cands.append((t, l))
+        if start_clock:
+            with conn:
+                for tid in start_clock:
+                    free_lease(conn, tid, now)
+        cands.sort(key=lambda c: (c[0]["prio"], 0 if (c[1] or {}).get("wanted_reason") else 1,
+                                  0 if c[0]["status"] == "open" else 1, id_key(c[0]["id"])))
+        if not cands:
+            print(json.dumps({"ok": False, "none_free": True, "message": "none free: no open task without a holder, a block "
+                              "or an open dependency" + (" in this lane" if lane else "")}, ensure_ascii=False))
+            return EXIT_NONE_FREE
+        t, l = cands[0]
+        out = grant(conn, tasks, t, args.by, args.display, args.why or "next free task", now, ts, l)
+        if tasks.db_mode:
+            render_markdown(conn, root)
     print(json.dumps(out, ensure_ascii=False))
     return 0
 
 
-def _held_by_caller(conn, args, verb: str):
-    """For release/handoff/touch: the caller must hold the task, unless the claim is stale or --force."""
-    row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
-    if not row:
-        print(f"task not found: {args.id}", file=sys.stderr)
-        return None, None, 1
-    c = claim_of(conn, args.id)
-    if not c:
-        print(f"refused: nobody holds {args.id}; there is nothing to {verb} (claim it first)", file=sys.stderr)
-        return row, None, 2
-    if not same_agent(c["holder"], args.by) and not c["stale"] and not getattr(args, "force", False):
-        c["limit"] = stale_hours(conn)
-        return row, c, refuse_held(c, args.id, args.by)
-    return row, c, 0
+def holder_write(args, root: Path, verb: str, fn) -> int:
+    """touch / release / handoff: only the holder, with its current token."""
+    problem = identity_problem(args.by)
+    if problem:
+        return refuse({}, problem, 2)
+    with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        t = tasks.get(args.id)
+        if not t:
+            return refuse({}, f"task not found: {args.id}", 1)
+        now, ts = now_s(), now_iso()
+        l = lease_of(conn, args.id, now)
+        tp = token_problem(l, args.by, args.token)
+        if tp:
+            with conn:
+                log_event(conn, args.id, "refused", t["status"], t["status"], args.by, f"{verb}: {tp}", ts)
+            return refuse({"refused": "not_holder", "id": args.id, "holder": (l or {}).get("holder"),
+                           "generation": (l or {}).get("generation")}, tp, EXIT_HELD)
+        out, file_status = fn(conn, tasks, t, l, now, ts)
+        problem = tasks.write_plan_file(args.id, file_status) if file_status else None
+        if problem:
+            out["plan_file_not_written"] = problem
+        if tasks.db_mode:
+            render_markdown(conn, root)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
 
 
 def cmd_touch(args, root: Path) -> int:
-    ts = now_iso()
-    with open_db(root) as conn:
-        row, c, err = _held_by_caller(conn, args, "touch")
-        if err:
-            return err
-        if not same_agent(c["holder"], args.by):
-            print(f"refused: {args.id} is held by {c['holder']}; claim it to take it over", file=sys.stderr)
-            return 2
+    def fn(conn, tasks, t, l, now, ts):
         note = build_note(args)
+        secs = lease_seconds(conn)
         with conn:
-            set_holder(conn, args.id, c["holder"], ts, note=note or None, keep_claimed_at=True)
+            conn.execute("update leases set seen_at = ?, expires_at = ?, note = coalesce(?, note) where task_id = ?",
+                         (now, now + secs, note or None, args.id))
             if note:
-                log_event(conn, args.id, "note", row["status"], row["status"], args.by, note, ts)
-        if is_db_first(conn):
-            render_markdown(conn, root)
-    print(json.dumps({"ok": True, "id": args.id, "holder": c["holder"], "seen_at": ts}, ensure_ascii=False))
-    return 0
+                log_event(conn, args.id, "note", t["status"], t["status"], args.by, note, ts)
+        return {"ok": True, "id": args.id, "holder": l["holder"], "generation": l["generation"],
+                "expires_at": iso_of(now + secs), "lease_seconds": secs}, None
+    return holder_write(args, root, "touch", fn)
 
 
 def cmd_release(args, root: Path) -> int:
-    ts = now_iso()
-    with open_db(root) as conn:
-        row, c, err = _held_by_caller(conn, args, "release")
-        if err:
-            return err
+    def fn(conn, tasks, t, l, now, ts):
         note = build_note(args)
-        to = args.to
         with conn:
-            conn.execute("update tasks set status = ?, updated_at = ? where id = ?", (to, ts, args.id))
-            conn.execute("delete from claims where task_id = ?", (args.id,))
-            prev = f" (their last note: {c['note']})" if c["note"] and not same_agent(c["holder"], args.by) else ""
-            log_event(conn, args.id, "release", row["status"], to, args.by,
-                      f"released by {args.by} (held by {c['holder']}): {note}{prev}", ts)
-            conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
-                         (args.id, f"[{args.by} released -> {to}] {note}", ts))
-        if is_db_first(conn):
-            render_markdown(conn, root)
-    print(json.dumps({"ok": True, "id": args.id, "status": to, "released_by": args.by, "note": note}, ensure_ascii=False))
-    return 0
+            tasks.set_status_db(args.id, args.to, ts)
+            free_lease(conn, args.id, now, note=note)
+            log_event(conn, args.id, "release", t["status"], args.to, args.by, f"released (generation {l['generation']}): {note}", ts)
+            if tasks.db_mode:
+                conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
+                             (args.id, f"[{args.by} released -> {args.to}] {note}", ts))
+        return {"ok": True, "id": args.id, "status": args.to, "released_by": args.by, "note": note}, args.to
+    return holder_write(args, root, "release", fn)
 
 
 def cmd_handoff(args, root: Path) -> int:
-    ts = now_iso()
-    with open_db(root) as conn:
-        row, c, err = _held_by_caller(conn, args, "hand over")
-        if err:
-            return err
+    """Hand the task to another agent: a named session, any session of one tool (`--to codex`), or anyone (`--to any`),
+    with the reason (stuck, quota, ...). The task goes back to open, first in `next`, with the note, so another agent,
+    of any provider, picks it up where this one stopped (Noam 15.12: an agent stuck or out of tokens)."""
+    to = (args.to or "any").strip()
+    if to != "any" and ":" in to and identity_problem(to):
+        return refuse({}, identity_problem(to), 2)
+
+    def fn(conn, tasks, t, l, now, ts):
         note = build_note(args)
-        if not args.to.strip():
-            print("refused: --to must name an agent", file=sys.stderr)
-            return 2
-        prev = f" (their last note: {c['note']})" if c["note"] and not same_agent(c["holder"], args.by) else ""
+        reason = (args.reason or "handoff").strip()
         with conn:
-            conn.execute("update tasks set status = 'in_progress', updated_at = ?, closed_at = null where id = ?", (ts, args.id))
-            set_holder(conn, args.id, args.to.strip(), ts, note=note + prev)
-            log_event(conn, args.id, "handoff", row["status"], "in_progress", args.by,
-                      f"handed from {c['holder']} to {args.to.strip()}: {note}{prev}", ts)
-            conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
-                         (args.id, f"[{args.by} handed to {args.to}] {note}", ts))
-        if is_db_first(conn):
-            render_markdown(conn, root)
-    print(json.dumps({"ok": True, "id": args.id, "from": c["holder"], "to": args.to, "note": note}, ensure_ascii=False))
-    return 0
+            tasks.set_status_db(args.id, "open", ts)
+            free_lease(conn, args.id, now, reserved_for=None if to == "any" else to, wanted=reason, note=note)
+            log_event(conn, args.id, "handoff", t["status"], "open", args.by,
+                      f"handed to {to} ({reason}, generation {l['generation']}): {note}", ts)
+            if tasks.db_mode:
+                conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
+                             (args.id, f"[{args.by} handed to {to}: {reason}] {note}", ts))
+        return {"ok": True, "id": args.id, "status": "open", "from": args.by, "to": to, "reason": reason, "note": note}, "open"
+    return holder_write(args, root, "hand over", fn)
 
 
-def cmd_holders(args, root: Path) -> int:
-    with open_db(root) as conn:
-        limit = stale_hours(conn)
-        out = []
-        for r in conn.execute("select c.task_id, t.title, t.status from claims c join tasks t on t.id = c.task_id "
-                              "where t.status = 'in_progress' and t.archived_at is null order by c.task_id"):
-            c = claim_of(conn, r["task_id"])
-            if args.agent and not same_agent(c["holder"], args.agent):
-                continue
-            if args.stale and not c["stale"]:
-                continue
-            out.append({"id": r["task_id"], "title": r["title"], "status": r["status"], "holder": c["holder"],
-                        "claimed_at": c["claimed_at"], "seen_at": c["seen_at"], "age_hours": c["age_hours"],
-                        "stale": c["stale"], "note": c["note"] or last_note(conn, r["task_id"])})
-    if args.json:
-        print(json.dumps({"stale_after_hours": limit, "holders": out}, ensure_ascii=False, indent=2))
-        return 0
-    for h in out:
-        flag = "STALE, free to take" if h["stale"] else f"seen {h['age_hours']:g}h ago"
-        print(f"{h['id']}  {h['holder']:<14s} {flag:<22s} {h['title'][:70]}")
-        if h["note"]:
-            print(f"        note: {h['note'][:200]}")
-    print(f"Held: {len(out)} (a claim with no sign of life for {limit:g}h can be taken)")
-    return 0
+def change_status(conn, tasks: Tasks, tid: str, new: str, by: str, token: str | None, why: str, force: bool = False):
+    """Every status change goes through here (plan-db status/done, Watchpost's status routes, the board).
+    Returns (code, result, plan_file_status)."""
+    t = tasks.get(tid)
+    if not t:
+        return 1, f"task not found: {tid}", None
+    now, ts = now_s(), now_iso()
+    l = lease_of(conn, tid, now)
+    held = bool(l and l.get("holder"))
+    ident = identity_problem(by) is None
+    mine = held and ident and same_agent(l["holder"], by)
 
+    def refused(problem: str):
+        with conn:
+            log_event(conn, tid, "refused", t["status"], new, by, f"status {new}: {problem}", ts)
+        return EXIT_HELD, {"refused": "held", "id": tid, "holder": l.get("holder"), "generation": l.get("generation"),
+                           "seconds_left": l.get("seconds_left"), "message": problem}, None
 
-def cmd_show(args, root: Path) -> int:
-    with open_db(root) as conn:
-        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
-        if not row:
-            print(f"task not found: {args.id}", file=sys.stderr)
-            return 1
-        c = claim_of(conn, args.id)
-        events = [dict(e) for e in conn.execute(
-            "select action, old_status, new_status, agent, reason, at from plan_events where task_id = ? order by id desc limit ?",
-            (args.id, args.events))]
-    print(json.dumps({"task": dict(row), "holder": c, "last_note": (c or {}).get("note") or "", "events": events},
-                     ensure_ascii=False, indent=2))
-    return 0
+    if new == "in_progress":
+        if ident:
+            code, res = do_claim(conn, tasks, tid, by, "", why, force)
+            return code, res, None  # do_claim wrote the plan file
+        if held and l["state"] == "live":
+            return refused(held_message(tid, l) + " (a write with no agent session never takes or moves a hold)")
+        with conn:
+            tasks.set_status_db(tid, "in_progress", ts)
+            free_lease(conn, tid, now)
+            if held:
+                log_event(conn, tid, "unheld", t["status"], "in_progress", by, f"{l['holder']}'s lease had run out", ts)
+            log_event(conn, tid, "status", t["status"], "in_progress", by, why or "", ts)
+        return 0, {"ok": True, "id": tid, "old": t["status"], "status": "in_progress", "holder": None}, "in_progress"
+
+    if held:
+        if mine:
+            tp = token_problem(l, by, token)
+            if tp:
+                return refused(tp)
+        elif is_closer(by) and new in DONE_STATES:
+            pass  # logged below as an override
+        elif new not in DONE_STATES and (l["state"] == "expired" or is_closer(by)):
+            pass
+        else:
+            return refused(f"refused: {tid} is held by {l['holder']} (generation {l['generation']}); only its holder (with its "
+                           "token), Assembly Line's close-on-live or Noam may " + ("close" if new in DONE_STATES else "move") + " it")
+    with conn:
+        tasks.set_status_db(tid, new, ts)
+        if l:
+            free_lease(conn, tid, now)
+        if held and not mine:
+            log_event(conn, tid, "override" if l["state"] == "live" else "unheld", t["status"], new, by,
+                      f"{by} set {new} while {l['holder']} held it (generation {l['generation']}, lease {l['state']})", ts)
+        log_event(conn, tid, "status", t["status"], new, by, why or "", ts)
+        if why and tasks.db_mode:
+            conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)", (tid, f"[{by} -> {new}] {why}", ts))
+    return 0, {"ok": True, "id": tid, "old": t["status"], "status": new}, new
 
 
 def cmd_status(args, root: Path) -> int:
     new_st = args.new_status
     if new_st not in VALID_STATUSES:
-        print(f"invalid status: {new_st}", file=sys.stderr)
-        return 2
-    ts = now_iso()
+        return refuse({}, f"invalid status: {new_st}", 2)
     with open_db(root) as conn:
-        row = conn.execute("select * from tasks where id = ?", (args.id,)).fetchone()
-        if not row:
-            print(f"task not found: {args.id}", file=sys.stderr)
-            return 1
-        closed = ts if new_st in ("done", "dropped") else None
-        c = claim_of(conn, args.id)
-        if c and not same_agent(c["holder"], args.by) and not c["stale"] and new_st in ("in_progress", "open"):
-            c["limit"] = stale_hours(conn)
-            return refuse_held(c, args.id, args.by)
-        if c and not same_agent(c["holder"], args.by) and new_st not in ("in_progress", "open"):
-            print(f"note: {args.id} was held by {c['holder']}; {args.by} set it {new_st}", file=sys.stderr)
-        with conn:
-            conn.execute("update tasks set status = ?, updated_at = ?, closed_at = ? where id = ?", (new_st, ts, closed, args.id))
-            if new_st == "in_progress":
-                if c and same_agent(c["holder"], args.by):
-                    set_holder(conn, args.id, c["holder"], ts, keep_claimed_at=True)
-                else:
-                    if c:  # a stale hold taken through status: logged like a claim's take, with the old note
-                        log_event(conn, args.id, "take", row["status"], "in_progress", args.by,
-                                  f"took over from {c['holder']} (no sign of life for {c['age_hours']}h); "
-                                  f"their last note: {c['note'] or last_note(conn, args.id) or '(none)'}", ts)
-                    set_holder(conn, args.id, args.by, ts, note="")
-            elif new_st in ("done", "dropped", "open"):
-                conn.execute("delete from claims where task_id = ?", (args.id,))
-            elif c and same_agent(c["holder"], args.by):
-                set_holder(conn, args.id, c["holder"], ts, keep_claimed_at=True)
-            conn.execute(
-                "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, 'status', ?, ?, ?, ?, ?)",
-                (args.id, row["status"], new_st, args.by, args.why, ts),
-            )
-            if args.why:
-                conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)", (args.id, f"[{args.by} -> {new_st}] {args.why}", ts))
-        if is_db_first(conn):
+        tasks = Tasks(conn, root)
+        code, res, file_status = change_status(conn, tasks, args.id, new_st, args.by, args.token, args.why, getattr(args, "force", False))
+        if code == 0 and file_status and getattr(args, "write_plan", True):
+            problem = tasks.write_plan_file(args.id, file_status)
+            if problem:
+                res["plan_file_not_written"] = problem
+        if code == 0 and tasks.db_mode:
             render_markdown(conn, root)
-    print(json.dumps({"ok": True, "id": args.id, "old": row["status"], "status": new_st}, ensure_ascii=False))
+    return finish(code, res)
+
+
+def cmd_holders(args, root: Path) -> int:
+    with open_db(root) as conn:
+        secs = lease_seconds(conn)
+        out = []
+        for r in conn.execute("select task_id from leases order by task_id"):
+            l = lease_of(conn, r["task_id"])
+            wanted = not l.get("holder") and l.get("wanted_reason")
+            if not l.get("holder") and not wanted:
+                continue
+            if args.agent and not same_agent(l.get("holder"), args.agent):
+                continue
+            if args.stale and l.get("state") != "expired":
+                continue
+            out.append({"id": r["task_id"], **public_lease(l)})
+    if args.json:
+        print(json.dumps({"lease_seconds": secs, "holders": out}, ensure_ascii=False, indent=2))
+        return 0
+    for h in out:
+        if not h.get("holder"):
+            flag = f"WAITING for {h.get('reserved_for') or 'any agent'} ({h['wanted_reason']})"
+        elif h["state"] == "expired":
+            flag = "lease ran out, free to take"
+        else:
+            flag = f"{h['seconds_left']:g}s left, seen {h['seen_ago_seconds']:g}s ago"
+        print(f"{h['id']}  {h.get('holder') or '-':<30s} gen {h.get('generation', 0)}  {flag}")
+        if h.get("note"):
+            print(f"        note: {h['note'][:200]}")
+    print(f"Leases: {len(out)} (a lease lasts {secs:g}s unless renewed with touch)")
     return 0
 
 
-def cmd_stale_hours(args, root: Path) -> int:
-    if args.hours <= 0:
-        print("hours must be > 0", file=sys.stderr)
-        return 2
+def cmd_show(args, root: Path) -> int:
+    with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        t = tasks.get(args.id)
+        if not t:
+            print(f"task not found: {args.id}", file=sys.stderr)
+            return 1
+        l = lease_of(conn, args.id)
+        events = [dict(e) for e in conn.execute(
+            "select action, old_status, new_status, agent, reason, at from plan_events where task_id = ? order by id desc limit ?",
+            (args.id, args.events))]
+        task = dict(conn.execute("select * from tasks where id = ?", (args.id,)).fetchone() or {}) if tasks.db_mode else \
+            {k: t[k] for k in ("id", "title", "status", "lane")}
+        note = last_note(conn, args.id)
+    print(json.dumps({"task": task, "lease": public_lease(l), "holder": (l or {}).get("holder"), "last_note": note,
+                      "events": events}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_lease_seconds(args, root: Path) -> int:
+    if args.seconds <= 0:
+        return refuse({}, "seconds must be > 0", 2)
     with open_db(root) as conn:
         with conn:
-            conn.execute("insert into plan_meta (key, value) values ('claim_stale_hours', ?) "
-                         "on conflict(key) do update set value = excluded.value", (str(args.hours),))
-    print(json.dumps({"ok": True, "claim_stale_hours": args.hours}))
+            conn.execute("insert into plan_meta (key, value) values ('lease_seconds', ?) "
+                         "on conflict(key) do update set value = excluded.value", (str(args.seconds),))
+    print(json.dumps({"ok": True, "lease_seconds": args.seconds}))
+    return 0
+
+
+def cmd_status_cmd(args, root: Path) -> int:
+    """Markdown mode: the project's own tool that changes a task's status ({id}, {status} filled in)."""
+    with open_db(root) as conn:
+        with conn:
+            if args.argv:
+                conn.execute("insert into plan_meta (key, value) values ('status_cmd', ?) on conflict(key) do update set "
+                             "value = excluded.value", (json.dumps(args.argv),))
+            else:
+                conn.execute("delete from plan_meta where key = 'status_cmd'")
+    print(json.dumps({"ok": True, "status_cmd": args.argv or None}))
     return 0
 
 
@@ -781,12 +1188,21 @@ def main() -> int:
     p.add_argument("--why", default="added")
     p.set_defaults(fn=cmd_add)
 
-    p = sub.add_parser("claim", help="Claim a task (sets in_progress; refuses if another agent holds it, unless that claim is stale)")
+    p = sub.add_parser("claim", help="Claim a task: a lease and a token (exit 3: someone else holds it)")
     p.add_argument("id")
-    p.add_argument("--by", required=True)
+    p.add_argument("--by", required=True, help="<tool>:<session-id>, one per agent session")
+    p.add_argument("--display", default="", help="a name to show beside the holder")
     p.add_argument("--why", default="started")
     p.add_argument("--force", action="store_true", help="take it from a live holder; only on Noam's word, say so in --why")
     p.set_defaults(fn=cmd_claim)
+
+    p = sub.add_parser("next", help="Claim the most important free task in one step (exit 5: none free)")
+    p.add_argument("--by", required=True, help="<tool>:<session-id>")
+    p.add_argument("--display", default="")
+    p.add_argument("--lane")
+    p.add_argument("--priority", help="high, normal or low (P0-P3 too)")
+    p.add_argument("--why", default="")
+    p.set_defaults(fn=cmd_next)
 
     def note_args(p, required):
         p.add_argument("--note", required=required, help="the state of the work: what is done, what is not")
@@ -794,55 +1210,69 @@ def main() -> int:
         p.add_argument("--pr")
         p.add_argument("--next", help="the next step")
 
-    p = sub.add_parser("touch", help="Sign of life from the holder (keeps the claim from going stale); optional note")
-    p.add_argument("id")
-    p.add_argument("--by", required=True)
+    def lease_args(p):
+        p.add_argument("id")
+        p.add_argument("--by", required=True)
+        p.add_argument("--token", default=os.environ.get("PLAN_DB_TOKEN"), help="the token claim/next gave you")
+
+    p = sub.add_parser("touch", help="Renew your lease (every 10 min while you work); optional note")
+    lease_args(p)
     note_args(p, False)
     p.set_defaults(fn=cmd_touch)
 
     p = sub.add_parser("release", help="Give a task back (default: open) with a note on the state of the work")
-    p.add_argument("id")
-    p.add_argument("--by", required=True)
+    lease_args(p)
     p.add_argument("--to", default="open", choices=("open", "blocked"))
-    p.add_argument("--force", action="store_true")
     note_args(p, True)
     p.set_defaults(fn=cmd_release)
 
-    p = sub.add_parser("handoff", help="Hand a task you hold to another agent, with a note on the state of the work")
-    p.add_argument("id")
-    p.add_argument("--by", required=True)
-    p.add_argument("--to", required=True)
-    p.add_argument("--force", action="store_true")
+    p = sub.add_parser("handoff", help="Hand a task to another agent (--to any|<tool>|<tool:session>), e.g. stuck or out of tokens")
+    lease_args(p)
+    p.add_argument("--to", default="any")
+    p.add_argument("--reason", default="handoff", help="stuck, quota, ...")
     note_args(p, True)
     p.set_defaults(fn=cmd_handoff)
 
-    p = sub.add_parser("holders", help="Who holds what, how long since each sign of life, and which claims are stale")
+    p = sub.add_parser("holders", help="Who holds what, lease time left, and tasks waiting for another agent")
     p.add_argument("--agent")
-    p.add_argument("--stale", action="store_true")
+    p.add_argument("--stale", action="store_true", help="only leases that ran out")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_holders)
 
-    p = sub.add_parser("show", help="One task: holder, last note, recent events (JSON)")
+    p = sub.add_parser("show", help="One task: lease, last note, recent events (JSON)")
     p.add_argument("id")
     p.add_argument("--events", type=int, default=10)
     p.set_defaults(fn=cmd_show)
 
-    p = sub.add_parser("stale-hours", help="Set after how many hours without a sign of life a claim can be taken")
-    p.add_argument("hours", type=float)
-    p.set_defaults(fn=cmd_stale_hours)
+    p = sub.add_parser("lease-seconds", help="How long a lease lasts without touch in this project (default 1800)")
+    p.add_argument("seconds", type=float)
+    p.set_defaults(fn=cmd_lease_seconds)
 
-    p = sub.add_parser("status", help="Change a task's status")
+    p = sub.add_parser("stale-hours", help="Old name of lease-seconds, in hours")
+    p.add_argument("hours", type=float)
+    p.set_defaults(fn=lambda a, r: cmd_lease_seconds(argparse.Namespace(seconds=a.hours * 3600), r))
+
+    p = sub.add_parser("status-cmd", help="Markdown mode: the project's own status tool, argv with {id} and {status}")
+    p.add_argument("argv", nargs=argparse.REMAINDER)
+    p.set_defaults(fn=cmd_status_cmd)
+
+    def status_args(p):
+        p.add_argument("--by", required=True)
+        p.add_argument("--why", required=True)
+        p.add_argument("--token", default=os.environ.get("PLAN_DB_TOKEN"))
+        p.add_argument("--no-plan-write", dest="write_plan", action="store_false",
+                       help="markdown mode: check and update the lease only; the caller writes the plan file")
+
+    p = sub.add_parser("status", help="Change a task's status (a held task: its holder with --token, close-on-live or Noam)")
     p.add_argument("id")
     p.add_argument("new_status", choices=VALID_STATUSES)
-    p.add_argument("--by", required=True)
-    p.add_argument("--why", required=True)
+    status_args(p)
     p.set_defaults(fn=cmd_status)
 
     p = sub.add_parser("done", help="Mark a task done")
     p.add_argument("id")
-    p.add_argument("--by", required=True)
-    p.add_argument("--why", required=True)
-    p.set_defaults(fn=lambda a, r: cmd_status(argparse.Namespace(id=a.id, new_status="done", by=a.by, why=a.why), r))
+    status_args(p)
+    p.set_defaults(fn=lambda a, r: cmd_status(argparse.Namespace(**{**vars(a), "new_status": "done"}), r))
 
     p = sub.add_parser("render", help="Re-render MASTER_PLAN.md from the DB")
     p.set_defaults(fn=cmd_render)
@@ -869,7 +1299,9 @@ def main() -> int:
 
 
 # Writes that a project whose plan file is the source would undo on Watchpost's next sync (14.12.2026: two tasks lost).
-WRITE_COMMANDS = {"add", "claim", "touch", "release", "handoff", "status", "done", "stale-hours"}
+# Since 15.12.2026 claims, leases and statuses work in markdown mode too (the lease in the database, the status in the
+# plan file); only adding a task must go through the plan file.
+WRITE_COMMANDS = {"add"}
 
 
 def plan_file_owns_tasks(root: Path) -> bool:

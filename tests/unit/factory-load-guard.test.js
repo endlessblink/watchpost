@@ -28,7 +28,7 @@ describe('load guard', () => {
     it('pauses the check while the machine is busy and gives way when it stays busy', () => {
         const out = path.join(root, 'out');
         // Limit 0: always "busy". The check is paused at once and never finishes; after the pause limit it gives way.
-        const r = run(['--limit', '0', '--every', '0.2', '--max-pause', '1', '--', 'bash', '-c', `sleep 1; echo done > ${out}`]);
+        const r = run(['--limit', '0', '--every', '0.2', '--max-pause', '1', '--', 'bash', '-c', `sleep 5; echo done > ${out}`]);
         expect(r.status).toBe(guard.BUSY);
         expect(r.stderr).toContain('paused');
         expect(r.stderr).toContain('stayed busy');

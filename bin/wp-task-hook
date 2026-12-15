@@ -4,6 +4,9 @@
 #
 #   wp-task-hook flush                 send anything waiting in the queue (Claude Code SessionStart / Stop)
 #   wp-task-hook commit <repo>         read "Task: <key> <status>" lines from the last commit message (git post-commit)
+#   wp-task-hook touch                 renew every lease this agent session holds, at most once per
+#                                      $WP_TOUCH_EVERY seconds (default 600). Claude Code PostToolUse, so a lease lives
+#                                      exactly as long as its session keeps working (Noam 15.12.2026, reliable claiming).
 #
 # Example commit message line:   Task: coach-bug-audit done
 set -u
@@ -30,6 +33,19 @@ case "${1:-}" in
         run_detached node "$CLI" status --project "$repo" --key "${BASH_REMATCH[1]}" --to "${BASH_REMATCH[2]}" --deadline 10
       fi
     done <<<"$msg"
+    ;;
+  touch)
+    who="${WP_AGENT_ID:-${CLAUDE_CODE_SESSION_ID:+claude:$CLAUDE_CODE_SESSION_ID}}"
+    who="${who:-${CODEX_SESSION_ID:+codex:$CODEX_SESSION_ID}}"
+    [ -n "$who" ] || exit 0
+    safe="$(printf '%s' "$who" | sed 's/[^A-Za-z0-9._:-]/_/g; s/:/__/g')"   # as lib/task-sync.js leaseDir
+    dir="${WP_TASK_HOME:-$HOME/.local/state/wp-task}/leases/$safe"
+    compgen -G "$dir/*.json" >/dev/null || exit 0   # holds nothing: nothing to renew
+    stamp="$dir/.touched"
+    every="${WP_TOUCH_EVERY:-600}"
+    if [ -e "$stamp" ] && [ $(( $(date +%s) - $(stat -c %Y "$stamp") )) -lt "$every" ]; then exit 0; fi
+    : >"$stamp"
+    run_detached node "$CLI" touch --all --agent "$who" --quiet
     ;;
 esac
 exit 0

@@ -49,8 +49,9 @@ function planDb(root, args, env = process.env) {
     return JSON.parse(last);
 }
 
-// Who writes (Noam 13.12, agents hand tasks to each other): each agent writes under its own name, so plan-db knows who
-// holds a task. Without a name the write is Watchpost's own ("watchpost-api").
+// Who writes (Noam 13.12, agents hand tasks to each other): each agent writes under its own name. Since 15.12 only an
+// agent session (<tool>:<session-id>) can hold a task; without a name the write is Watchpost's own ("watchpost-api"),
+// which never takes a hold.
 const DEFAULT_AGENT = 'watchpost-api';
 const AGENT_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._:'"״׳()\-]{0,79}$/u;
 function agentName(agent) {
@@ -72,11 +73,13 @@ function add(root, { title, key, lane, priority, why, agent }, env) {
     return { id: r.id, title, status: TO_BOARD[r.status] || 'todo', existed: false };
 }
 
-function setStatus(root, id, boardStatus, why, env, agent) {
+// A held task moves only with its holder's token (Noam 15.12.2026); a claim (in progress by an agent session) returns it.
+function setStatus(root, id, boardStatus, why, env, agent, token) {
     const to = TO_DB[boardStatus];
     if (!to) throw new Error(`unknown status ${boardStatus}`);
-    const r = planDb(root, ['status', id, to, `--by=${agentName(agent)}`, `--why=${why || `status ${boardStatus} via Watchpost API`}`], env);
-    return { id: r.id, status: TO_BOARD[r.status] || boardStatus };
+    const r = planDb(root, ['status', id, to, `--by=${agentName(agent)}`, `--why=${why || `status ${boardStatus} via Watchpost API`}`,
+        ...(token ? [`--token=${token}`] : [])], env);
+    return { id: r.id, status: TO_BOARD[r.status] || boardStatus, ...(r.token ? { token: r.token, generation: r.generation } : {}) };
 }
 
 module.exports = { isDbFirst, findByKey, add, setStatus, agentName, TO_DB, TO_BOARD };

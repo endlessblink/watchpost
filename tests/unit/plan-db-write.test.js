@@ -52,20 +52,24 @@ describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () 
     });
     const holders = () => JSON.parse(execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'holders', '--json'], { encoding: 'utf8', env })).holders;
 
-    it('the named agent holds what it moved to in progress; without a name it is watchpost-api', () => {
-        const a = w.add(root, { title: 'Named', key: 'named-one', agent: 'לאפשר לסוכנים להעביר משימות' }, env);
-        w.setStatus(root, a.id, 'in-progress', 'start', env, 'לאפשר לסוכנים להעביר משימות');
+    // 15.12.2026 (reliable claiming): only an agent session holds a task; Watchpost's own write never does.
+    let token;
+    it('the agent session holds what it moved to in progress; without a name nobody holds it', () => {
+        const a = w.add(root, { title: 'Named', key: 'named-one', agent: 'claude:named-0001' }, env);
+        token = w.setStatus(root, a.id, 'in-progress', 'start', env, 'claude:named-0001').token;
+        expect(token).toMatch(/^1\./);
         const b = w.add(root, { title: 'Unnamed', key: 'unnamed-one' }, env);
         w.setStatus(root, b.id, 'in-progress', 'start', env);
         const h = Object.fromEntries(holders().map(x => [x.id, x.holder]));
-        expect(h[a.id]).toBe('לאפשר לסוכנים להעביר משימות');
-        expect(h[b.id]).toBe('watchpost-api');
+        expect(h[a.id]).toBe('claude:named-0001');
+        expect(h[b.id]).toBeUndefined();
     });
 
-    it('another agent is refused on a held task; the holder can finish it', () => {
+    it('another agent is refused on a held task; the holder can finish it with its token', () => {
         const { id } = w.findByKey(root, 'named-one');
-        expect(() => w.setStatus(root, id, 'in-progress', 'mine now', env, 'dot')).toThrow(/held by/);
-        expect(w.setStatus(root, id, 'done', 'live', env, 'לאפשר לסוכנים להעביר משימות').status).toBe('done');
+        expect(() => w.setStatus(root, id, 'in-progress', 'mine now', env, 'codex:other-0002')).toThrow();
+        expect(() => w.setStatus(root, id, 'done', 'live', env, 'claude:named-0001')).toThrow();
+        expect(w.setStatus(root, id, 'done', 'live', env, 'claude:named-0001', token).status).toBe('done');
     });
 
     it('a reason that starts with a dash is still taken (not read as a flag)', () => {
