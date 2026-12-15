@@ -10,7 +10,9 @@ const f = require('./claims-fixture');
 const SETUP = path.join(f.REPO, 'bin', 'wp-agent-setup');
 const HOOK = path.join(f.REPO, 'bin', 'wp-task-hook');
 const RULES = fs.readFileSync(path.join(f.REPO, 'docs', 'agent-rules', 'claiming.md'), 'utf8');
-const git = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
+const AGENT = { ...process.env, CLAUDECODE: '1' };
+const NOT_AGENT = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|AI_AGENT|WP_AGENT_ID|CODEX_)/.test(k)));
+const git = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8', env: AGENT });
 const setup = (...a) => spawnSync('bash', [SETUP, ...a], { encoding: 'utf8' });
 
 function repoWithRemote() {
@@ -32,7 +34,7 @@ function change(work, name) {
 }
 
 describe('pre-push guard', () => {
-    it('refuses a push to main, lets a branch through, and Assembly Line may push', () => {
+    it('refuses an agent\'s push to main, lets a branch through; Assembly Line and Noam may push', () => {
         const work = repoWithRemote();
         expect(setup('hook', work).status).toBe(0);
         change(work, 'b.txt');
@@ -40,8 +42,12 @@ describe('pre-push guard', () => {
         expect(main.status).not.toBe(0);
         expect(main.stderr).toMatch(/merged only by Assembly Line/);
         expect(git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/task/T-1-g1').status).toBe(0);
-        const al = spawnSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work, encoding: 'utf8', env: { ...process.env, WP_MAIN_PUSH: 'assembly-line' } });
+        const al = spawnSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work, encoding: 'utf8', env: { ...AGENT, WP_MAIN_PUSH: 'assembly-line' } });
         expect(al.status).toBe(0);
+        change(work, 'c.txt');  // Noam's own push (no agent) is not the guard's business
+        expect(spawnSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work, encoding: 'utf8', env: NOT_AGENT }).status).toBe(0);
+        change(work, 'd.txt');  // a Codex session is an agent too
+        expect(spawnSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work, encoding: 'utf8', env: { ...NOT_AGENT, CODEX_SANDBOX: 'linux' } }).status).not.toBe(0);
     });
 
     it('keeps an existing pre-push hook running first, and installing twice changes nothing', () => {
