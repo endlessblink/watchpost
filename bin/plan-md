@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+'use strict';
+// plan-md: Watchpost's own reader and writer of a MASTER_PLAN.md, for plan-db in markdown mode (15.12.2026), so a
+// claim reads tasks exactly as the board does and writes a status exactly as the board does. Never used alone.
+//   plan-md tasks <MASTER_PLAN.md>                       JSON: [{id, title, status, priority, lane, deps}]
+//   plan-md set-status <MASTER_PLAN.md> <id> <status>    status: todo|in-progress|paused|review|done
+// Exit 0 ok, 1 the task is not in the plan or its wording cannot be changed safely, 2 bad arguments.
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const engine = require(path.join(root, 'modules', 'task-engine'));
+const { setPlanStatus } = require(path.join(root, 'modules', 'plan-status-write'));
+
+const [cmd, file, id, status] = process.argv.slice(2);
+if (!file) { console.error('usage: plan-md tasks FILE | set-status FILE ID STATUS'); process.exit(2); }
+if (cmd === 'tasks') {
+    const tasks = engine.parsePlan(fs.readFileSync(file, 'utf8'))
+        .map(t => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, lane: t.lane || '', deps: t.deps || [] }));
+    process.stdout.write(JSON.stringify(tasks));
+} else if (cmd === 'set-status' && id && status) {
+    const r = setPlanStatus(fs.readFileSync(file, 'utf8'), id, status);
+    if (!r.found) { console.error(`${id} is not in the plan`); process.exit(1); }
+    if (!r.ok) { console.error(`${id}: the plan words this task in a way that cannot be changed safely`); process.exit(1); }
+    if (r.changed) {
+        const tmp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, r.text, 'utf8');
+        fs.renameSync(tmp, file);
+    }
+    process.stdout.write(JSON.stringify({ ok: true, id, status, changed: !!r.changed }));
+} else { console.error('usage: plan-md tasks FILE | set-status FILE ID STATUS'); process.exit(2); }

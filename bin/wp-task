@@ -8,7 +8,20 @@
 //   wp-task reconcile [--flag-project <path>] daily drift check; writes a report and flags drift on the board
 //   wp-task queue                              show what is waiting or was refused
 //
-// Exit codes: 0 = sent or safely queued, 2 = bad arguments (fix the call), 1 = reconcile found drift.
+//
+// Claims are answered at once, never queued (Noam 15.12.2026). The agent is one session: --agent <tool>:<session-id>,
+// else $WP_AGENT_ID, else claude:$CLAUDE_CODE_SESSION_ID / codex:$CODEX_SESSION_ID. The token is kept for you.
+//   wp-task next    --project <repo> [--lane x] [--priority high|normal|low] [--json]   claim the most important free task
+//   wp-task claim   --project <repo> --id <ID> | --key <key>
+//   wp-task touch   --project <repo> --id <ID> [--note "..."]     renew the lease (or: wp-task touch --all)
+//   wp-task release --project <repo> --id <ID> --note "state of the work" [--to open|blocked]
+//   wp-task handoff --project <repo> --id <ID> --note "..." [--reason stuck|quota] [--to any|codex|claude:<id>]
+//   wp-task done    --project <repo> --id <ID> --note "..."        only once it is live (close-on-live does this)
+//   wp-task whoami                                                 the agent session name wp-task will use
+// Claim exit codes: 0 you hold it, 2 refused (name or arguments), 3 someone else holds it / your token is old,
+//   4 Watchpost unreachable: do NOT start work, 5 no free task, 6 no such task.
+//
+// Exit codes (add/status): 0 = sent or safely queued, 2 = bad arguments (fix the call), 1 = reconcile found drift.
 
 const path = require('path');
 const sync = require('../lib/task-sync');
@@ -63,6 +76,37 @@ async function main() {
         else say(`wp-task: queued, will be sent automatically (${r.error || (r.busy ? 'another sync is running' : 'waiting behind earlier changes')})`);
         return 0;
     }
+    if (['next', 'claim', 'touch', 'release', 'handoff', 'done'].includes(cmd)) {
+        if (cmd === 'touch' && args.all) {
+            const r = await sync.touchAll(cfg, args.agent);
+            for (const l of r.leases) say(`wp-task: ${l.code === 0 ? 'renewed' : 'lost'} ${l.id} (${l.project})${l.error ? ': ' + l.error : ''}`);
+            return 0;
+        }
+        const op = { kind: cmd, project: projectPath(args.project), agent: args.agent, id: args.id, key: args.key, token: args.token,
+            note: args.note, to: args.to, reason: args.reason, lane: args.lane, priority: args.priority, display: args.display,
+            why: args.why, branch: args.branch, pr: args.pr, next: args.next };
+        for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
+        if ((cmd === 'release' || cmd === 'handoff') && !op.note) { console.error(`wp-task: ${cmd} needs --note (the state of the work)`); return 2; }
+        const r = await sync.claimOp(cfg, op);
+        if (args.json) console.log(JSON.stringify({ code: r.code, ...(r.json || {}), ...(r.error ? { error: r.error } : {}) }));
+        else if (r.code === 0) {
+            const j = r.json || {};
+            if (cmd === 'next' || cmd === 'claim') {
+                say(`wp-task: you hold ${j.id}: ${j.title || ''}\n  lease ${Math.round((j.lease_seconds || 0) / 60)} min (renew: wp-task touch --project ${args.project} --id ${j.id}), generation ${j.generation}\n  branch ${j.branch || '-'} in ${j.worktree || '-'}; PR body line: Watchpost: ${r.project}#${j.id} gen ${j.generation}`
+                    + (j.branch && j.worktree && !j.already_yours ? `\n  start: git -C ${args.project} fetch -q origin && git -C ${args.project} worktree add ${j.worktree} -b ${j.branch} origin/HEAD` : ''));
+                if (j.last_note) say(`  last note: ${j.last_note}`);
+            } else say(`wp-task: ${cmd} ${r.id}: ok`);
+        } else if (r.code === 5) say('wp-task: none free (no open task without a holder, a block or an open dependency)');
+        else if (r.code === 4) console.error(`wp-task: Watchpost unreachable (${r.error}). Do NOT start work; try again later.`);
+        else console.error(`wp-task: ${r.error || 'refused'}`);
+        return r.code;
+    }
+    if (cmd === 'whoami') {
+        const a = sync.agentIdentity(args.agent);
+        if (!a) { console.error('wp-task: no agent session name; set WP_AGENT_ID=<tool>:<session-id>'); return 2; }
+        console.log(a);
+        return 0;
+    }
     if (cmd === 'flush') {
         const r = await sync.flush(cfg, { deadlineMs });
         say(`wp-task: sent ${r.sent}, refused ${r.dead - r.parked}, parked ${r.parked}, waiting ${r.pending}${r.error ? ` (${r.error})` : ''}`);
@@ -77,7 +121,7 @@ async function main() {
         say(`waiting: ${sync.queueFiles(cfg).join(', ') || 'none'}\nrefused: ${sync.deadFiles(cfg).join(', ') || 'none'}\nfolder: ${cfg.home}`);
         return 0;
     }
-    console.error('usage: wp-task add|status|flush|reconcile|queue  (see the header of this file)');
+    console.error('usage: wp-task next|claim|touch|release|handoff|done|whoami|add|status|flush|reconcile|queue  (see the header of this file)');
     return 2;
 }
 
@@ -85,5 +129,6 @@ main().then(code => process.exit(code), e => {
     // Unexpected bug: log it, never break the caller's work.
     try { require('fs').appendFileSync(require('path').join(sync.config().home, 'log.jsonl'), JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: `crash: ${e && e.stack}` }) + '\n'); } catch { /* ignore */ }
     console.error(`wp-task: internal error logged (${e && e.message})`);
-    process.exit(0);
+    // A claim that could not be answered is not held: the agent must not start work.
+    process.exit(['next', 'claim', 'touch', 'release', 'handoff', 'done'].includes(process.argv[2]) ? 4 : 0);
 });

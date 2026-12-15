@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# wp-agent-setup — make a repo ready for agents that take Watchpost tasks (Noam 15.12.2026, reliable claiming).
+#
+#   wp-agent-setup hook  <repo>   install a git pre-push hook that refuses a push to main/master (local, not committed)
+#   wp-agent-setup rules <repo>   write the shared claiming rules into the repo's AGENTS.md and CLAUDE.md (a marked
+#                                 block, replaced in place on the next run; the text lives in docs/agent-rules/claiming.md)
+#   wp-agent-setup check <repo>   exit 0 when both are in place and current, 1 otherwise (says what is missing)
+#
+# Only Assembly Line merges. A push to main/master from this clone is refused unless WP_MAIN_PUSH=assembly-line
+# (Assembly Line's own installer) or WP_MAIN_PUSH=noam (Noam by hand). An existing pre-push hook keeps running first.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+RULES="${WP_AGENT_RULES:-$HERE/../docs/agent-rules/claiming.md}"
+MARK="watchpost-claiming"
+die() { echo "wp-agent-setup: $*" >&2; exit 2; }
+
+cmd="${1:-}"; repo="${2:-$PWD}"
+[ -n "$cmd" ] || die "usage: wp-agent-setup hook|rules|check <repo>"
+git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repo"
+top="$(git -C "$repo" rev-parse --show-toplevel)"
+
+hooks_dir() {
+  local hp; hp="$(git -C "$top" config --get core.hooksPath || true)"
+  if [ -n "$hp" ]; then
+    case "$hp" in /*) ;; *) hp="$top/$hp" ;; esac
+    echo "$hp"
+  else
+    echo "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)/hooks"
+  fi
+}
+
+HOOK_BODY='#!/usr/bin/env bash
+# watchpost-claiming pre-push (wp-agent-setup): only Assembly Line merges, so nobody pushes to main/master.
+here="$(dirname "$0")"
+input="$(cat)"
+if [ -x "$here/pre-push.local" ]; then printf "%s\n" "$input" | "$here/pre-push.local" "$@" || exit $?; fi
+case "${WP_MAIN_PUSH:-}" in assembly-line|noam) exit 0 ;; esac
+while read -r _lref _lsha rref _rsha; do
+  case "$rref" in
+    refs/heads/main|refs/heads/master)
+      echo "push refused: ${rref#refs/heads/} is merged only by Assembly Line. Push a branch and open a pull request" >&2
+      echo "whose body holds the line wp-task printed (Watchpost: <project>#<ID> gen <n>)." >&2
+      exit 1 ;;
+  esac
+done <<<"$input"
+exit 0'
+
+install_hook() {
+  local d; d="$(hooks_dir)"
+  if git -C "$top" config --get core.hooksPath >/dev/null && [ -n "$(git -C "$top" ls-files -- "$d" 2>/dev/null)" ]; then
+    die "hooks live in the tracked folder $d; add the pre-push rule there in a pull request (not done here)"
+  fi
+  mkdir -p "$d"
+  local f="$d/pre-push"
+  if [ -e "$f" ] && ! grep -q "$MARK pre-push" "$f"; then
+    [ -e "$d/pre-push.local" ] && die "$d has both pre-push and pre-push.local; not touching them"
+    mv "$f" "$d/pre-push.local"
+  fi
+  printf '%s\n' "$HOOK_BODY" >"$f.tmp" && chmod +x "$f.tmp" && mv "$f.tmp" "$f"
+  echo "pre-push guard installed in $d"
+}
+
+write_rules() {
+  [ -r "$RULES" ] || die "rules text not found: $RULES"
+  local name
+  for name in AGENTS.md CLAUDE.md; do
+    python3 - "$top/$name" "$RULES" "$MARK" <<'PY'
+import re, sys, pathlib
+f, rules, mark = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text().strip() + "\n", sys.argv[3]
+text = f.read_text() if f.exists() else ""
+pat = re.compile(r"<!-- %s:start.*?<!-- %s:end -->\n?" % (mark, mark), re.S)
+if pat.search(text):
+    new = pat.sub(lambda m: rules, text, count=1)
+else:
+    new = text + ("\n" if text and not text.endswith("\n") else "") + ("\n" if text else "") + rules
+print(("rules written to " if new != text else "rules already current in ") + str(f))
+if new != text:
+    f.write_text(new)
+PY
+  done
+}
+
+check() {
+  local ok=0 d name; d="$(hooks_dir)"
+  grep -qs "$MARK pre-push" "$d/pre-push" || { echo "missing: pre-push guard in $d"; ok=1; }
+  for name in AGENTS.md CLAUDE.md; do
+    python3 - "$top/$name" "$RULES" "$MARK" <<'PY' || { echo "missing or old: rules in $top/$name"; ok=1; }
+import re, sys, pathlib
+f, rules, mark = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text().strip(), sys.argv[3]
+m = re.search(r"<!-- %s:start.*?<!-- %s:end -->" % (mark, mark), f.read_text() if f.exists() else "", re.S)
+sys.exit(0 if m and m.group(0).strip() == rules else 1)
+PY
+  done
+  [ "$ok" = 0 ] && echo "ready: $top"
+  return "$ok"
+}
+
+case "$cmd" in
+  hook) install_hook ;;
+  rules) write_rules ;;
+  check) check ;;
+  *) die "unknown command $cmd" ;;
+esac
