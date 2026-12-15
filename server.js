@@ -527,6 +527,8 @@ require('./modules/factory/floor').mountFloorRoutes(app);
 // Factory inbox: the one door any agent uses to hand in work (per-agent keys; docs/factory-inbox.md). The watchdog
 // takes work back from runners that went quiet and tells Noam about finished requests ($WATCHPOST_FACTORY_NOTIFY).
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
+// Monitoring board: every admin monitor of every project reports its findings here (Noam 15.12, docs/monitoring.md).
+require('./modules/monitor/monitor-api').mountMonitorRoutes(app);
 
 // ============================================================================
 // MULTI-PROJECT API
