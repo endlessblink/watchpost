@@ -21,7 +21,7 @@ function defaults(env = process.env) {
         stateDir: env.VPS_UPDATES_STATE || path.join(os.homedir(), '.local/share/watchpost/vps-updates'),
         watchpost: env.WATCHPOST_URL || 'http://localhost:6010',
         door: env.WATCHPOST_FACTORY_URL || '',
-        key: env.WATCHPOST_FACTORY_KEY || '',
+        key: env.WATCHPOST_FACTORY_KEY || env.WATCHPOST_FACTORY_KEY_CLAUDE_CODE || '',
         project: env.VPS_UPDATES_PROJECT || 'watchpost',
         projectDir: env.VPS_UPDATES_PROJECT_DIR || '',
     };

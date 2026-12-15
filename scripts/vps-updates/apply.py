@@ -23,9 +23,10 @@ BACKUPS = '/var/backups/vps-updates'
 log = []
 
 
-def run(args, timeout=900, env=None):
+def run(args, timeout=900, env=None, quiet=False):
     p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
-    log.append({'cmd': ' '.join(args)[:300], 'code': p.returncode, 'err': p.stderr.strip()[-300:]})
+    if not quiet:  # the health polling is left out, so the log shows what changed
+        log.append({'cmd': ' '.join(args)[:300], 'code': p.returncode, 'err': p.stderr.strip()[-300:]})
     return p
 
 
@@ -40,12 +41,12 @@ def probe_http(port):
 
 
 def running_services():
-    p = run(['systemctl', 'list-units', '--type=service', '--state=running', '--no-legend', '--plain'], timeout=30)
+    p = run(['systemctl', 'list-units', '--type=service', '--state=running', '--no-legend', '--plain'], timeout=30, quiet=True)
     return sorted(line.split()[0] for line in p.stdout.splitlines() if line.strip())
 
 
 def running_containers():
-    p = run(['docker', 'ps', '--format', '{{.Names}}'], timeout=30)
+    p = run(['docker', 'ps', '--format', '{{.Names}}'], timeout=30, quiet=True)
     return sorted(p.stdout.split())
 
 
@@ -60,7 +61,7 @@ def missing(before, after):
 # ---------- docker ----------
 
 def container_state(name):
-    p = run(['docker', 'inspect', '-f', '{{.State.Running}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.Image}}', name], timeout=30)
+    p = run(['docker', 'inspect', '-f', '{{.State.Running}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.Image}}', name], timeout=30, quiet=True)
     if p.returncode != 0:
         return {'running': False, 'health': '', 'restarts': -1, 'image': ''}
     running, health, restarts, image = p.stdout.strip().split('|')
