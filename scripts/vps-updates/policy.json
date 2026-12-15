@@ -1,0 +1,5 @@
+{
+    "_why": "Noam 15.12.2026: services pinned on purpose (the WhatsApp ones, Forgejo) are shown as information only.",
+    "info_only": ["devlikeapro/waha*", "codeberg.org/forgejo/forgejo*"],
+    "stale_local_days": 90
+}
