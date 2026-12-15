@@ -163,7 +163,7 @@ function replay(store, project, p, row, { checkerMod = require('./checker'), min
         fs.mkdirSync(path.dirname(peakFile), { recursive: true });
         const guarded = [process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(loadLimit), '--every', String(guardEvery),
             '--max-pause', String(maxPauseSeconds), '--peak', peakFile, ...yieldTo.flatMap(f => ['--yield-lock', f]), '--', ...toArgv(command)];
-        const r = checkerMod.runCommand(checkerMod.heavyArgv(guarded, { lockFile, waitSeconds }), cwd, { ...env, ...more }, waitSeconds + 60 * minutes + maxPauseSeconds + 120);
+        const r = refusedAsBusy(checkerMod.runCommand(checkerMod.heavyArgv(guarded, { lockFile, waitSeconds }), cwd, { ...env, ...more }, waitSeconds + 60 * minutes + maxPauseSeconds + 120), checkerMod.BUSY);
         readPeak();
         return r;
     };
@@ -349,6 +349,15 @@ function ensureHolds(store) {
         store.db.exec('UPDATE shadow_holds SET confirmed_at=at');
     }
 }
+// A project's own runner may turn checks away while its release holds the machine (15.12.2026: "REFUSED: a release
+// waits for the machine (ship)" on 97 Desk checks, and the probe counted it as the hold failing again). A run with any
+// refused check proved nothing: it is busy, never a failure; the replay goes back in the queue and a probe runs again
+// at the next quiet pass.
+const REFUSED_LINE = /^\s*REFUSED\b/m;
+function refusedAsBusy(r, busy) {
+    if (r.ok || r.exit === busy || !REFUSED_LINE.test(`${r.stdout || ''}\n${r.tail || ''}`)) return r;
+    return { ...r, exit: busy, refused: true };
+}
 const checkSignature = command => `broken-check:${require('crypto').createHash('sha1').update(String(command)).digest('hex').slice(0, 10)}`;
 // The line that says why: the last line naming a failure, else the last line.
 const firstFailing = tail => {
@@ -408,7 +417,7 @@ function probeHold(store, project, p, h, { checkerMod = require('./checker'), da
         const port = String(freePort());
         const env = { FACTORY_SHADOW: '1', FACTORY_PROJECT: project, ...shadowEnv(p, port, storeDir) };
         const lockFile = checkerMod.heavyLock(store.home);
-        const once = () => checkerMod.runCommand(checkerMod.heavyArgv([process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(os.cpus().length), '--', ...toArgv(h.command)], { lockFile, waitSeconds }), dir, env, waitSeconds + 60 * minutes + 1920);
+        const once = () => refusedAsBusy(checkerMod.runCommand(checkerMod.heavyArgv([process.execPath, path.join(__dirname, 'load-guard.js'), '--limit', String(os.cpus().length), '--', ...toArgv(h.command)], { lockFile, waitSeconds }), dir, env, waitSeconds + 60 * minutes + 1920), checkerMod.BUSY);
         let r = once();
         if (r.exit === checkerMod.BUSY) return { held: true, probed: false, busy: true };
         if (!r.ok && !h.confirmed_at) { const again = once(); if (again.exit === checkerMod.BUSY) return { held: true, probed: false, busy: true }; r = again.ok ? again : r; }
@@ -687,7 +696,7 @@ async function tick(store, { modeImpl = require('./mode'), checkerMod, day = new
             const h = openHold(store, name);
             if (h) {
                 const pr = probeHold(store, name, p, h, { ...(checkerMod ? { checkerMod } : {}), day, ...(cards === undefined ? {} : { cards }) });
-                if (pr.held) { out.skipped.push(`${name}: held, its check fails on the line itself (${h.signature}${pr.probed ? `, still failing on ${pr.tip.slice(0, 10)}` : ''})`); if (pr.probed) { out.probed = { project: name, held: true, why: pr.why, log: pr.log }; break; } continue; }
+                if (pr.held) { out.skipped.push(`${name}: held, its check fails on the line itself (${h.signature}${pr.probed ? `, still failing on ${pr.tip.slice(0, 10)}` : ''}${pr.busy ? ', the look at the tip was turned away (busy); again at the next quiet pass' : ''})`); if (pr.probed) { out.probed = { project: name, held: true, why: pr.why, log: pr.log }; break; } continue; }
                 out.probed = { project: name, held: false, tip: pr.tip };
                 break;
             }
