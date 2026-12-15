@@ -1,4 +1,4 @@
-// 15.12.2026: ImagineBox keeps its tasks in its own plan tool, which renders MASTER_PLAN.md. A `plan-db init` on
+// 15.12.2026: a project keeps its tasks in its own plan tool, which renders MASTER_PLAN.md. A `plan-db init` on
 // 1 Dec put its Watchpost DB in database mode, so Watchpost re-rendered the same file in its own format and the
 // plan tool refused to work ("Markdown drift"). There was no supported way back: `init` only turns database mode on.
 // `plan-db leave-db-mode` turns it off (DB backed up, data kept), so MASTER_PLAN.md is the source again.

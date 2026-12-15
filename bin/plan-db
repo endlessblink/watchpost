@@ -433,7 +433,8 @@ def cmd_leave_db_mode(args, root: Path) -> int:
     """Turn database mode off: MASTER_PLAN.md is the source again (the reverse of init, 15.12.2026).
 
     For a project whose plan file is written by its own tool. The database is backed up first and its rows are
-    kept; running `init` again turns database mode back on. MASTER_PLAN.md is not touched.
+    kept. MASTER_PLAN.md is not touched. `init` turns database mode back on, but it re-renders MASTER_PLAN.md in
+    plan-db's format and imports only tasks with new titles, so copy the plan file first if it must survive.
     """
     if not args.why or not args.why.strip():
         print("refused: say why the plan file should own the tasks (--why)", file=sys.stderr)
@@ -445,14 +446,14 @@ def cmd_leave_db_mode(args, root: Path) -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = root / ".watchpost" / f"db.sqlite.before-leave-db-mode-{stamp}"
     with open_db(root) as conn:
-        conn.execute(f"vacuum into '{backup}'")
+        conn.execute("vacuum into ?", (str(backup),))
         with conn:
             conn.execute("insert into plan_meta (key, value) values ('mode', 'plan_file') on conflict(key) do update set value='plan_file'")
             conn.execute("insert into plan_meta (key, value) values ('left_db_mode', ?) on conflict(key) do update set value=excluded.value",
                          (json.dumps({"at": now_iso(), "by": args.by, "why": args.why.strip(), "backup": str(backup)}, ensure_ascii=False),))
         kept = conn.execute("select count(*) from tasks").fetchone()[0]
     print(json.dumps({"ok": True, "root": str(root), "mode": "plan_file", "backup": str(backup), "tasks_kept": kept,
-                      "undo": "plan-db init"}, ensure_ascii=False))
+                      "undo": "plan-db init (re-renders MASTER_PLAN.md; copy it first)"}, ensure_ascii=False))
     return 0
 
 
