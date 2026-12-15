@@ -510,6 +510,8 @@ require('./modules/factory/floor').mountFloorRoutes(app);
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
 // Board door: per-project keys let cloud agents log and update their project's tasks (docs/board-door.md).
 require('./modules/board-door').mountBoardDoor(app);
+// Monitoring board: every admin monitor of every project reports its findings here (Noam 15.12, docs/monitoring.md).
+require('./modules/monitor/monitor-api').mountMonitorRoutes(app);
 
 // ============================================================================
 // MULTI-PROJECT API

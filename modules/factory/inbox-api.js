@@ -244,4 +244,4 @@ function express_json(req, res, next) {
     });
 }
 
-module.exports = { lineFor, mountInboxRoutes, watchOnce, callBack };
+module.exports = { lineFor, mountInboxRoutes, watchOnce, callBack, express_json };
