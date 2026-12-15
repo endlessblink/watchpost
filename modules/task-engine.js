@@ -115,6 +115,11 @@ const STATUS_TEXT_MAP = {
   'done': 'done',
   'complete': 'done',
   'completed': 'done',
+  // Words a project's own plan tool writes (ImagineBox, 15.12.2026). READY is built and waiting for the owner;
+  // DROPPED/SUPERSEDED are closed, the same as plan-db's own dropped (plan-db-write TO_BOARD).
+  'ready': 'review',
+  'dropped': 'done',
+  'superseded': 'done',
 };
 
 const PRIORITY_TEXT_MAP = {

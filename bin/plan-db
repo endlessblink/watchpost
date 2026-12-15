@@ -429,6 +429,33 @@ def cmd_init(args, root: Path) -> int:
     return 0
 
 
+def cmd_leave_db_mode(args, root: Path) -> int:
+    """Turn database mode off: MASTER_PLAN.md is the source again (the reverse of init, 15.12.2026).
+
+    For a project whose plan file is written by its own tool. The database is backed up first and its rows are
+    kept; running `init` again turns database mode back on. MASTER_PLAN.md is not touched.
+    """
+    if not args.why or not args.why.strip():
+        print("refused: say why the plan file should own the tasks (--why)", file=sys.stderr)
+        return 2
+    db_path = root / ".watchpost" / "db.sqlite"
+    if not db_path.exists() or plan_file_owns_tasks(root):
+        print(f"refused: {root} is not in database mode", file=sys.stderr)
+        return 2
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = root / ".watchpost" / f"db.sqlite.before-leave-db-mode-{stamp}"
+    with open_db(root) as conn:
+        conn.execute(f"vacuum into '{backup}'")
+        with conn:
+            conn.execute("insert into plan_meta (key, value) values ('mode', 'plan_file') on conflict(key) do update set value='plan_file'")
+            conn.execute("insert into plan_meta (key, value) values ('left_db_mode', ?) on conflict(key) do update set value=excluded.value",
+                         (json.dumps({"at": now_iso(), "by": args.by, "why": args.why.strip(), "backup": str(backup)}, ensure_ascii=False),))
+        kept = conn.execute("select count(*) from tasks").fetchone()[0]
+    print(json.dumps({"ok": True, "root": str(root), "mode": "plan_file", "backup": str(backup), "tasks_kept": kept,
+                      "undo": "plan-db init"}, ensure_ascii=False))
+    return 0
+
+
 def cmd_list(args, root: Path) -> int:
     with open_db(root) as conn:
         if args.status == "all":
@@ -733,6 +760,11 @@ def main() -> int:
     p.add_argument("--from", dest="from_file", default="MASTER_PLAN.md")
     p.add_argument("--by", default="plan-db")
     p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("leave-db-mode", help="Turn database mode off: MASTER_PLAN.md is the source again (backs up the DB; undo with init)")
+    p.add_argument("--by", default="plan-db")
+    p.add_argument("--why", default="")
+    p.set_defaults(fn=cmd_leave_db_mode)
 
     p = sub.add_parser("list", help="List tasks")
     p.add_argument("--status", default="open", choices=(*VALID_STATUSES, "all"))
