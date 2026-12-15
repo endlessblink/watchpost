@@ -19,12 +19,12 @@ function project(kind, n = 10) {
 
 // Every task claimed exactly once, everyone else told "none free".
 function expectExactlyOnce(results, free, callers) {
+    expect(results.filter(r => !r.won && !r.none)).toEqual([]);  // no caller left without an answer
     const won = results.filter(r => r.won).map(r => r.id);
     expect(new Set(won).size).toBe(won.length);            // zero duplicates
     expect(won.length).toBe(Math.min(free.length, callers)); // every free task claimed
     for (const id of won) expect(free).toContain(id);
     expect(results.filter(r => r.none).length).toBe(callers - won.length);
-    expect(results.filter(r => !r.won && !r.none)).toEqual([]);
 }
 
 const cliNext = async (root, by) => {
@@ -46,7 +46,7 @@ function acceptance(kind) {
                     const holders = f.holdersOf(p.root);
                     expect(holders.length).toBe(results.filter(r => r.won).length);
                     expect(new Set(holders.map(h => h.holder)).size).toBe(holders.length);
-                } finally { fs.rmSync(p.root, { recursive: true, force: true }); }
+                } finally { fs.rmSync(p.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
             }
         }, 600000);
 
@@ -61,20 +61,20 @@ function acceptance(kind) {
                         if (i % 3 === 0) return cliNext(p.root, by);
                         if (i % 3 === 1) {
                             const r = await f.wpTask(api.url, ['next', '--project', p.root, '--agent', by], { WP_TASK_HOME: home });
-                            return { won: r.code === 0, none: r.code === 5, id: r.json && r.json.id, code: r.code, err: r.err };
+                            return { won: r.code === 0, none: r.code === 5, id: r.json && r.json.id, code: r.code, err: r.err || (r.json && r.json.error) };
                         }
                         const r = await f.http(api.url, 'POST', '/api/task/next', { project: 'proj', agent: by });
-                        return { won: r.status === 200 && !!(r.json && r.json.ok), none: !!(r.json && r.json.none_free), id: r.json && r.json.id };
+                        return { won: r.status === 200 && !!(r.json && r.json.ok), none: !!(r.json && r.json.none_free), id: r.json && r.json.id, status: r.status, err: r.error || (r.json && r.json.error) };
                     }));
                     expectExactlyOnce(results, p.free, 50);
-                } finally { await api.close(); fs.rmSync(p.root, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); }
+                } finally { await api.close(); fs.rmSync(p.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
             }
         }, 600000);
 
         describe('one project', () => {
             let p, id, id2;
             beforeAll(() => { p = project(kind); [id, id2] = p.free; });
-            afterAll(() => fs.rmSync(p.root, { recursive: true, force: true }));
+            afterAll(() => fs.rmSync(p.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
             it('C: two sessions both called "claude" are refused; with different session ids the second claim is refused', () => {
                 expect(f.pdbSync(p.root, ['claim', id, '--by', 'claude']).code).toBe(2);
@@ -115,7 +115,7 @@ function acceptance(kind) {
                     // and Watchpost unreachable is exit 4: do not start work
                     const down = await f.wpTask('http://127.0.0.1:9', ['claim', '--project', p.root, '--id', id2, '--agent', 'codex:7f3c9a1b'], { WP_TASK_HOME: home });
                     expect(down.code).toBe(4);
-                } finally { await api.close(); fs.rmSync(home, { recursive: true, force: true }); }
+                } finally { await api.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
             });
 
             it('H: a different agent marking a held task done is refused; Assembly Line close-on-live is accepted and logged', () => {
@@ -138,7 +138,7 @@ function acceptance(kind) {
         describe('leases (2 seconds)', () => {
             let p, id;
             beforeAll(() => { p = project(kind); id = p.free[0]; expect(f.pdbSync(p.root, ['lease-seconds', '2']).code).toBe(0); });
-            afterAll(() => fs.rmSync(p.root, { recursive: true, force: true }));
+            afterAll(() => fs.rmSync(p.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
             it('F: no heartbeat: after 2 s a second agent takes it with the first one\'s last note; the old token is refused', async () => {
                 const a = f.pdbSync(p.root, ['claim', id, '--by', 'claude:zombie-01']).json;
@@ -149,6 +149,9 @@ function acceptance(kind) {
                 expect(b.code).toBe(0);
                 expect(b.json).toMatchObject({ took_from: 'claude:zombie-01', generation: a.generation + 1 });
                 expect(b.json.last_note).toContain('test written, fix half done');
+                // The new holder's lease must outlive the checks below even on a busy machine (2 s did not, under CI).
+                expect(f.pdbSync(p.root, ['lease-seconds', '120']).code).toBe(0);
+                expect(f.pdbSync(p.root, ['touch', id, '--by', 'codex:next-agent', '--token', b.json.token]).code).toBe(0);
                 for (const args of [['touch'], ['done', '--why', 'x'], ['release', '--note', 'x'], ['status', 'blocked', '--why', 'x'],
                     ['handoff', '--note', 'x']]) {
                     const [verb, ...rest] = args;
@@ -158,6 +161,7 @@ function acceptance(kind) {
                 }
                 expect(f.pdbSync(p.root, ['show', id]).json.lease).toMatchObject({ holder: 'codex:next-agent', state: 'live' });
                 expect(f.pdbSync(p.root, ['release', id, '--by', 'codex:next-agent', '--token', b.json.token, '--note', 'n']).code).toBe(0);
+                expect(f.pdbSync(p.root, ['lease-seconds', '2']).code).toBe(0);
             });
 
             it('G: touch every 1 s for 10 s keeps it: nobody can take it', async () => {
@@ -218,7 +222,7 @@ print(json.dumps(bad))`;
             expect(JSON.parse(r.stdout)).toEqual([]);
             // and the next claim still works
             expect(f.pdbSync(root, ['next', '--by', 'claude:after-kills']).code).toBe(0);
-        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+        } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     }, 120000);
 });
 
@@ -244,7 +248,7 @@ describe('agents working side by side until the project is clean', () => {
             expect(seen.length).toBe(12);
             expect(new Set(seen).size).toBe(12);
             expect(f.pdbSync(root, ['list', '--status', 'done', '--json']).json.length).toBe(12);
-        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+        } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     }, 120000);
 
     it('an agent out of tokens hands the task back; the next agent of another provider gets it first, with the note', () => {
@@ -261,7 +265,7 @@ describe('agents working side by side until the project is clean', () => {
             expect(b.id).toBe(a.id);
             expect(b.last_note).toContain('tests written, fix half done | branch: task/t-001-g1');
             expect(f.pdbSync(root, ['touch', a.id, '--by', 'claude:quota-01', '--token', a.token]).code).toBe(3);
-        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+        } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     });
 
     it('a handoff to one provider is offered only to that provider until a lease time passes', () => {
@@ -272,7 +276,7 @@ describe('agents working side by side until the project is clean', () => {
                 '--note', 'cannot get the emulator up']).code).toBe(0);
             expect(f.pdbSync(root, ['next', '--by', 'claude:other-02']).code).toBe(5);
             expect(f.pdbSync(root, ['next', '--by', 'codex:helper-02']).json.id).toBe(a.id);
-        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+        } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     });
 
     it('fix 9: old holds by watchpost-api or a shared name become "in progress, no holder" and are offered after a lease time', async () => {
@@ -302,6 +306,6 @@ c.commit()`;
             f.pdbSync(root, ['lease-seconds', '1']);
             await sleep(1200);
             expect(f.pdbSync(root, ['next', '--by', 'codex:new-02']).json.id).toBe('T-001');
-        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+        } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     });
 });
