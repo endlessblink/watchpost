@@ -399,6 +399,13 @@ function probeHold(store, project, p, h, { checkerMod = require('./checker'), da
     if (h.confirmed_at && h.probed_at && h.probed_at.slice(0, 10) >= day) return { held: true, probed: false };
     const repo = path.resolve(p.repo);
     const tip = git(repo, 'rev-parse', p.line || git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'));
+    // The held command is no longer one of the project's checks (16.12.2026: the Desk's swap to --playback left its settings
+    // on 15.12, yet the daily probe kept running the old command, so the hold could never lift): it holds nothing any more.
+    // The project's current checks judge the next change; one that fails on the line too makes its own hold.
+    if (!(p.checks || []).map(String).includes(String(h.command))) {
+        releaseHold(store, project, repo, h, tip, `is no longer in the settings (seen on ${tip.slice(0, 10)})`);
+        return { held: false, probed: false, tip, gone: true };
+    }
     const dir = path.join(store.home, 'shadow', project, 'probe');
     try {
         copyAt(repo, tip, dir);
@@ -423,17 +430,20 @@ function probeHold(store, project, p, h, { checkerMod = require('./checker'), da
             if (!h.confirmed_at) confirmHold(store, project, h, { tip, why, log, cards });
             return { held: true, probed: true, tip, why, log };
         }
-        store.db.prepare('UPDATE shadow_holds SET released_at=?, released_why=? WHERE id=?').run(now(), `passes on ${tip.slice(0, 10)}`, h.id);
-        // What landed while the check was broken cannot be judged by it (its version before fails too): not replayed.
-        const skip = store.db.prepare("UPDATE shadow_tasks SET status='skipped', reasons=?, finished_at=? WHERE id=?");
-        for (const r of store.db.prepare("SELECT id, sha FROM shadow_tasks WHERE project=? AND status='queued'").all(project)) {
-            if (spawnSync('git', ['merge-base', '--is-ancestor', r.sha, tip], { cwd: repo }).status === 0) skip.run(`landed while ${h.signature} was broken on the line; not judged`, now(), r.id);
-        }
-        require('./lessons').expire(store, project, h.signature, `the check passes on ${tip.slice(0, 10)}`);
-        resolveCard(store, project, h.signature, `resolved: the check passes on ${tip.slice(0, 10)}`);
-        store.event(project, '', 'shadow-hold-released', `${h.signature}: passes on ${tip.slice(0, 10)}`);
+        releaseHold(store, project, repo, h, tip, `passes on ${tip.slice(0, 10)}`);
         return { held: false, probed: true, tip };
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+function releaseHold(store, project, repo, h, tip, why) {
+    store.db.prepare('UPDATE shadow_holds SET released_at=?, released_why=? WHERE id=?').run(now(), why, h.id);
+    // What landed while the check was broken cannot be judged by it (its version before fails too): not replayed.
+    const skip = store.db.prepare("UPDATE shadow_tasks SET status='skipped', reasons=?, finished_at=? WHERE id=?");
+    for (const r of store.db.prepare("SELECT id, sha FROM shadow_tasks WHERE project=? AND status='queued'").all(project)) {
+        if (spawnSync('git', ['merge-base', '--is-ancestor', r.sha, tip], { cwd: repo }).status === 0) skip.run(`landed while ${h.signature} was broken on the line; not judged`, now(), r.id);
+    }
+    require('./lessons').expire(store, project, h.signature, `the check ${why}`);
+    resolveCard(store, project, h.signature, `resolved: the check ${why}`);
+    store.event(project, '', 'shadow-hold-released', `${h.signature}: ${why}`);
 }
 
 // What really happened to each replayed change, from the project's later history: a revert of it, a commit naming it,
