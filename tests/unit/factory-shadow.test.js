@@ -455,6 +455,23 @@ describe('the shadow learner: no model, ask once, learn', () => {
         expect(posted).toHaveLength(0);
     });
 
+    it('a hold whose check left the settings lets go without running the old command (16.12.2026: the Desk held 4 days by its old --swap)', async () => {
+        const p = project({ checks: ['test -f src/ok.txt'] });
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: p } }));
+        shadow.scan(store, 'demo', p);
+        commit('src/a.txt', '1\n', 'one');
+        shadow.scan(store, 'demo', p);
+        const row = store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued'").get();
+        // held on a command the settings no longer carry; it would fail forever if run
+        shadow.hold(store, 'demo', { command: 'false --old-swap', sha: row.base, tail: 'FAILED: O2 R18' });
+        store.db.prepare("UPDATE shadow_holds SET confirmed_at=?, probed_at=?").run('2026-12-12T19:00:00.000Z', '2026-12-15T00:00:00.000Z');
+        const t = await shadow.tick(store, { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity, cards: { post: async () => ({}) }, day: '2026-12-16' });
+        expect(t.probed).toMatchObject({ project: 'demo', held: false });
+        expect(shadow.openHold(store, 'demo')).toBe(undefined);
+        expect(store.db.prepare('SELECT released_why FROM shadow_holds').get().released_why).toMatch(/no longer in the settings/);
+        expect(fs.existsSync(path.join(store.home, 'shadow', 'demo', 'probe-logs'))).toBe(false);
+    });
+
     it('what is learned reaches the planner\'s prompt and every builder\'s brief; a missed bug becomes a lesson', () => {
         shadow.scan(store, 'demo', project());
         commit('src/other.txt', 'v1\n', 'add other');

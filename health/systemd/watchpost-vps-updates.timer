@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the VPS update check every Sunday at 09:00 (Israel time)
+
+[Timer]
+OnCalendar=Sun *-*-* 09:00:00 Asia/Jerusalem
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

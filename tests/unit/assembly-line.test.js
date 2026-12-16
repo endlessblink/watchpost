@@ -189,3 +189,41 @@ describe('Assembly Line suggestions: active projects the line does not cover', (
         expect(fs.existsSync(file)).toBe(false);
     });
 });
+
+// Noam 15.12.2026: "למה הדברים האלה שנופלים מתישהו לא חוזרים אף פעם לבד?" ... "משהו פומבי שקל להבין ... שאני יכול לראות
+// אותו עובד בצורה פשוטה ולא מספימה". Assembly Line's reviver writes reviver-status.json; the page shows one calm card.
+describe('Assembly Line reviver card', () => {
+    const NOW = Date.parse('2026-12-15T22:00:00Z');
+    const revFile = data => { const f = tmpFile().replace('assembly-line.json', 'reviver-status.json'); fs.writeFileSync(f, JSON.stringify(data)); return f; };
+    const status = {
+        at: NOW / 1000 - 300, mode: 'observe',
+        watching: [
+            { repo: 'endlessblink/watchpost', pr: 7, class: 'red', why: 'red: check', stalled_min: 1300, note: null, waits_on_noam: false },
+            { repo: 'endlessblink/desk', pr: 274, class: 'green', why: 'green', stalled_min: 900, note: 'the Desk is merged by its own keeper; reported only', waits_on_noam: false },
+            { repo: 'endlessblink/app', pr: 3, class: 'red', why: 'still red after 2 tries', stalled_min: 500, note: 'waits on Noam', waits_on_noam: true },
+        ],
+        recent: Array.from({ length: 14 }, (_, i) => ({ time: '2026-12-15T23:32:20+0200', repo: 'endlessblink/watchpost', pr: i, class: 'red',
+            action: 'session', mode: 'observe', outcome: 'would do this' })),
+    };
+
+    it('reads the status: counts, what waits on Noam, the last 10 things it did', () => {
+        const r = al.readReviver(revFile(status), NOW);
+        expect(r).toMatchObject({ mode: 'observe', running: true, watching: 3, handsOff: 1 });
+        expect(r.waiting).toEqual([{ repo: 'app', pr: 3, class: 'red', why: 'still red after 2 tries', stalledMin: 500 }]);
+        expect(r.recent).toHaveLength(10);
+        expect(r.recent[0]).toMatchObject({ repo: 'watchpost', action: 'session', mode: 'observe' });
+    });
+
+    it('an old file says it is not running; no file shows nothing', () => {
+        expect(al.readReviver(revFile({ ...status, at: NOW / 1000 - 2 * 3600 }), NOW).running).toBe(false);
+        expect(al.readReviver('/none/reviver-status.json', NOW)).toBeNull();
+    });
+
+    it('GET /api/assembly-line/projects carries it beside the switches', async () => {
+        const { app, call } = fakeApp();
+        al.mountAssemblyLineRoutes(app, { readProjects: () => ({ projects: [] }), repoOf, now: () => NOW, express: { json: () => null },
+            who: () => null, file: tmpFile(), coverage: '/none', reviver: revFile(status) });
+        const r = await call('GET /api/assembly-line/projects', {});
+        expect(r.body.reviver).toMatchObject({ mode: 'observe', running: true, watching: 3 });
+    });
+});
