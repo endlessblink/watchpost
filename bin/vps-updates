@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+// Weekly VPS update check (TASK-1866). See docs/vps-updates.md.
+'use strict';
+const { execFileSync } = require('child_process');
+const path = require('path');
+const { UpdateCheck } = require('../modules/vps-updates/check');
+
+const [cmd, key, ...rest] = process.argv.slice(2);
+const opt = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : ''; };
+
+function projectDir() {
+    try {
+        const common = execFileSync('git', ['-C', path.resolve(__dirname, '..'), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim();
+        return path.dirname(common);
+    } catch { return path.resolve(__dirname, '..'); }
+}
+
+async function main() {
+    const check = new UpdateCheck({ projectDir: process.env.VPS_UPDATES_PROJECT_DIR || projectDir() });
+    let out;
+    if (cmd === 'scan') out = await check.scan();
+    else if (cmd === 'apply' && key) out = await check.apply(key, opt('--yes'));
+    else if (cmd === 'decline' && key) out = await check.decline(key, opt('--from'));
+    else if (cmd === 'last') out = check.load().last;
+    else {
+        console.log(`vps-updates — weekly read-only update check of the VPS
+
+  scan                          Read the server (changes nothing), open a Watchpost task per item, report to the
+                                monitor door, print the items with their card text (JSON)
+  apply KEY --yes MESSAGE_ID    Only after Noam's yes on that item's card: back up, update, health check, roll back
+                                by itself if the check fails
+  decline KEY --from MESSAGE_ID Noam said no: kept for this version, asked again only when a newer one appears
+  last                          The last scan`);
+        process.exit(cmd ? 2 : 0);
+    }
+    console.log(JSON.stringify(out, null, 2));
+    if (out && out.ok === false) process.exit(1);
+}
+
+main().catch(e => { console.error(`vps-updates: ${e.message}`); process.exit(1); });

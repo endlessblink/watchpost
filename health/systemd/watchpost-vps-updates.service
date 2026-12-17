@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly read-only VPS update check (TASK-1866): reads the server, opens tasks, reports to the monitor door. Changes nothing on the server.
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+EnvironmentFile=-%h/.config/watchpost/agent.env
+EnvironmentFile=-%h/.config/watchpost/factory-keys.env
+WorkingDirectory=/media/endlessblink/data/my-projects/ai-development/devops/watchpost
+ExecStart=%h/.local/bin/node /media/endlessblink/data/my-projects/ai-development/devops/watchpost/bin/vps-updates scan
+TimeoutStartSec=1800

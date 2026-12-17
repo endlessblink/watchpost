@@ -6,6 +6,15 @@ const projects = [{ name: 'imaginebox', root: '/product', masterPlan: '/product/
 const state = { revision: 6, tasks: { 'TASK-001': { title: 'Product', status: 'READY', priority: 'P1', category: 'imagine-box', dependencies: [] }, 'TASK-002': { title: 'Film', status: 'PLANNED', priority: 'P1', category: 'finetuned', dependencies: ['TASK-001'] } }, evidence: {} };
 
 describe('native plan-door engine', () => {
+    it('an owner-dropped task is closed: archived, not counted open, and never "undefined"', () => {
+        const snapshot = structuredClone(state);
+        snapshot.tasks['TASK-004'] = { title: 'Dropped by owner', status: 'DROPPED', priority: 'P2', category: 'imagine-box', dependencies: [] };
+        const engine = createPlanDoorEngine(projects[0], () => JSON.stringify(snapshot));
+        expect(engine.getTasks().map(t => t.id)).toEqual(['TASK-001']);
+        expect(engine.getStats().total).toBe(1);
+        expect(engine.getTasks({ archivedOnly: true })).toMatchObject([{ id: 'TASK-004', status: 'dropped', original_status: 'DROPPED' }]);
+        expect(engine.getTasks({ includeArchived: true }).every(t => t.status)).toBe(true);
+    });
     it('archives accepted history in the view while retaining canonical dependency completion', () => {
         const snapshot=structuredClone(state);
         snapshot.tasks['TASK-001'].status='DONE';

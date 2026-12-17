@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+'use strict';
+// wp-task-inbox — lets agents that cannot reach this PC (cloud threads) put tasks into Watchpost.
+//
+//   wp-task-inbox <repo path> [--no-fetch]      bring new inbox versions into Watchpost (every 5 minutes)
+//   wp-task-inbox <repo path> --cleanup         remove from main the files of tasks Watchpost reports done (daily)
+//
+// An agent commits one small file per task on whatever branch it works on (no merge needed):
+//   .watchpost-inbox/<key>.json   {"key":"<key>","title":"<≤80 chars>","status":"todo|in-progress|review|paused|blocked|done",
+//                                  "lane":"...","priority":"High|Medium|Low","why":"...","agent":"<the thread's own name>"}
+// "agent" is who holds the task (plan-db); every new commit of an in-progress file is that agent's sign of life.
+// To change a task's status it edits the same file. Rules and safety: see lib/task-inbox.js.
+
+const fs = require('fs');
+const path = require('path');
+const sync = require('../lib/task-sync');
+const inbox = require('../lib/task-inbox');
+
+const repo = path.resolve(process.argv[2] || '.');
+const args = process.argv.slice(3);
+const git = inbox.gitRunner(repo);
+
+function loadState(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } }
+function saveState(file, state) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(state, null, 2));
+    fs.renameSync(file + '.tmp', file);
+}
+
+async function getJson(cfg, urlPath) {
+    const res = await fetch(cfg.baseUrl + urlPath, { signal: AbortSignal.timeout(5000) });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Watchpost ${res.status}`);
+    return res.json();
+}
+
+async function bringIn(cfg, st) {
+    if (!args.includes('--no-fetch')) { try { git(['fetch', '--quiet', '--prune', 'origin']); } catch { console.log('wp-task-inbox: fetch failed, using what is already here'); } }
+    const refs = git(['for-each-ref', '--format=%(refname)', 'refs/remotes/origin', 'refs/heads']).split('\n').filter(r => r && !r.endsWith('/HEAD'));
+    const versions = inbox.collect(git, refs);
+    for (const v of versions.filter(v => v.unreadable)) console.log(`wp-task-inbox: unreadable ${v.ref}:${inbox.DIR}/${v.file} (skipped)`);
+    let sent = 0;
+    for (const v of inbox.pickToApply(versions, st)) {
+        const it = v.item;
+        const op = { kind: 'add', project: repo, key: v.key, title: it.title, status: it.status, lane: it.lane, priority: it.priority, why: it.why, agent: it.agent };
+        for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === null || op[k] === '') delete op[k];
+        try {
+            await sync.submit(cfg, op, { deadlineMs: 10000 });
+            st[v.key] = { when: v.when, sig: inbox.sigOf(it) };
+            sent++;
+        } catch (e) {
+            console.log(`wp-task-inbox: ${v.key}: ${e.message}`);
+            if (e instanceof sync.PermanentError) st[v.key] = { when: v.when, sig: inbox.sigOf(it), refused: e.message };
+        }
+    }
+    console.log(`wp-task-inbox: ${new Set(versions.map(v => v.key)).size} inbox task(s) seen, ${sent} sent or queued`);
+}
+
+async function cleanup(cfg, st) {
+    git(['fetch', '--quiet', 'origin', 'main']);
+    const base = git(['rev-parse', 'origin/main']).trim();
+    const onMain = inbox.collect(git, ['origin/main']).filter(v => v.item);
+    if (!onMain.length) return console.log('wp-task-inbox: nothing in the inbox on main');
+    const projects = (await getJson(cfg, '/api/projects')) || {};
+    const proj = (projects.projects || []).find(p => p.root && (repo === p.root || repo.startsWith(p.root + path.sep)));
+    if (!proj) return console.log('wp-task-inbox: this repo is not a Watchpost project; nothing removed');
+    const status = {};
+    for (const v of onMain) {
+        const j = await getJson(cfg, `/api/task/by-key?project=${encodeURIComponent(proj.name)}&key=${encodeURIComponent(v.key)}`);
+        status[v.key] = j && j.task ? j.task.status : null;
+    }
+    const files = inbox.cleanupCandidates(onMain, st, k => status[k]);
+    if (!files.length) return console.log(`wp-task-inbox: ${onMain.length} on main, none done yet`);
+    const commit = inbox.commitWithout(git, base, files,
+        `Watchpost inbox: remove ${files.length} task file(s) already recorded as done\n\nThe tasks stay in Watchpost; only the delivery files go.`);
+    try {
+        git(['push', '--quiet', 'origin', `${commit}:refs/heads/main`]); // fast-forward only (no force)
+        console.log(`wp-task-inbox: removed ${files.length} done file(s) from main (${commit.slice(0, 8)})`);
+    } catch {
+        console.log('wp-task-inbox: main moved or push refused; will try again next run');
+    }
+}
+
+async function main() {
+    const cfg = sync.config();
+    const stateFile = path.join(cfg.home, 'inbox-applied.json');
+    const state = loadState(stateFile);
+    const st = state[repo] = state[repo] || {};
+    if (args.includes('--cleanup')) await cleanup(cfg, st);
+    else await bringIn(cfg, st);
+    saveState(stateFile, state);
+}
+
+main().catch(e => { console.error(`wp-task-inbox: ${e.message}`); process.exit(1); });

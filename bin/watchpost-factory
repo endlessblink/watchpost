@@ -55,6 +55,8 @@ function usage() {
   restore-drill                   restore the newest backup into a temp folder and check it
   watch                           one pass: new commits on every branch with no task id go to the hub as unregistered
                                   work; what is live, if nothing accounts for it, is one line to Noam (shadow-tick runs it)
+  agents [PROJECT] [--days N]     what the agents' own work cost and how it turned out, per agent + model (JSON): reads
+                                  their CLIs' logs on this machine first (numbers only; the watch pass does it too)
   shadow-reconnect PROJECT --approval T | --decline   Noam's answer to a reconnect card
   drills                          run the 6 failure drills and keep their results
   status [DIR] [--json]          The board numbers and the open questions for Noam
@@ -246,6 +248,17 @@ async function main() {
                 console.log(JSON.stringify(Object.fromEntries(names.map(n => [n, shadow.report(store, n)])), null, 2));
             } else if (cmd === 'shadow-reconnect') console.log(JSON.stringify(await shadow.answerReconnect(store, rest[0] || '', { token: option('--approval') || '', decline: flag('--decline') })));
             else console.log(JSON.stringify(shadow.runDrills(store)));
+            return 0;
+        } finally { store.close(); }
+    }
+    case 'agents': {
+        const { Store } = require('../modules/factory/store');
+        const usage = require('../modules/factory/agent-usage');
+        const store = new Store(option('--home'));
+        try {
+            const days = Number(option('--days')) || undefined;
+            const collected = usage.collect(store, days ? { days } : {});
+            console.log(JSON.stringify({ collected, ...usage.report(store, { project: rest[0] || null, ...(days ? { days } : {}) }) }, null, 2));
             return 0;
         } finally { store.close(); }
     }

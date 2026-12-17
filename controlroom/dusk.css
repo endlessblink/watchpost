@@ -276,6 +276,76 @@ body:has(.detail-overlay.open) .toast-container{bottom:92px}
   .toast-container{left:16px;right:16px;bottom:16px;align-items:center}
 }
 
+/* ── Assembly Line: which projects the PC runner works on (Hebrew, right to left) ── */
+.line-section{grid-column:1;min-width:0;background:var(--surface);border-radius:var(--r-col);padding:12px 14px 14px;font-family:var(--f-ui)}
+.line-section[hidden]{display:none}
+.line-head{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text);padding:4px 4px 2px;cursor:pointer;text-align:start;font:inherit}
+.line-head:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-title{font-size:15px;font-weight:600}
+.line-count{font-size:13px;color:var(--text-3)}
+.line-head .ic{margin-inline-start:auto;width:16px;height:16px;color:var(--text-3);transition:transform .2s var(--ease)}
+.line-head[aria-expanded=false] .ic{transform:rotate(90deg)}
+.line-sub{margin:2px 4px 10px;font-size:13px;color:var(--text-2)}
+.line-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px}
+.line-list[hidden],.line-sub[hidden]{display:none}
+.line-row{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 12px;border-radius:var(--r-btn);background:var(--card);cursor:pointer;transition:background .15s,opacity .15s}
+.line-row:hover{background:var(--card-2)}
+.line-row.off{opacity:.6}
+.line-row.off:hover{opacity:.85}
+.line-row.busy{pointer-events:none;opacity:.4}
+.line-text{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.line-name{font-size:14px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line-repo{font-family:var(--f-mono);font-size:11.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:isolate}
+/* the switch: a real checkbox drawn as a pill; first in the row, so it sits on the right */
+.line-switch{appearance:none;-webkit-appearance:none;flex:0 0 40px;width:40px;height:24px;margin:0;border-radius:999px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);position:relative;cursor:pointer;transition:background .15s}
+.line-switch::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:18px;height:18px;border-radius:50%;background:var(--text-2);transition:inset-inline-start .2s var(--ease),background .15s}
+.line-switch:checked{background:var(--accent)}
+.line-switch:checked::after{inset-inline-start:19px;background:var(--on-accent)}
+.line-switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-more{margin:8px 0 0;height:36px;padding:0 12px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text-2);font:inherit;font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.line-more:hover{background:var(--card);color:var(--text)}
+.line-more:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-more[hidden]{display:none}
+/* active lately and not on the line: a suggestion to add it (Noam 14.12.2026) */
+.line-suggest{margin:0 0 12px;padding:10px 12px;border-radius:var(--r-btn);background:var(--card);box-shadow:inset 0 0 0 1px var(--accent)}
+.line-suggest[hidden]{display:none}
+.line-suggest-title{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--text)}
+.line-suggest-list{display:flex;flex-direction:column;gap:4px}
+.line-suggest-row{display:flex;align-items:flex-start;gap:12px;min-height:48px;padding:4px 0;transition:opacity .15s}
+.line-suggest-row+.line-suggest-row{border-top:1px solid var(--line)}
+.line-suggest-row.busy{pointer-events:none;opacity:.4}
+.line-suggest-row .line-text{flex:1}
+.line-why{font-size:12.5px;color:var(--text-2);line-height:1.4}
+.line-acts{display:flex;gap:6px;flex:0 0 auto}
+.line-act{height:36px;padding:0 12px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text-2);font:inherit;font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.line-act:hover{background:var(--card-2);color:var(--text)}
+.line-act.add{background:var(--accent);color:var(--on-accent);font-weight:500}
+.line-act.add:hover{filter:brightness(1.08);background:var(--accent);color:var(--on-accent)}
+.line-act:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-added{flex:0 0 auto;font-size:12.5px;color:var(--text-3)}
+.line-suggest-row .line-acts,.line-suggest-row .line-added{margin-top:4px}
+.line-suggest-row .line-name{white-space:normal;overflow-wrap:anywhere}
+@media (max-width:760px){.line-suggest-row{flex-wrap:wrap}.line-acts{margin-inline-start:auto}}
+/* the reviver card (Noam 15.12.2026): calm, read only */
+.line-revive{margin:0 0 12px;padding:10px 12px;border-radius:var(--r-btn);background:var(--card)}
+.line-revive[hidden],.line-revive-wait[hidden]{display:none}
+.line-revive-head{display:flex;align-items:center;gap:8px;margin:0 0 2px}
+.line-revive-head .line-suggest-title{margin:0}
+.line-revive-mode{font-size:12px;padding:1px 8px;border-radius:999px;background:var(--card-2);color:var(--text-2)}
+.line-revive-mode.on{background:var(--accent);color:var(--on-accent)}
+.line-revive-mode.bad{color:var(--pause)}
+.line-revive-wait{margin:8px 0 4px;padding:6px 0;border-top:1px solid var(--line)}
+.line-revive-list{list-style:none;margin:6px 0 0;padding:6px 0 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+.line-revive-row{display:flex;gap:10px;align-items:baseline}
+.line-revive-time{flex:0 0 auto;font-family:var(--f-mono);font-size:11.5px;color:var(--text-3)}
+.line-error{margin:8px 4px 0;font-size:13px;color:var(--pause)}
+.line-error[hidden]{display:none}
+@media (max-width:760px){
+  .line-section{padding:10px 10px 12px}
+  .line-list{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){.line-switch,.line-switch::after,.line-head .ic{transition:none}}
+
 /* the project that is on */
 .project-card.is-on,.list-row.is-on{box-shadow:0 0 0 2px var(--accent)}
 .project-card.is-on .card-name::after,.list-row.is-on .list-name::after{content:"";display:inline-block;width:8px;height:8px;margin-left:8px;border-radius:50%;background:var(--accent);vertical-align:middle}

@@ -67,7 +67,10 @@ describe('release-watchpost.sh and the ledger', () => {
     // The agent path, with every outside step pointed at stand-ins (the real checks, restart and hub are not used).
     const env = extra => ({ ...process.env, FACTORY_HOME: path.join(root, 'home'), WATCHPOST_RELEASE_STATE: path.join(root, 'state'),
         FACTORY_MODE_READER: 'echo {"mode":"shadow"}', WATCHPOST_RELEASE_CHECK: 'true', WATCHPOST_RELEASE_RESTART: `touch ${path.join(root, 'restarted')}`,
-        WATCHPOST_RELEASE_HEALTH: 'true', CLAUDECODE: '', FACTORY_WHO: 'test agent', ...extra });
+        WATCHPOST_RELEASE_HEALTH: 'true', CLAUDECODE: '', FACTORY_WHO: 'test agent',
+        // A fixed code tree: without it the script hashed the real working folder before and after its checks, and a
+        // parallel test changing files there made it stop with "code changed" instead (12.12.2026, TASK-1843).
+        WATCHPOST_TRIAL_TREE: 'echo same', ...extra });
     const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const rows = () => { const s = new Store(path.join(root, 'home')); try { ledger.ensure(s); return s.db.prepare('SELECT sha, how, who, req, lease FROM release_ledger').all(); } finally { s.close(); } };
 

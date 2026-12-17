@@ -1,3 +1,4 @@
+import writeKey from '../../../lib/write-key.js';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Box, Text, useInput } from 'ink';
 import fs from 'node:fs';
@@ -50,7 +51,7 @@ async function activateProject(name) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const resp = await fetch(url, { method: 'POST', signal: controller.signal });
+    const resp = await fetch(url, { method: 'POST', headers: writeKey.writeHeaders(), signal: controller.signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return { success: true };
   } catch (err) {

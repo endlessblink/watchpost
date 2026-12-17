@@ -47,6 +47,15 @@ automatic checks decide everything they can.
 
 ## Safety stops (always wait for Noam)
 
+**Rough Cut pilot: review only.** Use `bin/watchpost-factory review DIR refs/heads/BRANCH EXPECTED_BASE CANDIDATE`
+with full saved commit IDs. This checks the destination still matches the expected base, the candidate is not
+already included, and the diff has no structural whitespace errors. It does not run application code, approve a
+change, amend a plan, merge, push, or deploy. Collect application test results separately in an isolated copy.
+If the destination moved, refresh and review the new comparison; the original report is not an approval.
+For this pilot the owner merges outside Watchpost. Factory runs, joins, direct release and Build Manager promotion
+do not advance a Rough Cut destination, including another local worktree or a registration of the same repository
+under a different name. This does not change standalone release scripts or GitHub branch protection.
+
 Over a task's time or spend limit, three failed attempts, the daily spend ceiling, a change under an
 `ask_owner_when` path, an undo that failed. They are stored as questions (`status` lists them) and never
 continue by themselves.

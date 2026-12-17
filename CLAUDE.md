@@ -33,6 +33,10 @@ Always pass the current repository path as the `cwd` query parameter to scope co
 | `/api/task/:id/status` | POST | Update task status |
 | `/api/beads/claim/:id` | POST | Claim a task (sets IN PROGRESS) |
 | `/api/beads/close/:id` | POST | Close a task (sets DONE) |
+| `/api/task/next` | POST | Claim the most important free task for `agent` (`<tool>:<session>`); returns its lease token |
+| `/api/task/:id/claim` | POST | Claim one task; 409 while another agent holds it |
+| `/api/task/:id/lease` | GET/POST | Read a task's lease; POST `action` touch, release or handoff with the token |
+| `/api/task/holders` | GET | Who holds what, last seen and lease time left |
 | `/api/bots` | GET | Bot catalog — manifests + live runtime + live personas + git + drift. `?refresh=1` bypasses cache |
 | `/api/bots/index.md` | GET | Agent-readable fleet index; also rewrites `~/.claude/knowledge/bot-fleet.md` |
 | `/api/bots/resolve?q=` | GET | Alias lookup — "diet bot" → the bot that serves it, with its live prompt |
@@ -45,6 +49,13 @@ A bot appears in the Bots tab when its repo has `.watchpost/bot.json` (see the
 tree are added via `botManifestRoots` in `local/config.json`. Personas are read from
 each bot's *running* config over SSH, so the catalog contradicts — and beats — any
 stale description in a bot's own repo; those mismatches surface as drift.
+
+## Taking tasks (Noam 15.12.2026)
+
+Agents take work only with `wp-task next` / `wp-task claim` (or `plan-db next|claim --by <tool>:<session>`): one holder
+per task, a 30-minute lease renewed by `touch`, and a token without which nobody else changes the task. Rules for agents
+live in `docs/agent-rules/claiming.md`; `bin/wp-agent-setup` writes them into a repo and installs its pre-push guard.
+Only Assembly Line merges, and only a pull request whose `Watchpost: <project>#<id> gen <n>` lease is still current.
 
 ## Formatting Rules
 - **Task title rule:** MASTER_PLAN.md summary table titles MUST be max 80 chars. Put file lists, error details, and technical specifics in the `####` detailed section, not the table row. The Watchpost API rejects titles > 80 chars.
@@ -61,3 +72,26 @@ stale description in a bot's own repo; those mismatches surface as drift.
   machine's heavy lock (`~/.local/share/watchpost-factory/heavy.lock`); the release script does this for you.
 - Register the task in Watchpost (warn-only): POST `$WATCHPOST_FACTORY_URL/api/factory/inbox` with
   `{"project":"watchpost","words":"<his words>","doing":"self"}`; if it fails, carry on and say so once.
+
+<!-- watchpost-claiming:start (written by wp-agent-setup from Watchpost docs/agent-rules/claiming.md; change it there) -->
+## Taking work from Watchpost (Noam 15.12.2026)
+
+Any agent (Claude, Codex, anything) may be told "take a free Watchpost task here, do it, open a PR". Several agents may
+work on this repo at once; these rules keep them from colliding.
+
+- Take a task only with `wp-task next --project <this repo>` (a named one: `wp-task claim --project <repo> --id <ID>`).
+  Exit 0: it is yours. 3: someone else holds it, take another. 5: nothing free, stop. 4: Watchpost did not answer,
+  do not start.
+- You are one session, named `<tool>:<session id>`. `wp-task whoami` shows the name; if it has none, pick one once
+  (for example `codex:` and 8 random letters) and pass `--agent <name>` on every call.
+- Work only in the worktree and branch that `next`/`claim` printed (its `start:` line makes them), never in the main
+  checkout.
+- Renew while you work: `wp-task touch --project <repo> --id <ID>` at least every 10 minutes. A lease runs out after
+  30 minutes; then another agent may take the task and your token stops working.
+- The pull request body must hold the line `next`/`claim` printed: `Watchpost: <project>#<ID> gen <n>`. Without it,
+  or after your lease passed to someone else, Assembly Line does not merge.
+- Never merge, and never push to main or master. Assembly Line merges; the task closes when its change is live.
+- When you stop before the end (stuck, out of tokens, session ending), give it back with where it stands:
+  `wp-task release --project <repo> --id <ID> --note "<state of the work>"` (or `wp-task handoff ... --reason stuck`).
+  The next agent that calls `next` gets the task with your note.
+<!-- watchpost-claiming:end -->

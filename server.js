@@ -1,10 +1,26 @@
 const express = require('express');
-const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 require('dotenv').config();
 const taskEngine = require('./modules/task-engine');
+const { setPlanStatus: writePlanStatus } = require('./modules/plan-status-write');
+const {configuredTermFleetBinding,createTermFleetEngine}=require('./modules/termfleet-canonical-plan');
+const tfTaskRoot='/media/endlessblink/data/my-projects/ai-development/devops/termfleet';
+const tfTaskPlan=path.join(tfTaskRoot,'MASTER_PLAN.md');
+const planDbWrite = require('./modules/plan-db-write');
+const taskClaims = require('./modules/task-claims');
+const tfTaskDb=path.join(require('os').homedir(),'.local/share/termfleet/plan-tasks.db');
+const {createRuntimeRead}=require('./modules/task-runtime-registry.cjs');
+const readTermFleetTaskRuntime=createRuntimeRead(path.join(require('os').homedir(),'.local/state/watchpost-termfleet-runtime/active-runs.json'));
+const hasTermFleetPlan=project=>configuredTermFleetBinding(project,tfTaskRoot,tfTaskPlan);
+const {createOwnerNoteVisibility}=require('./modules/termfleet-owner-note-capability');
+const termFleetOwnerNoteVisibility=createOwnerNoteVisibility(path.join(require('os').homedir(),'.local/state/termcontrol-owner-note/readiness.sock'));
+const isTermFleetPlanPath=value=>{
+    if(value===tfTaskPlan)return true;
+    if(typeof value!=='string'||!value)return false;
+    try{return fs.realpathSync(value)===tfTaskPlan;}catch{return false;}
+};
 const projectScanner = require('./modules/project-scanner');
 const { resolveMasterPlanPath } = require('./modules/master-plan-path');
 const { resolveBindHost } = require('./modules/network-access');
@@ -148,8 +164,9 @@ const getMasterPlanResolution = () => resolveMasterPlanPath({
 const getMasterPlanPath = () => getMasterPlanResolution().path;
 
 
-// Enable CORS
-app.use(cors());
+// Every write needs a key or a page Watchpost served; only Watchpost's own pages may call it from a browser.
+const writeGuard = require('./modules/write-guard').createWriteGuard({ port: PORT, listProjects: () => readProjects().projects || [] });
+writeGuard.mount(app);
 
 // ============================================================================
 // LAYERED STATIC FILE SERVING (local/ overrides first, then defaults)
@@ -213,6 +230,7 @@ app.get('/favicon.ico', (req, res, next) => {
 });
 
 // 5. Serve default static files from current directory (fallback)
+app.use(writeGuard.pages(__dirname));
 app.use(express.static(__dirname));
 
 // 6. Mount Control Room routes (enriched projects, stats, summaries, covers)
@@ -225,6 +243,7 @@ mountVpsRoutes(app);
 
 // 8. Mount Bots catalog routes (/api/bots, /api/bots/index.md, /api/bots/resolve)
 mountBotsRoutes(app);
+require('./health/paperbot-api').mountPaperbotHealth(app);
 
 // Usage snapshot (plan limits) - written to ~/.watchpost/data/usage.json by whoever reads the Claude Code usage card
 app.get('/api/usage', (req, res) => {
@@ -508,6 +527,8 @@ require('./modules/factory/floor').mountFloorRoutes(app);
 // Factory inbox: the one door any agent uses to hand in work (per-agent keys; docs/factory-inbox.md). The watchdog
 // takes work back from runners that went quiet and tells Noam about finished requests ($WATCHPOST_FACTORY_NOTIFY).
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
+// Monitoring board: every admin monitor of every project reports its findings here (Noam 15.12, docs/monitoring.md).
+require('./modules/monitor/monitor-api').mountMonitorRoutes(app);
 
 // ============================================================================
 // MULTI-PROJECT API
@@ -541,6 +562,10 @@ function projectForRequest(req) {
 
 // Legacy quick edits cannot bypass the managed plan's revision/evidence gates.
 app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
+    const selected=projectForRequest(req);
+    const explicitlyTermFleet=req.query?.project==='termfleet'||req.body?.project==='termfleet';
+    if(!['GET','HEAD'].includes(req.method)&&(explicitlyTermFleet||hasTermFleetPlan(selected)||isTermFleetPlanPath(resolvePlanForRequest(req))))
+        return res.status(409).json({error:'Use the canonical TermFleet plan editor; this view does not write through the legacy task cache.',code:'CANONICAL_PLAN_WRITE_REQUIRED'});
     if (req.method === 'GET' || !projectForRequest(req)?.planDoor) return next();
     return res.status(409).json({ error: gateMessage, code: 'PLAN_EVIDENCE_REQUIRED' });
 });
@@ -551,6 +576,20 @@ const writeProjects = (data) => {
 };
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
+// Which projects Assembly Line (the PC runner) works on: one switch per project, read by the runner (Noam 14.12.2026).
+// A tapped suggestion becomes one task in Assembly Line's own plan (its .watchpost/db.sqlite), for the agents to connect it.
+require('./modules/assembly-line').mountAssemblyLineRoutes(app, { readProjects, who: writeGuard.who,
+    addTask: ({ title, key, why }) => {
+        const home = (readProjects().projects || []).find(p => p.name === 'assembly-line' && !p.archived);
+        if (!home || !fs.existsSync(path.join(home.root, '.watchpost', 'db.sqlite'))) throw new Error('the assembly-line project has no task database');
+        return planDbWrite.add(home.root, { title, key, lane: 'general', priority: 'high', why, agent: 'watchpost-assembly-line' });
+    } });
+
+// Optional plugins (plugins/<name>/plugin.js, off unless turned on in ~/.config/watchpost/plugins.json).
+require('./lib/plugins').loadPlugins(app, { services: require('./lib/plugins/services').createServices({
+    baseUrl: `http://${['0.0.0.0', '::', ''].includes(String(HOST)) ? '127.0.0.1' : (String(HOST).includes(':') ? `[${HOST}]` : HOST)}:${PORT}`,
+    acceptWriter: writeGuard.addWriter, readProjects, planPathForProject, getEngineForPlan, dbFirstRoot: typeof dbFirstRoot === "function" ? dbFirstRoot : () => null,
+}) });
 
 // GET /api/projects - List all registered projects
 app.get('/api/projects', (req, res) => {
@@ -782,6 +821,11 @@ const taskEngines = new Map(); // projectRoot -> { engine, planPath, mtime }
 function getEngineForPlan(masterPlanPath, selectedProject = null) {
     if (!masterPlanPath || !fs.existsSync(masterPlanPath)) return null;
     const selected = selectedProject || projectForRequest(null);
+    if(isTermFleetPlanPath(masterPlanPath)){
+        if(!hasTermFleetPlan(selected))throw Error('Select the registered TermFleet project.');
+        const engine=createTermFleetEngine(tfTaskDb);
+        return {engine,count:engine.getTasks().length};
+    }
     if (selected?.planDoor && selected.masterPlan === masterPlanPath) {
         const engine = createPlanDoorEngine(selected);
         return { engine, count: engine.getTasks().length };
@@ -797,6 +841,12 @@ function getEngineForPlan(masterPlanPath, selectedProject = null) {
         engine.initDb(path.join(watchpostDir, 'db.sqlite'));
         entry = { engine, planPath: masterPlanPath, mtime: null };
         taskEngines.set(projectRoot, entry);
+    }
+    // DB-first projects (initialized via `plan-db init`): .watchpost/db.sqlite is the single source of truth;
+    // never overwrite it from MASTER_PLAN.md (which is an auto-rendered reflection).
+    if (entry.engine.isDbFirst && entry.engine.isDbFirst()) {
+        entry.count = entry.engine.getTasks().length;
+        return entry;
     }
     // The plan file is the source: re-read it whenever it changed on disk (Noam 2 Nov).
     const mtime = fs.statSync(masterPlanPath).mtimeMs;
@@ -901,125 +951,64 @@ app.get('/api/next-id', (req, res) => {
     });
 });
 
+// Database-mode projects: the markdown is only a rendering, so writes must go through plan-db.
+function dbFirstRoot(masterPlanPath) {
+    if (!masterPlanPath) return null;
+    const root = getProjectRoot(masterPlanPath);
+    return root && planDbWrite.isDbFirst(root) ? root : null;
+}
+
+// Claims (Noam 15.12.2026): next, claim, lease (touch/release/handoff), holders. Before POST /api/task/:id, which would
+// take /api/task/next for a task id. Every status route below checks with plan-db first (taskClaims.checkStatus).
+function claimRootFor(req) {
+    // A project named but not registered is an unknown task, never the default project's (leases are per project).
+    const named = (req.query && req.query.project) || (req.body && req.body.project);
+    if (named && !readProjects().projects.some(p => p.name === named)) return null;
+    const plan = resolvePlanForRequest(req);
+    return plan && fs.existsSync(plan) ? getProjectRoot(plan) : null;
+}
+taskClaims.mountClaimRoutes(app, { rootFor: claimRootFor, who: writeGuard.who });
+
+// GET /api/task/by-key?key=&project= - find a task added with a stable key (database-mode projects)
+app.get('/api/task/by-key', (req, res) => {
+    const key = String(req.query.key || '');
+    const match = req.query.project && readProjects().projects.find(p => p.name === req.query.project);
+    const root = dbFirstRoot(match ? match.masterPlan : resolvePlanForRequest(req));
+    if (!key || !root) return res.status(404).json({ error: 'not found' });
+    const task = planDbWrite.findByKey(root, key);
+    return task ? res.json({ task }) : res.status(404).json({ error: 'not found' });
+});
+
 // API Endpoint to update task status
 app.post('/api/task/:id/status', (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
     const masterPlanPath = resolvePlanForRequest(req);
+    const dbRoot = dbFirstRoot(masterPlanPath);
+    if (dbRoot) {
+        const c = taskClaims.checkStatus(dbRoot, id, status, req, writeGuard.who, { writePlan: true });
+        if (!c.ok) return res.status(c.status).json(c.body);
+        return res.json({ success: true, mode: 'db_first', ...c.result, id, status: planDbWrite.TO_BOARD[c.result.status] || status });
+    }
+    if (masterPlanPath && fs.existsSync(masterPlanPath)) {
+        // Markdown mode: the claim check and the lease first; then the plan file as before.
+        const c = taskClaims.checkStatus(getProjectRoot(masterPlanPath), id, status, req, writeGuard.who);
+        if (!c.ok && c.status !== 404) return res.status(c.status).json(c.body);
+    }
     console.log(`[API] Updating task ${id} status to ${status}`);
 
     fs.readFile(masterPlanPath, 'utf8', (err, data) => {
         if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        const lines = data.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-        let foundStatusLine = false;
-
-        // Status map
-        const statusMap = {
-            'todo': '',
-            'in-progress': '(🔄 IN PROGRESS)',
-            'paused': '(⏸️ PAUSED)',
-            'review': '(👀 REVIEW)',
-            'done': '(✅ DONE)'
-        };
-
-        const humanStatusMap = {
-            'todo': 'Todo',
-            'in-progress': 'In Progress',
-            'paused': 'Paused',
-            'review': 'Review',
-            'done': 'Done'
-        };
-
-        const newStatusStr = statusMap[status] || '';
-        const newHumanStatus = humanStatusMap[status] || 'Todo';
-        const isDone = status === 'done';
-
-        // Regex to match the target task header
-        const taskHeaderRegex = new RegExp(`^###\\s+(?:[\\w.-]+\\s*/\\s*)*(?:~~)?${id}(?:~~)?:\\s*(.+?)(?:\\s*\\(([^)]+)\\))?$`);
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            // 1. Find and update Header
-            const match = line.match(taskHeaderRegex);
-            if (match) {
-                const title = match[1].trim();
-                const newId = isDone ? `~~${id}~~` : id;
-                lines[i] = `### ${newId}: ${title} ${newStatusStr}`.trim();
-                updated = true;
-                inTargetTask = true;
-                continue;
-            }
-
-            // Detect next task start (stop processing scope)
-            if (inTargetTask && line.startsWith('### ')) {
-                inTargetTask = false;
-                // If we finished the task but didn't find a status line, we should insert it?
-                // Logic below handles insertion if still in task.
-            }
-
-            // 2. Update Status Metadata Line if exists
-            if (inTargetTask) {
-                if (line.trim().startsWith('**Status**:')) {
-                    lines[i] = `**Status**: ${newHumanStatus}`;
-                    foundStatusLine = true;
-                }
-            }
-        }
-
-        // If we updated header but didn't find status line, we need to insert it
-        // We'll have to re-scan or just do a second pass? 
-        // Or better: Re-read to find insertion point. 
-        // Let's refine the loop to insert on the fly if needed.
-        // Actually, let's keep it simple: If we found header but not status line, 
-        // we can identify the line index of the header + 1 or + 2 to insert.
-
-        if (updated && !foundStatusLine) {
-            // Find header index again
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes(`###`) && lines[i].includes(id)) {
-                    // Start looking for insertion point (after properties, before description)
-                    let insertIdx = i + 1;
-                    // Skip empty lines or Priority line
-                    while (insertIdx < lines.length && (lines[insertIdx].trim() === '' || lines[insertIdx].trim().startsWith('**Priority**:'))) {
-                        insertIdx++;
-                    }
-                    lines.splice(insertIdx, 0, `**Status**: ${newHumanStatus}`);
-                    break;
-                }
-            }
-        }
-
-        // Tasks kept as table rows ("| TASK-014 | Title | P2 | IN PROGRESS |") have no heading to rewrite:
-        // change the status cell of that row instead.
-        if (!updated) {
-            const tableWord = { 'todo': 'PENDING', 'in-progress': 'IN PROGRESS', 'paused': 'PAUSED', 'review': 'REVIEW', 'done': 'DONE' }[status];
-            const idPattern = new RegExp(`^\\s*\\|\\s*(?:~~)?\\*{0,2}(?:~~)?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-            const statusCell = /^(?:\*\*)?(?:DONE|COMPLETE[D]?|IN[ _-]?PROGRESS|PENDING|TODO|PLANNED|REVIEW|PAUSED|BLOCKED|OPEN)\b/i;
-            for (let i = 0; i < lines.length && tableWord; i++) {
-                if (!idPattern.test(lines[i])) continue;
-                const cells = lines[i].split('|');
-                const k = cells.findIndex((c, idx) => idx > 1 && statusCell.test(c.trim()));
-                if (k < 0) continue;
-                const bold = cells[k].includes('**');
-                cells[k] = ` ${bold ? '**' + tableWord + '**' : tableWord} `;
-                lines[i] = cells.join('|');
-                updated = true;
-                break;
-            }
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true, message: 'Status updated' });
-            });
-        } else {
-            res.status(404).json({ error: 'Task not found or format not supported' });
-        }
+        let result;
+        try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
+        if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
+        // Never say it worked when the board would still show the old status (nothing is written then).
+        if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        if (!result.changed) return res.json({ success: true, message: 'Status already set' });
+        fs.writeFile(masterPlanPath, result.text, 'utf8', (err) => {
+            if (err) return res.status(500).json({ error: 'Failed to write file' });
+            res.json({ success: true, message: 'Status updated' });
+        });
     });
 });
 
@@ -1276,6 +1265,16 @@ app.post('/api/task/add', (req, res) => {
             title_length: title.length,
             max_length: MAX_TITLE_LENGTH
         });
+    }
+
+    const dbRoot = dbFirstRoot(masterPlanPath);
+    if (dbRoot) {
+        try {
+            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why, agent: req.body.agent });
+            return res.json({ success: true, mode: 'db_first', existed: task.existed, task });
+        } catch (e) {
+            return res.status(500).json({ error: `plan-db add failed: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
+        }
     }
 
     // Validate type
@@ -2260,8 +2259,13 @@ function setPlanStatus(taskId, status, req = null) {
         const planPath = req ? resolvePlanForRequest(req) : getMasterPlanPath();
         const entry = getEngineForPlan(planPath, req ? projectForRequest(req) : null);
         if (!entry || !entry.engine.getTask(taskId)) return false;
+        // The claim check (a held task moves only by its holder's token, close-on-live or Noam).
+        const c = taskClaims.checkStatus(getProjectRoot(planPath), taskId, status, req || { body: {} }, writeGuard.who);
+        if (!c.ok && c.status !== 404) { console.error(`[Plan] ${taskId}: ${c.body.error}`); return false; }
+        // The plan is the source: change the board only when the plan took the change (BUG-1718).
+        const written = entry.engine.writeBackStatus(planPath, taskId, status);
+        if (written.found && !written.ok) { console.error(`[Plan] ${taskId}: the plan's wording could not be changed to ${status}`); return false; }
         entry.engine.updateStatus(taskId, status);
-        entry.engine.writeBackStatus(planPath, taskId, status);
         return true;
     } catch (err) {
         console.error(`[Plan] Could not set ${taskId} to ${status}:`, err.message);
@@ -3875,7 +3879,7 @@ app.get('/api/tasks/stats', requireTaskEngine, (req, res) => {
 });
 
 // GET /api/tasks/list - All tasks (optional ?status=X&priority=X)
-app.get('/api/tasks/list', requireTaskEngine, (req, res) => {
+app.get('/api/tasks/list', requireTaskEngine, async (req, res) => {
     try {
         const filters = {};
         if (req.query.status) filters.status = req.query.status;
@@ -3883,7 +3887,13 @@ app.get('/api/tasks/list', requireTaskEngine, (req, res) => {
         if (req.query.includeArchived === '1') filters.includeArchived = true;
         if (req.query.archived === '1') filters.archivedOnly = true;
         const tasks = req.taskEngine.getTasks(Object.keys(filters).length ? filters : undefined);
-        res.json({ tasks });
+        const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath);
+        if(canonical)res.set('Cache-Control','no-store');
+        // Who holds each task, how long since its last sign of life, and its lease time left (Noam 15.12.2026).
+        const leases = taskClaims.readLeases(req.masterPlanPath ? getProjectRoot(req.masterPlanPath) : null);
+        for (const t of tasks) if (leases[t.id]) t.lease = leases[t.id];
+        const withRuntime=canonical ? await readTermFleetTaskRuntime(tasks,'termfleet') : tasks;
+        res.json({tasks:await termFleetOwnerNoteVisibility(withRuntime,canonical)});
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -3936,11 +3946,13 @@ app.get('/api/tasks/graph', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'in_progress');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'in_progress');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'in_progress', req, writeGuard.who);
+        if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
+        // The plan first: never say claimed when the plan (and so the board, after its next sync) keeps the old status.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'in_progress');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'in_progress');
         res.json({ success: true, id, status: 'in_progress' });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3951,11 +3963,13 @@ app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
 app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
     try {
         const id = req.params.id;
-        const result = req.taskEngine.updateStatus(id, 'done');
-        if (result.changes === 0) return res.status(404).json({ error: 'Task not found' });
-        // Write back to markdown
-        const masterPlanPath = req.masterPlanPath;
-        req.taskEngine.writeBackStatus(masterPlanPath, id, 'done');
+        if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'done', req, writeGuard.who);
+        if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
+        // The plan first: never say closed when the plan (and so the board, after its next sync) keeps it open.
+        const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'done');
+        if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+        req.taskEngine.updateStatus(id, 'done');
         res.json({ success: true, id, status: 'done' });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3965,6 +3979,9 @@ app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
 // POST /api/tasks/sync - Re-sync from MASTER_PLAN.md
 app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
     try {
+        if (req.taskEngine.isDbFirst && req.taskEngine.isDbFirst()) {
+            return res.json({ success: true, mode: 'db_first', skipped: true, count: req.taskEngine.getTasks().length });
+        }
         const masterPlanPath = req.masterPlanPath;
         const count = req.taskEngine.syncFromMarkdown(masterPlanPath);
         res.json({ success: true, synced: count });

@@ -233,6 +233,7 @@ function makePlan(store, { project, repo, settings, ideaId = '', words, evidence
             symptom ? `This is a bug. What the reporter confirmed he sees (fix exactly this, nothing else): "${symptom}". One check must reproduce exactly this symptom and fail on today's code: mark that check "symptom": true in its "done" entry.` : '',
             bug ? `Add to the plan "symptom": {"seen": "what Noam sees on the screen and when, in plain Hebrew", "quote": "his exact words that this restates"}. If his words can be read more than one way, do not plan: write {"unclear": "why", "question": "one closed question to Noam, in Hebrew", "readings": ["2-4 different readings of his words"]} and nothing else.` : '',
             evidence ? `Where to look and what is known:\n${evidence}` : '',
+            require('./lessons').forPrompt(store, project).join('\n').trim(),
             refusedWith.length ? `Your previous plan was refused for these reasons; fix every one:\n- ${refusedWith.join('\n- ')}` : '', FORMAT].filter(Boolean).join('\n\n');
         const reuse = attempt === 1 && fromPlan;
         if (reuse) { fs.copyFileSync(fromPlan, planFile); store.event(project, ideaId, 'plan-reused', `attempt 1: ${fromPlan}`); }

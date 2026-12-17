@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFileSync } from 'child_process';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const w = require('../../modules/plan-db-write');
+
+const bin = path.join(os.homedir(), '.local', 'bin', 'plan-db');
+const hasPlanDb = fs.existsSync(bin);
+
+describe.skipIf(!hasPlanDb)('plan-db-write (database-mode projects)', () => {
+    let root;
+    beforeAll(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'pdbw-'));
+        fs.writeFileSync(path.join(root, 'MASTER_PLAN.md'), '# MASTER PLAN\n');
+        execFileSync('python3', [bin, '--cwd', root, 'init'], { encoding: 'utf8' });
+    });
+
+    it('detects database mode', () => {
+        expect(w.isDbFirst(root)).toBe(true);
+        expect(w.isDbFirst(os.tmpdir())).toBe(false);
+    });
+
+    it('adds once per key, so a retry never duplicates', () => {
+        const a = w.add(root, { title: 'Seed one', key: 'seed-one', lane: 'x', priority: 'High' });
+        const b = w.add(root, { title: 'Seed one', key: 'seed-one' });
+        expect(a.existed).toBe(false);
+        expect(b.existed).toBe(true);
+        expect(b.id).toBe(a.id);
+        expect(w.findByKey(root, 'seed-one')).toMatchObject({ id: a.id, status: 'todo' });
+        expect(w.findByKey(root, 'seed-on')).toBeNull();
+    });
+
+    it('sets status through plan-db and the plan file shows it', () => {
+        const { id } = w.findByKey(root, 'seed-one');
+        expect(w.setStatus(root, id, 'in-progress').status).toBe('in-progress');
+        expect(w.setStatus(root, id, 'done').status).toBe('done');
+        expect(w.findByKey(root, 'seed-one').status).toBe('done');
+        expect(fs.readFileSync(path.join(root, 'MASTER_PLAN.md'), 'utf8')).toContain('Seed one');
+    });
+});
+
+// The repo's own plan-db (bin/plan-db), so this runs everywhere, not only where plan-db is installed.
+describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () => {
+    const env = { ...process.env, PLAN_DB_PATH: path.join(__dirname, '../../bin/plan-db'), PLAN_DB_STALE_HOURS: '' };
+    let root;
+    beforeAll(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'pdbw-agent-'));
+        execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'init'], { encoding: 'utf8' });
+    });
+    const holders = () => JSON.parse(execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'holders', '--json'], { encoding: 'utf8', env })).holders;
+
+    // 15.12.2026 (reliable claiming): only an agent session holds a task; Watchpost's own write never does.
+    let token;
+    it('the agent session holds what it moved to in progress; without a name nobody holds it', () => {
+        const a = w.add(root, { title: 'Named', key: 'named-one', agent: 'claude:named-0001' }, env);
+        token = w.setStatus(root, a.id, 'in-progress', 'start', env, 'claude:named-0001').token;
+        expect(token).toMatch(/^1\./);
+        const b = w.add(root, { title: 'Unnamed', key: 'unnamed-one' }, env);
+        w.setStatus(root, b.id, 'in-progress', 'start', env);
+        const h = Object.fromEntries(holders().map(x => [x.id, x.holder]));
+        expect(h[a.id]).toBe('claude:named-0001');
+        expect(h[b.id]).toBeUndefined();
+    });
+
+    it('another agent is refused on a held task; the holder can finish it with its token', () => {
+        const { id } = w.findByKey(root, 'named-one');
+        expect(() => w.setStatus(root, id, 'in-progress', 'mine now', env, 'codex:other-0002')).toThrow();
+        expect(() => w.setStatus(root, id, 'done', 'live', env, 'claude:named-0001')).toThrow();
+        expect(w.setStatus(root, id, 'done', 'live', env, 'claude:named-0001', token).status).toBe('done');
+    });
+
+    it('a reason that starts with a dash is still taken (not read as a flag)', () => {
+        const a = w.add(root, { title: 'Dash', key: 'dash-one', why: '--not a flag' }, env);
+        expect(w.setStatus(root, a.id, 'in-progress', '-x also not a flag', env, 'Dot').status).toBe('in-progress');
+    });
+
+    it('a name with shell or control characters is refused before plan-db runs', () => {
+        expect(() => w.agentName('$(x)')).toThrow(/not allowed/);
+        expect(() => w.agentName('a\nb')).toThrow(/not allowed/);
+        expect(w.agentName('')).toBe('watchpost-api');
+        expect(w.agentName('Dot')).toBe('Dot');
+    });
+});
