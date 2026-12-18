@@ -17,6 +17,8 @@ die() { echo "wp-agent-setup: $*" >&2; exit 2; }
 
 cmd="${1:-}"; repo="${2:-$PWD}"
 [ -n "$cmd" ] || die "usage: wp-agent-setup hook|rules|check <repo>"
+if [ "$cmd" = install-global ]; then shift; exec node "$HERE/wp-agent" instructions "$@"; fi
+if [ "$cmd" = coverage ]; then shift; exec node "$HERE/wp-agent" coverage "$@"; fi
 git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repo"
 top="$(git -C "$repo" rev-parse --show-toplevel)"
 
@@ -35,6 +37,9 @@ HOOK_BODY='#!/usr/bin/env bash
 here="$(dirname "$0")"
 input="$(cat)"
 if [ -x "$here/pre-push.local" ]; then printf "%s\n" "$input" | "$here/pre-push.local" "$@" || exit $?; fi
+adapter="$(cat "$here/watchpost-agent-path" 2>/dev/null)"
+[ -n "$adapter" ] || { echo "push refused: Watchpost offline guard path is missing" >&2; exit 1; }
+node "$adapter" guard "$(git rev-parse --show-toplevel)" || exit 1
 case "${WP_MAIN_PUSH:-}" in assembly-line|noam) exit 0 ;; esac
 agent=""
 [ -n "${CLAUDECODE:-}${AI_AGENT:-}${WP_AGENT_ID:-}" ] && agent=1
@@ -62,13 +67,14 @@ install_hook() {
     mv "$f" "$d/pre-push.local"
   fi
   printf '%s\n' "$HOOK_BODY" >"$f.tmp" && chmod +x "$f.tmp" && mv "$f.tmp" "$f"
+  printf '%s\n' "$HERE/wp-agent" >"$d/watchpost-agent-path"
   echo "pre-push guard installed in $d"
 }
 
 write_rules() {
   [ -r "$RULES" ] || die "rules text not found: $RULES"
   local name
-  for name in AGENTS.md CLAUDE.md; do
+  for name in AGENTS.md CLAUDE.md GEMINI.md; do
     python3 - "$top/$name" "$RULES" "$MARK" <<'PY'
 import re, sys, pathlib
 f, rules, mark = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text().strip() + "\n", sys.argv[3]
@@ -87,8 +93,9 @@ PY
 
 check() {
   local ok=0 d name; d="$(hooks_dir)"
-  grep -qs "$MARK pre-push" "$d/pre-push" || { echo "missing: pre-push guard in $d"; ok=1; }
-  for name in AGENTS.md CLAUDE.md; do
+  cmp -s "$d/pre-push" <(printf '%s\n' "$HOOK_BODY") || { echo "missing or old: pre-push guard in $d"; ok=1; }
+  grep -Fxq "$HERE/wp-agent" "$d/watchpost-agent-path" 2>/dev/null || { echo "missing or old: offline guard adapter in $d"; ok=1; }
+  for name in AGENTS.md CLAUDE.md GEMINI.md; do
     python3 - "$top/$name" "$RULES" "$MARK" <<'PY' || { echo "missing or old: rules in $top/$name"; ok=1; }
 import re, sys, pathlib
 f, rules, mark = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text().strip(), sys.argv[3]
@@ -97,6 +104,7 @@ sys.exit(0 if m and m.group(0).strip() == rules else 1)
 PY
   done
   [ "$ok" = 0 ] && echo "ready: $top"
+  node "$HERE/wp-agent" coverage
   return "$ok"
 }
 
@@ -104,5 +112,13 @@ case "$cmd" in
   hook) install_hook ;;
   rules) write_rules ;;
   check) check ;;
+  install)
+    case "${3:-}" in
+      --dry-run) echo "Would update scoped AGENTS.md, CLAUDE.md, GEMINI.md and install pre-push guard in $(hooks_dir). No global configuration changes." ;;
+      --apply) write_rules; install_hook ;;
+      *) die 'install needs --dry-run or --apply' ;;
+    esac
+    node "$HERE/wp-agent" coverage
+    ;;
   *) die "unknown command $cmd" ;;
 esac

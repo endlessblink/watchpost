@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# Non-blocking hook entry for wp-task. Always returns at once with exit 0; the work runs detached
-# with a hard time limit, so a slow or missing Watchpost can never stall a session or a commit.
-#
-#   wp-task-hook flush                 send anything waiting in the queue (Claude Code SessionStart / Stop)
-#   wp-task-hook commit <repo>         read "Task: <key> <status>" lines from the last commit message (git post-commit)
-#   wp-task-hook touch                 renew every lease this agent session holds, at most once per
-#                                      $WP_TOUCH_EVERY seconds (default 600). Claude Code PostToolUse, so a lease lives
-#                                      exactly as long as its session keeps working (Noam 15.12.2026, reliable claiming).
-#
-# Example commit message line:   Task: coach-bug-audit done
+# Shared bounded lifecycle adapter. Warnings are synchronous; an outage never blocks the agent.
 set -u
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-CLI="$DIR/wp-task"
-LOG="${WP_TASK_HOME:-$HOME/.local/state/wp-task}/hook.log"
-mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
-[ -t 0 ] || timeout 1 cat >/dev/null 2>&1 || true   # drain hook JSON on stdin (never waits on a terminal)
-
-run_detached() {
-  ( timeout 20 "$@" >>"$LOG" 2>&1 || echo "$(date -Is) hook step failed or timed out: $*" >>"$LOG" ) </dev/null >/dev/null 2>&1 &
-  disown 2>/dev/null || true
-}
-
-case "${1:-}" in
-  flush)
-    run_detached node "$CLI" flush --quiet --deadline 10
-    ;;
-  commit)
-    repo="${2:-$PWD}"
-    msg="$(git -C "$repo" log -1 --format=%B 2>/dev/null || true)"
-    while IFS= read -r line; do
-      if [[ "$line" =~ ^Task:[[:space:]]*([a-z0-9][a-z0-9._-]+)[[:space:]]+(todo|in-progress|review|paused|blocked|done)[[:space:]]*$ ]]; then
-        run_detached node "$CLI" status --project "$repo" --key "${BASH_REMATCH[1]}" --to "${BASH_REMATCH[2]}" --deadline 10
-      fi
-    done <<<"$msg"
-    ;;
-  touch)
-    who="${WP_AGENT_ID:-${CLAUDE_CODE_SESSION_ID:+claude:$CLAUDE_CODE_SESSION_ID}}"
-    who="${who:-${CODEX_SESSION_ID:+codex:$CODEX_SESSION_ID}}"
-    [ -n "$who" ] || exit 0
-    safe="$(printf '%s' "$who" | sed 's/[^A-Za-z0-9._:-]/_/g; s/:/__/g')"   # as lib/task-sync.js leaseDir
-    dir="${WP_TASK_HOME:-$HOME/.local/state/wp-task}/leases/$safe"
-    compgen -G "$dir/*.json" >/dev/null || exit 0   # holds nothing: nothing to renew
-    stamp="$dir/.touched"
-    every="${WP_TOUCH_EVERY:-600}"
-    if [ -e "$stamp" ] && [ $(( $(date +%s) - $(stat -c %Y "$stamp") )) -lt "$every" ]; then exit 0; fi
-    : >"$stamp"
-    run_detached node "$CLI" touch --all --agent "$who" --quiet
-    ;;
-esac
+[ -t 0 ] || timeout 0.05 cat >/dev/null 2>&1 || true
+timeout 1 node "$DIR/wp-agent" hook "$@" || echo 'wp-task-hook: Watchpost lifecycle failed or timed out; coordination is unverified. Report this; inspect the failure before requesting offline admission.' >&2
 exit 0

@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+'use strict';
+// Explicit managed entrypoint. Never shadows provider binaries or edits global configuration.
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { spawn, spawnSync } = require('node:child_process');
+const sync = require('../lib/task-sync');
+const { writeHeaders } = require('../lib/write-key');
+const PROVIDERS = ['claude', 'codex', 'opencode', 'aider', 'gemini'];
+const cfg = sync.config();
+cfg.requestTimeoutMs = Math.min(cfg.requestTimeoutMs, 3000);
+cfg.claimTimeoutMs = cfg.requestTimeoutMs;
+const warn = text => console.error(`wp-agent: ${text}`);
+const rules = path.resolve(process.env.WP_AGENT_RULES || path.join(__dirname, '../docs/agent-rules/claiming.md'));
+
+function instructions(argv) {
+    const apply = argv.includes('--apply');
+    if (!apply && !argv.includes('--dry-run')) { warn('instructions needs --dry-run or --apply'); return 2; }
+    const home = require('node:os').homedir();
+    const git = spawnSync('git', ['-C', __dirname, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+    if (git.status !== 0) throw Error('Cannot locate released canonical rule');
+    const commonDir = git.stdout.trim();
+    const bare = spawnSync('git', ['--git-dir', commonDir, 'rev-parse', '--is-bare-repository'], { encoding: 'utf8' });
+    if (bare.status !== 0) throw Error('Cannot identify canonical repository');
+    const bareRepository = bare.stdout.trim() === 'true';
+    const canonicalRules = process.env.WP_AGENT_RULES ? rules : path.join(bareRepository ? path.resolve(__dirname, '..') : path.dirname(commonDir), 'docs/agent-rules/claiming.md');
+    if (bareRepository && !process.env.WP_AGENT_RULES) warn('Bare repository has no main checkout; instruction pointer uses this checkout. Set WP_AGENT_RULES to a durable released rule before installing from a temporary checkout.');
+    fs.accessSync(canonicalRules, fs.constants.R_OK);
+    const targets = ['.codex/AGENTS.md', '.claude/CLAUDE.md', '.config/opencode/AGENTS.md', '.gemini/GEMINI.md'];
+    const planned = [];
+    const block = `<!-- watchpost-provider-rule:start -->\n## Watchpost participation — 18 December 2026\nRead and follow the canonical [Watchpost agent rule](${canonicalRules}) before project task work.\nStart with \`wp-task context --project "$PWD"\`. This applies to this provider too; report any inability to coordinate and follow the documented offline workflow.\n<!-- watchpost-provider-rule:end -->\n`;
+    for (const relative of targets) {
+        const file = path.join(home, relative);
+        let component = home;
+        for (const segment of relative.split('/')) {
+            component = path.join(component, segment);
+            let stat; try { stat = fs.lstatSync(component); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+            if (stat?.isSymbolicLink()) throw Error(`Instruction path is a symlink: ${component}`);
+        }
+        const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+        const marker = /<!-- watchpost-provider-rule:start -->[\s\S]*?<!-- watchpost-provider-rule:end -->\n?/;
+        const after = marker.test(before) ? before.replace(marker, () => block) : `${before}${before.endsWith('\n') || !before ? '' : '\n'}\n${block}`;
+        console.log(`${apply ? 'apply' : 'dry-run'}: ${file}${before === after ? ' (current)' : ''}`);
+        planned.push({ file, before, after });
+    }
+    for (const { file, before, after } of planned) {
+        if (apply && before !== after) {
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            const mode = fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : 0o600;
+            if (fs.existsSync(file) && !fs.existsSync(`${file}.before-watchpost-pointer`)) fs.copyFileSync(file, `${file}.before-watchpost-pointer`, fs.constants.COPYFILE_EXCL);
+            const temporary = `${file}.watchpost-${process.pid}`;
+            try { fs.writeFileSync(temporary, after, { flag: 'wx', mode }); fs.renameSync(temporary, file); }
+            finally { try { fs.unlinkSync(temporary); } catch { /* renamed */ } }
+        }
+    }
+    console.log('Aider: no global instruction config changed; managed launcher supplies the canonical rule with --read. Unmanaged sessions remain unverified.');
+    return 0;
+}
+
+function executable(name) {
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+        const file = path.join(dir, name);
+        try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch { /* next */ }
+    }
+    return null;
+}
+
+function guard(project) {
+    try {
+        const top = spawnSync('git', ['-C', project, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 3000 });
+        const root = fs.realpathSync(top.status === 0 ? top.stdout.trim() : project);
+        const pending = require('../lib/task-offline').activeForProject(cfg, project);
+        if (!pending.some(j => !j.worktree || path.resolve(j.worktree) === root)) return 0;
+        warn('publication refused: this worktree has uncoordinated or conflicting offline work. Recover coordination before pushing.');
+    } catch {
+        warn('publication refused: offline coordination records cannot be checked. Repair them before pushing.');
+    }
+    return 1;
+}
+
+async function touch() {
+    const agent = sync.agentIdentity();
+    if (!agent || !sync.myLeases(cfg, agent).length) return;
+    const dir = path.join(cfg.home, 'leases', agent.replace(/[^A-Za-z0-9._:-]/g, '_').replace(/:/g, '__'));
+    const stamp = path.join(dir, '.touched');
+    const interval = Math.max(1, Number(process.env.WP_TOUCH_EVERY) || 600) * 1000;
+    try { if (Date.now() - fs.statSync(stamp).mtimeMs < interval) return; } catch { /* first renewal */ }
+    const result = await sync.touchAll({ ...cfg, deadlineAt: Date.now() + 700 }, agent);
+    if (result.leases.every(l => l.code === 0)) fs.writeFileSync(stamp, '');
+    else warn('Watchpost renewal failed or unavailable; ownership is unverified. Report this and use read-only diagnosis; mutable offline work requires the documented offline begin admission.');
+}
+
+async function hook(action, project = process.cwd()) {
+    try {
+        if (action === 'touch') return await touch();
+        if (action === 'commit') {
+            if (guard(project)) { warn('automatic task status update skipped; saved offline work needs reconciliation.'); return; }
+            const commit = spawnSync('git', ['-C', project, 'log', '-1', '--format=%B'], { encoding: 'utf8', timeout: 3000 });
+            let queued = 0;
+            for (const line of (commit.stdout || '').split('\n')) {
+                const m = /^Task:\s*([a-z0-9][a-z0-9._-]+)\s+(todo|in-progress|review|paused|blocked|done)\s*$/.exec(line);
+                if (!m) continue;
+                sync.enqueue(cfg, { kind: 'status', project, key: m[1], to: m[2], agent: sync.agentIdentity() || undefined });
+                queued++;
+            }
+            if (queued) {
+                warn('Watchpost task status queued, not yet confirmed. If coordination is unavailable, report it; queued status is not ownership.');
+                // Persist before detaching: a commit hook must not wait on a network or lose the update.
+                const worker = spawn('timeout', ['20', process.execPath, __filename, 'hook', 'flush', project], { detached: true, stdio: 'ignore', env: process.env });
+                worker.on('error', () => { /* durable queue remains for the next flush */ });
+                worker.unref();
+            }
+        } else if (action === 'flush') {
+            if (guard(project)) { warn('automatic queue flush skipped while worktree coordination is unresolved.'); return; }
+            const result = await sync.flush(cfg, { deadlineMs: 15000 });
+            if (result?.error) warn('Watchpost flush unavailable; queued changes remain unconfirmed.');
+        }
+    } catch {
+        warn('Watchpost lifecycle unavailable; coordination is unverified. Report this; inspect the failure before requesting offline admission.');
+    }
+}
+
+async function heartbeat(project, agent) {
+    if (!cfg.baseUrl) return { ok: false, kind: 'transport_unavailable' };
+    try {
+        const r = await fetch(`${cfg.baseUrl}/api/sessions/heartbeat`, { method: 'POST',
+            headers: { 'content-type': 'application/json', ...writeHeaders() },
+            body: JSON.stringify({ sid: agent, agent, cwd: project }), signal: AbortSignal.timeout(cfg.requestTimeoutMs) });
+        return { ok: r.ok, kind: r.ok ? 'ok' : 'refused', status: r.status };
+    } catch { return { ok: false, kind: 'transport_unavailable' }; }
+}
+
+async function main() {
+    const [command, ...argv] = process.argv.slice(2);
+    if (command === 'instructions') return instructions(argv);
+    if (command === 'guard') return guard(path.resolve(argv[0] || process.cwd()));
+    if (command === 'hook') { await hook(argv[0], argv[1]); return 0; }
+    if (command === 'coverage') {
+        const providers = PROVIDERS.map(provider => ({ provider, executable: executable(provider),
+            managed: 'wp-agent entrypoint available', unmanaged: 'unverified',
+            launch: `wp-agent ${provider} --project <repo> -- <provider arguments>` }));
+        if (argv.includes('--json')) console.log(JSON.stringify({ providers, global_config_changed: false }));
+        else for (const p of providers) console.log(`${p.provider}: ${p.executable ? 'installed' : 'not on PATH'}; managed launch: ${p.launch}; unmanaged sessions: unverified`);
+        return 0;
+    }
+    if (!PROVIDERS.includes(command)) { warn('usage: wp-agent <claude|codex|opencode|aider|gemini> --project <repo> [--dry-run] -- <provider arguments>; coverage [--json]'); return 2; }
+    const separator = argv.indexOf('--');
+    const options = separator < 0 ? argv : argv.slice(0, separator);
+    const providerArgs = [...(command === 'aider' ? ['--read', rules] : []), ...(separator < 0 ? [] : argv.slice(separator + 1))];
+    let project = process.cwd(), dry = false;
+    for (let i = 0; i < options.length; i++) {
+        if (options[i] === '--project' && options[i + 1]) project = path.resolve(options[++i]);
+        else if (options[i] === '--dry-run') dry = true;
+        else { warn('unknown launcher option; provider arguments belong after --'); return 2; }
+    }
+    if (dry) { console.log(JSON.stringify({ command, args: providerArgs, project, global_config_changed: false, unmanaged: 'unverified' })); return 0; }
+    const binary = executable(command);
+    if (!binary) { warn(`${command} is not installed on PATH; nothing launched`); return 2; }
+    if (!fs.statSync(project).isDirectory()) { warn('project must be a directory'); return 2; }
+    const agent = `${command}:${randomUUID()}`; // A child never inherits its parent's ownership identity.
+    process.env.WP_AGENT_ID = agent;
+    const registered = await heartbeat(project, agent);
+    const context = await sync.contextOp(cfg, { project, agent });
+    if (context.failure?.kind === 'transport_unavailable') warn('Watchpost unavailable; this session is uncoordinated and ownership unverified. Report this. Read-only diagnosis may continue; before edits, run the documented offline begin admission in an isolated worktree.');
+    else if (!registered.ok || context.code !== 0) warn('Watchpost registration/context was refused or unconfirmed. Read-only diagnosis may continue; this is not offline admission and grants no task ownership.');
+    else console.error(`wp-agent: registered ${agent}; ${context.json.tasks.length} task(s), ${context.json.candidates.length} continuation candidate(s). Read wp-task context and claim before coordinated task work.`);
+    const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+        !/^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|REMOTE)|CLAUDE_SESSION_ID|CODEX_(SESSION_ID|THREAD_ID|CONVERSATION_ID|COMPANION_SESSION_ID)|WP_AGENT_ID)$/.test(key)));
+    const child = spawn(binary, providerArgs, { cwd: project, env: { ...childEnv, WP_AGENT_ID: agent }, stdio: 'inherit' });
+    let working = false;
+    const interval = setInterval(async () => {
+        if (working) return;
+        working = true;
+        try { if (!(await heartbeat(project, agent)).ok) warn('Watchpost session registration is unconfirmed; report the failure.'); await hook('touch', project); }
+        finally { working = false; }
+    }, 600000);
+    const onInt = () => child.kill('SIGINT'), onTerm = () => child.kill('SIGTERM');
+    process.on('SIGINT', onInt); process.on('SIGTERM', onTerm);
+    return await new Promise(resolve => {
+        const finish = code => { clearInterval(interval); process.off('SIGINT', onInt); process.off('SIGTERM', onTerm); resolve(code); };
+        child.on('error', () => { warn('provider could not start'); finish(2); });
+        child.on('exit', (code, signal) => finish(code ?? (signal === 'SIGINT' ? 130 : 143)));
+    });
+}
+
+main().then(code => { process.exitCode = code; }).catch(() => { warn('adapter failed; coordination is unverified'); process.exitCode = 2; });
