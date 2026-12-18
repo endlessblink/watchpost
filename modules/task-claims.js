@@ -74,7 +74,7 @@ function send(res, r) {
     return res.status(HTTP[r.code] || 500).json(body);
 }
 
-function mountClaimRoutes(app, { rootFor, who, env } = {}) {
+function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
     const root = (req, res) => {
         let r = null;
         try { r = rootFor(req); } catch { r = null; }
@@ -82,18 +82,18 @@ function mountClaimRoutes(app, { rootFor, who, env } = {}) {
         return r;
     };
     const agentOf = req => String((req.body && req.body.agent) || '').trim();
-    const E = () => env || process.env;
+    const E = root => envForRoot ? envForRoot(root) : env || process.env;
 
     app.post('/api/task/next', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
         const b = req.body || {};
         send(res, await planDb(r0, ['next', `--by=${agentOf(req)}`, ...opt('--display', b.display), ...opt('--lane', b.lane),
-            ...opt('--priority', b.priority), ...opt('--why', b.why)], E()));
+            ...opt('--priority', b.priority), ...opt('--why', b.why)], E(r0)));
     });
 
     app.get('/api/task/holders', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
-        send(res, await planDb(r0, ['holders', '--json'], E()));
+        send(res, await planDb(r0, ['holders', '--json'], E(r0)));
     });
 
     app.post('/api/task/:id/claim', async (req, res) => {
@@ -102,14 +102,14 @@ function mountClaimRoutes(app, { rootFor, who, env } = {}) {
         // --force takes a live hold: only Noam (his key, phone or page) may ask for it.
         const force = b.force && ['noam', 'page'].includes(who ? who(req) : null);
         send(res, await planDb(r0, ['claim', req.params.id, `--by=${agentOf(req)}`, ...opt('--display', b.display),
-            ...opt('--why', b.why), ...(force ? ['--force'] : [])], E()));
+            ...opt('--why', b.why), ...(force ? ['--force'] : [])], E(r0)));
     });
 
     app.get('/api/task/:id/lease', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
-        const r = await planDb(r0, ['show', req.params.id, '--events', '3'], E());
+        const r = await planDb(r0, ['show', req.params.id, '--events', '3'], E(r0));
         if (r.code !== 0 || !r.json) return send(res, r);
-        res.json({ id: req.params.id, status: r.json.task && r.json.task.status, lease: r.json.lease, last_note: r.json.last_note });
+        res.json({ id: r.json.task?.id || req.params.id, status: r.json.task && r.json.task.status, lease: r.json.lease, last_note: r.json.last_note });
     });
 
     app.post('/api/task/:id/lease', async (req, res) => {
@@ -122,13 +122,13 @@ function mountClaimRoutes(app, { rootFor, who, env } = {}) {
         if (action === 'release') args.push(...opt('--to', b.to));
         if (action === 'handoff') args.push(...opt('--to', b.to), ...opt('--reason', b.reason));
         if (action !== 'touch' && !b.note) args.push('--note=(no note)');
-        send(res, await planDb(r0, args, E()));
+        send(res, await planDb(r0, args, E(r0)));
     });
 }
 
 // Every lease of a project, for the board: { [taskId]: { holder, tool, state, seconds_left, seen_ago_seconds, generation,
 // wanted_reason, reserved_for } }. Read-only; a project without the leases table has none.
-function readLeases(root, now = Date.now() / 1000) {
+function readLeases(root, now = Date.now() / 1000, { canonicalPath } = {}) {
     const fs = require('fs');
     const file = path.join(root, '.watchpost', 'db.sqlite');
     if (!root || !fs.existsSync(file)) return {};
@@ -137,8 +137,19 @@ function readLeases(root, now = Date.now() / 1000) {
         const Database = require('better-sqlite3');
         db = new Database(file, { readonly: true, fileMustExist: true });
         if (!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'leases'").get()) return {};
+        let canonical;
+        if (canonicalPath) {
+            canonical = new Map(require('./termfleet-canonical-plan').readTermFleetPlan(canonicalPath, { ownership: true }).tasks.map(t => [t.sourceId, t]));
+            if (!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'canonical_lease_scopes'").get()) return {};
+        }
         const out = {};
         for (const l of db.prepare('select * from leases where holder is not null or wanted_reason is not null').all()) {
+            if (canonical) {
+                const task = canonical.get(l.task_id);
+                const scope = db.prepare('select scope_sha256, scope_revision from canonical_lease_scopes where task_id = ?').get(l.task_id);
+                if (!task || ['done', 'superseded'].includes(task.status) || !scope ||
+                    scope.scope_sha256 !== task.scope_sha256 || scope.scope_revision !== task.scope_revision) continue;
+            }
             out[l.task_id] = l.holder ? {
                 holder: l.holder, display: l.display || '', tool: String(l.holder).split(':')[0], generation: l.generation,
                 state: (l.expires_at || 0) > now ? 'live' : 'expired', seconds_left: Math.max(0, Math.round((l.expires_at || 0) - now)),
