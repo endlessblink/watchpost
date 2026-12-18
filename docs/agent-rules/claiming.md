@@ -46,6 +46,9 @@ work on this repo at once; these rules keep them from colliding.
 - While provisional, edit, check and commit only in that isolated worktree. Save checkpoints with
   `wp-task offline record --project <repo> --note "<done, remaining, checks>"`; inspect with `wp-task offline status --project <repo>`.
   A new session reads `wp-task offline list --project <repo>` to discover unfinished local work and its original owner.
+  To resume an abandoned journal, inspect its worktree and use `offline recover --from-agent <recorded owner>`
+  with your own current agent identity. This preserves the original attribution and requires a fresh real claim;
+  never impersonate the previous agent or reuse its ownership as proof.
   Do not change shared task status, push, create a PR, deploy or declare completion. Offline work is uncoordinated:
   duplicate effort cannot be ruled out while the central service is unreachable.
 - When service returns, run `wp-task offline recover --project <repo> --id <ID>`. Recovery reads fresh context

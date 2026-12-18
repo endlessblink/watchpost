@@ -79,6 +79,28 @@ describe('provisional offline work', () => {
         expect((await offline.recover(f.cfg, f, { contextOp: async () => ({ code: 0, json: { tasks: [reads++ ? changed : scope] } }), claimOp })).code).toBe(3);
         expect(claims).toBe(1); expect(offline.inspect(f.cfg, f).status).toBe('conflict');
     });
+    it('adopts an abandoned journal using the new agent identity without inheriting old ownership', async () => {
+        const f = fixture(); await offline.begin(f.cfg, { ...f, id: 'T-1' }, { contextOp: unavailable });
+        fs.writeFileSync(path.join(f.worktree, 'saved-work'), 'preserve');
+        const actor = 'claude:continuation', op = { ...f, agent: actor, fromAgent: f.agent };
+        const calls = [], contextOp = async (_cfg, request) => { calls.push(request); return { code: 0, project: 'fixture', json: { tasks: [{ id: 'T-1', blockers: [] }] } }; };
+        const refused = await offline.recover(f.cfg, op, { contextOp, claimOp: async (_cfg, request) => { calls.push(request); return { code: 3, error: 'held elsewhere' }; } });
+        expect(refused.code).toBe(3);
+        expect(offline.inspect(f.cfg, f)).toMatchObject({ agent: f.agent, status: 'conflict' });
+        expect(offline.inspect(f.cfg, op)).toBeNull();
+        expect(calls.every(request => request.agent === actor && !request.token)).toBe(true);
+        calls.length = 0;
+        const recovered = await offline.recover(f.cfg, op, { contextOp, claimOp: async (_cfg, request) => {
+            calls.push(request);
+            return request.kind === 'claim' ? { code: 0, project: 'fixture', json: { id: 'T-1', holder: actor, generation: 4, token: 'new-owner-receipt' } } : { code: 0, json: { ok: true } };
+        } });
+        expect(recovered.code).toBe(0);
+        expect(offline.inspect(f.cfg, f)).toMatchObject({ agent: f.agent, recoveredBy: actor, status: 'reconciled', ownership: { holder: actor, generation: 4 } });
+        expect(calls.every(request => request.agent === actor)).toBe(true);
+        expect(calls.find(request => request.kind === 'claim').token).toBeUndefined();
+        expect(calls.find(request => request.kind === 'touch').token).toBe('new-owner-receipt');
+        expect(fs.readFileSync(path.join(f.worktree, 'saved-work'), 'utf8')).toBe('preserve');
+    });
     it('retains provisional state until the real location and progress are confirmed centrally', async () => {
         const f = fixture(); await offline.begin(f.cfg, { ...f, id: 'T-1' }, { contextOp: unavailable });
         const calls = [], contextOp = async () => ({ code: 0, project: 'fixture', json: { tasks: [{ id: 'T-1', blockers: [] }] } });

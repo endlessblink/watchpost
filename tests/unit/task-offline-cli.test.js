@@ -43,12 +43,13 @@ it('continues across process restarts and reconciles saved progress with the act
     const refused = await cli(worktree, home, first.url, ['done', '--project', root, '--id', 'T-001']);
     expect(refused.code).toBe(3);
     const api = await startApi(root); servers.push(api);
-    const recovery = await cli(worktree, home, api.url, ['offline', 'recover', '--project', root, '--id', 'T-001', '--json']);
+    const recovery = await cli(worktree, home, api.url, ['offline', 'recover', '--project', root, '--id', 'T-001', '--agent', 'codex:successor', '--from-agent', 'codex:offline-cli', '--json']);
     expect(recovery.code, recovery.err || recovery.out).toBe(0);
     expect(recovery.json.json.status).toBe('reconciled');
     expect(recovery.json.json.ownership.generation).toBe(1);
     const restored = await cli(worktree, home, api.url, ['context', '--project', root, '--id', 'T-001', '--json']);
-    expect(restored.json.tasks[0].lease.holder).toBe('codex:offline-cli');
+    expect(restored.json.tasks[0].lease.holder).toBe('codex:successor');
+    expect(recovery.json.json.agent).toBe('codex:offline-cli');
     expect(restored.json.tasks[0].last_note).toContain('Prepared locally');
     expect(restored.json.tasks[0].progress.worktree).toBe(worktree);
     expect(fs.readFileSync(path.join(worktree, 'prepared.txt'), 'utf8')).toBe('local work remains');

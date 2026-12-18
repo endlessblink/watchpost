@@ -118,6 +118,42 @@ describe('provider-neutral managed entrypoint', () => {
         expect(fs.existsSync(path.join(home, '.aider.conf.yml'))).toBe(false);
     });
 
+    it('persists commit status before detached delivery and handles a slow registry', async () => {
+        const root = tmp(), home = path.join(root, 'state');
+        spawnSync('git', ['-C', root, 'init', '-q']);
+        const commit = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Work\n\nTask: slow-task done'], { encoding: 'utf8' });
+        expect(commit.status, commit.stderr).toBe(0);
+        const server = http.createServer((req, res) => setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ projects: [{ name: 'other', root: path.join(root, 'other') }] })); }, 750));
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const sync = require('../../lib/task-sync');
+            const cfg = sync.config({ WP_TASK_HOME: home, WATCHPOST_URL: `http://127.0.0.1:${server.address().port}` });
+            const start = Date.now();
+            const r = await f.run(HOOK, ['commit', root], { WP_TASK_HOME: home, WATCHPOST_URL: cfg.baseUrl, CODEX_THREAD_ID: '', CODEX_CONVERSATION_ID: '' });
+            expect(r.code, r.err).toBe(0);
+            expect(Date.now() - start).toBeLessThan(1500);
+            expect(sync.queueFiles(cfg), r.err).toHaveLength(1);
+            for (let i = 0; i < 50 && !sync.deadFiles(cfg).length; i++) await new Promise(resolve => setTimeout(resolve, 100));
+            expect(sync.deadFiles(cfg)).toHaveLength(1);
+            expect(sync.queueFiles(cfg)).toHaveLength(0);
+        } finally { await new Promise(resolve => server.close(resolve)); }
+    });
+
+    it('resolves instructions in a checkout attached to a bare repository', async () => {
+        const root = tmp(), source = path.join(root, 'source'), bare = path.join(root, 'mirror.git'), checkout = path.join(root, 'checkout');
+        fs.mkdirSync(source);
+        for (const dir of ['bin', 'lib', 'docs']) fs.cpSync(path.join(f.REPO, dir), path.join(source, dir), { recursive: true });
+        const git = (...args) => { const r = spawnSync('git', args, { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); };
+        git('-C', source, 'init', '-q');
+        git('-C', source, 'add', '.');
+        git('-C', source, '-c', 'user.name=test', '-c', 'user.email=test@test', 'commit', '-qm', 'fixture');
+        git('clone', '-q', '--bare', source, bare);
+        git('--git-dir', bare, 'worktree', 'add', '-q', '--detach', checkout);
+        const r = await f.run('node', [path.join(checkout, 'bin/wp-agent'), 'instructions', '--dry-run'], { HOME: path.join(root, 'home') });
+        expect(r.code, r.err).toBe(0);
+        expect(fs.existsSync(path.join(root, 'home'))).toBe(false);
+    });
+
     it('refuses symlink instruction destinations before changing other instructions', async () => {
         const home = tmp(), outside = tmp();
         fs.mkdirSync(path.join(home, '.claude'));

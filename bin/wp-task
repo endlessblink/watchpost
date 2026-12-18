@@ -71,7 +71,7 @@ async function main() {
 
     if (cmd === 'offline') {
         const action = args._[1];
-        const op = { project: projectPath(args.project), worktree: process.cwd(), agent: args.agent, id: args.id, note: args.note };
+        const op = { project: projectPath(args.project), worktree: process.cwd(), agent: args.agent, fromAgent: args['from-agent'], id: args.id, note: args.note };
         if (action === 'list') {
             console.log(JSON.stringify({ journals: offline.activeForProject(cfg, op.project) }, null, 2));
             return 0;

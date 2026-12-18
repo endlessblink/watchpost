@@ -20,7 +20,12 @@ function instructions(argv) {
     const home = require('node:os').homedir();
     const git = spawnSync('git', ['-C', __dirname, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
     if (git.status !== 0) throw Error('Cannot locate released canonical rule');
-    const canonicalRules = path.join(path.dirname(git.stdout.trim()), 'docs/agent-rules/claiming.md');
+    const commonDir = git.stdout.trim();
+    const bare = spawnSync('git', ['--git-dir', commonDir, 'rev-parse', '--is-bare-repository'], { encoding: 'utf8' });
+    if (bare.status !== 0) throw Error('Cannot identify canonical repository');
+    const bareRepository = bare.stdout.trim() === 'true';
+    const canonicalRules = process.env.WP_AGENT_RULES ? rules : path.join(bareRepository ? path.resolve(__dirname, '..') : path.dirname(commonDir), 'docs/agent-rules/claiming.md');
+    if (bareRepository && !process.env.WP_AGENT_RULES) warn('Bare repository has no main checkout; instruction pointer uses this checkout. Set WP_AGENT_RULES to a durable released rule before installing from a temporary checkout.');
     fs.accessSync(canonicalRules, fs.constants.R_OK);
     const targets = ['.codex/AGENTS.md', '.claude/CLAUDE.md', '.config/opencode/AGENTS.md', '.gemini/GEMINI.md'];
     const planned = [];
@@ -96,7 +101,7 @@ async function hook(action, project = process.cwd()) {
             for (const line of (commit.stdout || '').split('\n')) {
                 const m = /^Task:\s*([a-z0-9][a-z0-9._-]+)\s+(todo|in-progress|review|paused|blocked|done)\s*$/.exec(line);
                 if (!m) continue;
-                sync.enqueue(cfg, { kind: 'status', project, key: m[1], to: m[2], agent: sync.agentIdentity() });
+                sync.enqueue(cfg, { kind: 'status', project, key: m[1], to: m[2], agent: sync.agentIdentity() || undefined });
                 queued++;
             }
             if (queued) {
@@ -108,7 +113,7 @@ async function hook(action, project = process.cwd()) {
             }
         } else if (action === 'flush') {
             if (guard(project)) { warn('automatic queue flush skipped while worktree coordination is unresolved.'); return; }
-            const result = await sync.flush(cfg, { deadlineMs: 500 });
+            const result = await sync.flush(cfg, { deadlineMs: 15000 });
             if (result?.error) warn('Watchpost flush unavailable; queued changes remain unconfirmed.');
         }
     } catch {
