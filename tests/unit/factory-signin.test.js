@@ -47,7 +47,15 @@ describe('no paid credits, only CLI sign-in', () => {
         const from = { PATH: '/usr/bin', HOME: '/home/x', ANTHROPIC_API_KEY: 'sk-ant', OPENAI_API_KEY: 'sk-oa', ANTHROPIC_AUTH_TOKEN: 't',
             ANTHROPIC_BASE_URL: 'https://proxy', CLAUDE_CODE_USE_BEDROCK: '1', AWS_SECRET_ACCESS_KEY: 's', GEMINI_API_KEY: 'g', OPENROUTER_API_KEY: 'o' };
         const env = agentEnv({ ANTHROPIC_API_KEY: 'again' }, { from, allow: Object.keys(from) });
-        expect(Object.keys(env).sort()).toEqual(['HOME', 'PATH']);
+        expect(Object.keys(env).sort()).toEqual(['HOME', 'PATH', 'WP_AGENT_ID']);
+    });
+
+    it('gives each child its own Watchpost identity instead of inheriting a parent claim', () => {
+        const options = { from: { WP_AGENT_ID: 'codex:parent' }, allow: ['WP_AGENT_ID'] };
+        const first = agentEnv({}, options), second = agentEnv({}, options);
+        expect(first.WP_AGENT_ID).toMatch(/^factory:[a-f0-9-]{36}$/);
+        expect(second.WP_AGENT_ID).not.toBe(first.WP_AGENT_ID);
+        expect(agentEnv({ WP_AGENT_ID: 'codex:explicit-child' }, options).WP_AGENT_ID).toBe('codex:explicit-child');
     });
 
     it('Claude is allowed only on its claude.ai subscription sign-in', () => {
