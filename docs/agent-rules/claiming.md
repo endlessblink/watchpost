@@ -22,7 +22,7 @@ work on this repo at once; these rules keep them from colliding.
 - Renew while you work: `wp-task touch --project <repo> --id <ID>` at least every 10 minutes. A lease runs out after
   30 minutes; then another agent may take the task and your token stops working.
 - Save useful progress with `touch --note "<done, remaining, verification>" --branch <branch> --worktree <path>
-  --pr <URL> --next "<next action>`. These fields also work with release/handoff. Saved locations are historical
+   --pr <URL> --next "<next action>"`. These fields also work with release/handoff. Saved locations are historical
   evidence: inspect them and preserve existing work before continuing. Missing locations remain unknown.
 - The pull request body must hold the line `next`/`claim` printed: `Watchpost: <project>#<ID> gen <n>`. Without it,
   or after your lease passed to someone else, Assembly Line does not merge.
