@@ -144,7 +144,7 @@ async function main() {
         if (provider && !/^[a-z][a-z0-9-]{0,31}$/.test(provider)) invalid = true;
         if (!invalid) agent = agent || (provider ? `${provider}:${randomUUID()}` : sync.agentIdentity());
         if (provider && agent && !agent.startsWith(`${provider}:`)) invalid = true;
-        const result = await lifecycle.lifecycle(cfg, 'enroll', invalid ? undefined : project, agent);
+        const result = await lifecycle.lifecycle(cfg, 'enroll', invalid ? undefined : project, agent, { interactiveConnect: true });
         const response = { ...result.json, agent: agent || null, project, guidance: { skill: connectSkill, rules } };
         if (json) console.log(JSON.stringify(response));
         else {

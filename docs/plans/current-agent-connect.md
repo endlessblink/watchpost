@@ -17,3 +17,14 @@ identity, repeat connection, missing identity, unknown project, refusal and outa
 no provider launch and no task claim. Test installer pointer preservation and the
 canonical skill path. Run focused regressions, independent review, full checks and
 guarded PR before installation or real-agent acceptance.
+
+## Interactive context deadline correction
+
+The real TermFleet connection probe registered presence but timed out waiting for
+context: standalone verified context took 797–861 ms, exceeding enrollment's
+shared 800 ms native allowance once registration was included. Give only explicit
+interactive connect a five-second total budget, with each request capped at three
+seconds. Native enroll/pulse retain their 800 ms allowance. Connection still needs
+valid context; a successful presence heartbeat or pulse is never a substitute.
+Regression: valid context delayed 1100 ms must connect, while hanging interactive
+and native requests both remain bounded by their respective deadlines.
