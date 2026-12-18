@@ -13,6 +13,7 @@ cfg.requestTimeoutMs = Math.min(cfg.requestTimeoutMs, 3000);
 cfg.claimTimeoutMs = cfg.requestTimeoutMs;
 const warn = text => console.error(`wp-agent: ${text}`);
 const rules = path.resolve(process.env.WP_AGENT_RULES || path.join(__dirname, '../docs/agent-rules/claiming.md'));
+const connectSkill = path.resolve(__dirname, '../skills/watchpost-connect/SKILL.md');
 
 function instructions(argv) {
     const apply = argv.includes('--apply');
@@ -29,7 +30,10 @@ function instructions(argv) {
     fs.accessSync(canonicalRules, fs.constants.R_OK);
     const targets = ['.codex/AGENTS.md', '.claude/CLAUDE.md', '.config/opencode/AGENTS.md', '.gemini/GEMINI.md'];
     const planned = [];
-    const block = `<!-- watchpost-provider-rule:start -->\n## Watchpost participation — 18 December 2026\nRead and follow the canonical [Watchpost agent rule](${canonicalRules}) before project task work.\nStart with \`wp-task context --project "$PWD"\`. This applies to this provider too; report any inability to coordinate and follow the documented offline workflow.\n<!-- watchpost-provider-rule:end -->\n`;
+    const canonicalSkill = path.resolve(path.dirname(canonicalRules), '../../skills/watchpost-connect/SKILL.md');
+    if (!fs.statSync(canonicalSkill).isFile()) throw Error('Canonical onboarding must be a readable file');
+    fs.accessSync(canonicalSkill, fs.constants.R_OK);
+    const block = `<!-- watchpost-provider-rule:start -->\n## Watchpost participation — 18 December 2026\nRead and follow the canonical [Watchpost agent rule](${canonicalRules}) before project task work.\nWhen asked "connect to Watchpost", "התחבר ל-Watchpost", "תתחבר ל-Watchpost", or "תתחבר לוואטצ׳פוסט", read and follow [Connecting the current agent](${canonicalSkill}). Connect this existing session; do not launch another model or claim an unrelated task.\nOtherwise start with \`wp-task context --project "$PWD"\`. Report any inability to coordinate and follow the documented offline workflow.\n<!-- watchpost-provider-rule:end -->\n`;
     for (const relative of targets) {
         const file = path.join(home, relative);
         let component = home;
@@ -54,6 +58,7 @@ function instructions(argv) {
             finally { try { fs.unlinkSync(temporary); } catch { /* renamed */ } }
         }
     }
+    console.log('Coverage: default instruction locations only. Custom CODEX_HOME/CLAUDE_CONFIG_DIR, Codex AGENTS.override.md and already-open sessions may need separate discovery verification.');
     console.log('Aider: no global instruction config changed; managed launcher supplies the canonical rule with --read. Unmanaged sessions remain unverified.');
     return 0;
 }
@@ -127,6 +132,34 @@ async function heartbeat(project, agent) {
 
 async function main() {
     const [command, ...argv] = process.argv.slice(2);
+    if (command === 'connect') {
+        let project = process.cwd(), agent, provider, json = false, invalid = false;
+        for (let i = 0; i < argv.length; i++) {
+            if (argv[i] === '--project' && argv[i + 1] && !argv[i + 1].startsWith('--')) project = path.resolve(argv[++i]);
+            else if (argv[i] === '--agent' && argv[i + 1] && !argv[i + 1].startsWith('--')) agent = argv[++i];
+            else if (argv[i] === '--provider' && argv[i + 1] && !argv[i + 1].startsWith('--')) provider = argv[++i];
+            else if (argv[i] === '--json') json = true;
+            else invalid = true;
+        }
+        if (provider && !/^[a-z][a-z0-9-]{0,31}$/.test(provider)) invalid = true;
+        if (!invalid) agent = agent || (provider ? `${provider}:${randomUUID()}` : sync.agentIdentity());
+        if (provider && agent && !agent.startsWith(`${provider}:`)) invalid = true;
+        const result = await lifecycle.lifecycle(cfg, 'enroll', invalid ? undefined : project, agent);
+        const response = { ...result.json, agent: agent || null, project, guidance: { skill: connectSkill, rules } };
+        if (json) console.log(JSON.stringify(response));
+        else {
+            console.log(result.code === 0 ? `Connected this session as ${agent}. Presence and task context verified; no task claimed.`
+                : `Connection unconfirmed: ${response.error}`);
+            if (agent) console.log(`Keep this identity for later calls: --agent ${agent}`);
+            console.log(`Onboarding: ${connectSkill}`);
+            console.log(`Task rules: ${rules}`);
+        }
+        return result.code;
+    }
+    if (command === '--help' || command === 'help') {
+        console.log(`Connect this existing session: wp-agent connect [--project <repo>] [--agent <provider>:<runid> | --provider <actual-provider>] [--json]\nCanonical onboarding: ${connectSkill}\nHost lifecycle: wp-agent enroll|pulse|exit --project <repo> --agent <provider>:<runid> --json\nLaunch a separate session: wp-agent <provider> --project <repo> -- <provider arguments>`);
+        return 0;
+    }
     if (['enroll', 'pulse', 'exit'].includes(command)) {
         let project, agent, invalid = false;
         for (let i = 0; i < argv.length; i++) {
@@ -149,7 +182,7 @@ async function main() {
         else for (const p of providers) console.log(`${p.provider}: ${p.executable ? 'installed' : 'not on PATH'}; managed launch: ${p.launch}; unmanaged sessions: unverified`);
         return 0;
     }
-    if (!PROVIDERS.includes(command)) { warn('usage: wp-agent <claude|codex|opencode|aider|gemini> --project <repo> [--dry-run] -- <provider arguments>; coverage [--json]'); return 2; }
+    if (!PROVIDERS.includes(command)) { warn('usage: wp-agent connect [--project <repo>] [--agent <provider>:<runid> | --provider <actual-provider>] [--json]; wp-agent --help'); return 2; }
     const separator = argv.indexOf('--');
     const options = separator < 0 ? argv : argv.slice(0, separator);
     const providerArgs = [...(command === 'aider' ? ['--read', rules] : []), ...(separator < 0 ? [] : argv.slice(separator + 1))];

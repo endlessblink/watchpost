@@ -11,6 +11,14 @@ const SETUP = path.join(f.REPO, 'bin/wp-agent-setup');
 const HOOK = path.join(f.REPO, 'bin/wp-task-hook');
 const roots = [];
 const tmp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-provider-')); roots.push(dir); return dir; };
+function ruleBundle() {
+    const root = tmp();
+    for (const relative of ['docs/agent-rules/claiming.md', 'skills/watchpost-connect/SKILL.md']) {
+        const file = path.join(root, relative); fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.copyFileSync(path.join(f.REPO, relative), file);
+    }
+    return path.join(root, 'docs/agent-rules/claiming.md');
+}
 async function unavailableUrl() {
     const server = net.createServer();
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -99,10 +107,21 @@ describe('provider-neutral managed entrypoint', () => {
         expect(fs.existsSync(path.join(root, '.git/hooks/pre-push'))).toBe(false);
     });
 
+    it('refuses missing canonical onboarding before changing any global instructions', async () => {
+        const home = tmp(), bundle = tmp(), rule = path.join(bundle, 'docs/agent-rules/claiming.md');
+        fs.mkdirSync(path.dirname(rule), { recursive: true }); fs.writeFileSync(rule, '# Canonical rules\n');
+        fs.mkdirSync(path.join(home, '.codex')); const file = path.join(home, '.codex/AGENTS.md');
+        fs.writeFileSync(file, 'Keep this intact\n');
+        const r = await f.run('bash', [SETUP, 'install-global', '--apply'], { HOME: home, WP_AGENT_RULES: rule });
+        expect(r.code).not.toBe(0);
+        expect(fs.readFileSync(file, 'utf8')).toBe('Keep this intact\n');
+        expect(fs.existsSync(path.join(home, '.claude'))).toBe(false);
+    });
+
     it('installs global instruction pointers idempotently while preserving surrounding text', async () => {
         const home = tmp(); fs.mkdirSync(path.join(home, '.codex'));
         const file = path.join(home, '.codex/AGENTS.md'); fs.writeFileSync(file, '# Existing rules\nKeep me.\n');
-        const env = { HOME: home };
+        const env = { HOME: home, WP_AGENT_RULES: ruleBundle() };
         const dry = await f.run('bash', [SETUP, 'install-global', '--dry-run'], env);
         expect(dry.code, dry.err).toBe(0);
         expect(fs.readFileSync(file, 'utf8')).toBe('# Existing rules\nKeep me.\n');
@@ -112,6 +131,10 @@ describe('provider-neutral managed entrypoint', () => {
         expect(result).toContain('# Existing rules\nKeep me.\n');
         expect(result.split('watchpost-provider-rule:start')).toHaveLength(2);
         expect(result).toContain('wp-task context');
+        expect(result).toContain('connect to Watchpost');
+        expect(result).toContain('תתחבר ל-Watchpost');
+        expect(result).toContain('/skills/watchpost-connect/SKILL.md');
+        expect(result).toContain('Connect this existing session');
         expect(result).not.toContain('.worktrees/');
         expect(fs.readFileSync(`${file}.before-watchpost-pointer`, 'utf8')).toBe('# Existing rules\nKeep me.\n');
         expect(fs.readFileSync(path.join(home, '.gemini/GEMINI.md'), 'utf8')).toContain('docs/agent-rules/claiming.md');
@@ -142,7 +165,7 @@ describe('provider-neutral managed entrypoint', () => {
     it('resolves instructions in a checkout attached to a bare repository', async () => {
         const root = tmp(), source = path.join(root, 'source'), bare = path.join(root, 'mirror.git'), checkout = path.join(root, 'checkout');
         fs.mkdirSync(source);
-        for (const dir of ['bin', 'lib', 'docs']) fs.cpSync(path.join(f.REPO, dir), path.join(source, dir), { recursive: true });
+        for (const dir of ['bin', 'lib', 'docs', 'skills']) fs.cpSync(path.join(f.REPO, dir), path.join(source, dir), { recursive: true });
         const git = (...args) => { const r = spawnSync('git', args, { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); };
         git('-C', source, 'init', '-q');
         git('-C', source, 'add', '.');
@@ -159,7 +182,7 @@ describe('provider-neutral managed entrypoint', () => {
         fs.mkdirSync(path.join(home, '.claude'));
         fs.writeFileSync(path.join(outside, 'rules.md'), 'Leave this alone');
         fs.symlinkSync(path.join(outside, 'rules.md'), path.join(home, '.claude/CLAUDE.md'));
-        const r = await f.run('bash', [SETUP, 'install-global', '--apply'], { HOME: home });
+        const r = await f.run('bash', [SETUP, 'install-global', '--apply'], { HOME: home, WP_AGENT_RULES: ruleBundle() });
         expect(r.code).not.toBe(0);
         expect(fs.readFileSync(path.join(outside, 'rules.md'), 'utf8')).toBe('Leave this alone');
         expect(fs.existsSync(path.join(home, '.codex'))).toBe(false);
