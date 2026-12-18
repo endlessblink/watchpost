@@ -6,7 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const sync = require('../lib/task-sync');
-const { writeHeaders } = require('../lib/write-key');
+const lifecycle = require('../lib/agent-lifecycle');
 const PROVIDERS = ['claude', 'codex', 'opencode', 'aider', 'gemini'];
 const cfg = sync.config();
 cfg.requestTimeoutMs = Math.min(cfg.requestTimeoutMs, 3000);
@@ -122,17 +122,22 @@ async function hook(action, project = process.cwd()) {
 }
 
 async function heartbeat(project, agent) {
-    if (!cfg.baseUrl) return { ok: false, kind: 'transport_unavailable' };
-    try {
-        const r = await fetch(`${cfg.baseUrl}/api/sessions/heartbeat`, { method: 'POST',
-            headers: { 'content-type': 'application/json', ...writeHeaders() },
-            body: JSON.stringify({ sid: agent, agent, cwd: project }), signal: AbortSignal.timeout(cfg.requestTimeoutMs) });
-        return { ok: r.ok, kind: r.ok ? 'ok' : 'refused', status: r.status };
-    } catch { return { ok: false, kind: 'transport_unavailable' }; }
+    return lifecycle.heartbeat(cfg, project, agent);
 }
 
 async function main() {
     const [command, ...argv] = process.argv.slice(2);
+    if (['enroll', 'pulse', 'exit'].includes(command)) {
+        let project, agent, invalid = false;
+        for (let i = 0; i < argv.length; i++) {
+            if (argv[i] === '--project') project = argv[++i];
+            else if (argv[i] === '--agent') agent = argv[++i];
+            else if (argv[i] !== '--json') invalid = true;
+        }
+        const result = await lifecycle.lifecycle(cfg, command, invalid ? undefined : project, agent);
+        console.log(JSON.stringify(result.json));
+        return result.code;
+    }
     if (command === 'instructions') return instructions(argv);
     if (command === 'guard') return guard(path.resolve(argv[0] || process.cwd()));
     if (command === 'hook') { await hook(argv[0], argv[1]); return 0; }
