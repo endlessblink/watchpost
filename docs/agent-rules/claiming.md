@@ -33,6 +33,8 @@ work on this repo at once; these rules keep them from colliding.
 
 ### All agent types and outages (Noam 18.12.2026)
 
+- When asked to connect an existing agent, follow [the canonical onboarding skill](../../skills/watchpost-connect/SKILL.md).
+  `wp-agent connect` enrolls this session and reads context; it does not launch a model or claim work.
 - Participation is mandatory for every provider, including nested and factory agents. Use the managed entrypoint
   `wp-agent <provider> --project <repo> -- <provider arguments>` where available. A directly launched agent must
   follow this same protocol; installed instructions alone do not prove its hooks are running.
