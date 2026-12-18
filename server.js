@@ -10,6 +10,7 @@ const tfTaskRoot='/media/endlessblink/data/my-projects/ai-development/devops/ter
 const tfTaskPlan=path.join(tfTaskRoot,'MASTER_PLAN.md');
 const planDbWrite = require('./modules/plan-db-write');
 const taskClaims = require('./modules/task-claims');
+const {createCanonicalTaskWriteGuard}=require('./modules/canonical-task-write-guard');
 const tfTaskDb=path.join(require('os').homedir(),'.local/share/termfleet/plan-tasks.db');
 const {createRuntimeRead}=require('./modules/task-runtime-registry.cjs');
 const readTermFleetTaskRuntime=createRuntimeRead(path.join(require('os').homedir(),'.local/state/watchpost-termfleet-runtime/active-runs.json'));
@@ -561,11 +562,11 @@ function projectForRequest(req) {
 }
 
 // Legacy quick edits cannot bypass the managed plan's revision/evidence gates.
+app.use(['/api/tasks', '/api/task', '/api/beads'], createCanonicalTaskWriteGuard({
+    projectForRequest, hasTermFleetPlan, resolvePlanForRequest, isTermFleetPlanPath,
+}));
 app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
-    const selected=projectForRequest(req);
-    const explicitlyTermFleet=req.query?.project==='termfleet'||req.body?.project==='termfleet';
-    if(!['GET','HEAD'].includes(req.method)&&(explicitlyTermFleet||hasTermFleetPlan(selected)||isTermFleetPlanPath(resolvePlanForRequest(req))))
-        return res.status(409).json({error:'Use the canonical TermFleet plan editor; this view does not write through the legacy task cache.',code:'CANONICAL_PLAN_WRITE_REQUIRED'});
+    if (hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(resolvePlanForRequest(req))) return next();
     if (req.method === 'GET' || !projectForRequest(req)?.planDoor) return next();
     return res.status(409).json({ error: gateMessage, code: 'PLAN_EVIDENCE_REQUIRED' });
 });
@@ -967,7 +968,12 @@ function claimRootFor(req) {
     const plan = resolvePlanForRequest(req);
     return plan && fs.existsSync(plan) ? getProjectRoot(plan) : null;
 }
-taskClaims.mountClaimRoutes(app, { rootFor: claimRootFor, who: writeGuard.who });
+taskClaims.mountClaimRoutes(app, {
+    rootFor: claimRootFor, who: writeGuard.who,
+    envForRoot: root => root === tfTaskRoot ? {
+        ...process.env, PLAN_DB_CANONICAL_ROOT: tfTaskRoot, PLAN_DB_CANONICAL_DB: tfTaskDb,
+    } : process.env,
+});
 
 // GET /api/task/by-key?key=&project= - find a task added with a stable key (database-mode projects)
 app.get('/api/task/by-key', (req, res) => {
@@ -3890,8 +3896,12 @@ app.get('/api/tasks/list', requireTaskEngine, async (req, res) => {
         const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath);
         if(canonical)res.set('Cache-Control','no-store');
         // Who holds each task, how long since its last sign of life, and its lease time left (Noam 15.12.2026).
-        const leases = taskClaims.readLeases(req.masterPlanPath ? getProjectRoot(req.masterPlanPath) : null);
-        for (const t of tasks) if (leases[t.id]) t.lease = leases[t.id];
+        const leases = taskClaims.readLeases(req.masterPlanPath ? getProjectRoot(req.masterPlanPath) : null,
+            Date.now() / 1000, canonical ? { canonicalPath: tfTaskDb } : {});
+        for (const t of tasks) {
+            const key = canonical ? t.sourceId : t.id;
+            if (leases[key]) t.lease = leases[key];
+        }
         const withRuntime=canonical ? await readTermFleetTaskRuntime(tasks,'termfleet') : tasks;
         res.json({tasks:await termFleetOwnerNoteVisibility(withRuntime,canonical)});
     } catch (err) {

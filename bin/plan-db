@@ -113,6 +113,7 @@ def resolve_root(cwd: str | None = None) -> Path:
 
 @contextmanager
 def open_db(root: Path):
+    canonical = canonical_binding(root)
     wp_dir = root / ".watchpost"
     wp_dir.mkdir(parents=True, exist_ok=True)
     lock_path = wp_dir / "db.lock"
@@ -123,9 +124,13 @@ def open_db(root: Path):
         conn.row_factory = sqlite3.Row
         conn.execute("pragma journal_mode=WAL")
         conn.execute("pragma busy_timeout=10000")
-        conn.executescript(SCHEMA)
+        if not canonical:
+            conn.executescript(SCHEMA)
         conn.executescript(LEASE_SCHEMA)
-        migrate_claims(conn)
+        if canonical:
+            conn.execute('CREATE TABLE IF NOT EXISTS canonical_lease_scopes (task_id TEXT PRIMARY KEY, scope_sha256 TEXT NOT NULL, scope_revision INTEGER NOT NULL)')
+        else:
+            migrate_claims(conn)
         try:
             yield conn
         finally:
@@ -134,6 +139,8 @@ def open_db(root: Path):
 
 
 def is_db_first(conn: sqlite3.Connection) -> bool:
+    if os.environ.get('PLAN_DB_CANONICAL_ROOT') and os.environ.get('PLAN_DB_CANONICAL_DB'):
+        return False
     row = conn.execute("select value from plan_meta where key = 'mode'").fetchone()
     return bool(row and row["value"] == "db_first")
 
@@ -365,6 +372,23 @@ def held_message(tid: str, l: dict) -> str:
 
 # ---------- the task list: the database, or the plan file (markdown mode) ----------
 
+def canonical_binding(root: Path) -> str | None:
+    """Only a server-owned pair enables canonical ownership; incomplete pairs never fall back."""
+    bound, database = os.environ.get('PLAN_DB_CANONICAL_ROOT'), os.environ.get('PLAN_DB_CANONICAL_DB')
+    if not bound and not database:
+        return None
+    if not bound or not database or Path(bound).resolve() != root.resolve():
+        raise ValueError('Canonical ownership binding does not match this project')
+    return database
+
+
+def canonical_snapshot(database: str) -> dict:
+    helper = Path(os.path.realpath(__file__)).parent / 'termfleet-plan-read'
+    out = subprocess.run(['node', str(helper), database], capture_output=True, text=True, timeout=15)
+    if out.returncode:
+        raise ValueError(out.stderr.strip()[:400] or 'Canonical plan unavailable')
+    return json.loads(out.stdout)
+
 DONE_STATES = ("done", "dropped")
 PRIO_BUCKET = {"high": 0, "p0": 0, "p1": 0, "critical": 0, "normal": 1, "medium": 1, "p2": 1, "low": 2, "p3": 2, "p4": 2}
 BUCKET_NAME = {0: "high", 1: "normal", 2: "low"}
@@ -392,8 +416,38 @@ class Tasks:
 
     def __init__(self, conn, root: Path):
         self.conn, self.root = conn, root
-        self.db_mode = is_db_first(conn)
+        self.canonical = canonical_binding(root)
+        self.db_mode = not self.canonical and is_db_first(conn)
         self._md = None
+        self._canonical = None
+
+    def _canonical_plan(self):
+        if self._canonical is None:
+            source = canonical_snapshot(self.canonical)
+            aliases = {}
+            tasks = {}
+            for t in source['tasks']:
+                tid = t['sourceId']
+                for alias in (tid, t['id']):
+                    if alias in aliases and aliases[alias] != tid:
+                        raise ValueError('Ambiguous canonical task alias')
+                    aliases[alias] = tid
+                tasks[tid] = {'id': tid, 'display_id': t['id'], 'title': t['title'], 'status': MD_STATUS.get(t['status'], t['status']),
+                              'prio': PRIO_BUCKET.get(str(t['priority']).lower(), 1), 'lane': t['lane'],
+                              'deps': t['deps'], 'updated': None, 'archived': t['status'] in ('done', 'superseded'),
+                              'scope_sha256': t['scope_sha256'], 'scope_revision': t['scope_revision']}
+            self._canonical = (tasks, aliases)
+        return self._canonical
+
+    def scope_matches(self, t):
+        if not self.canonical:
+            return True
+        scope = self.conn.execute('SELECT scope_sha256,scope_revision FROM canonical_lease_scopes WHERE task_id=?', (t['id'],)).fetchone()
+        return bool(scope and scope['scope_sha256'] == t['scope_sha256'] and scope['scope_revision'] == t['scope_revision'])
+
+    def bind_scope(self, t):
+        if self.canonical:
+            self.conn.execute('INSERT OR REPLACE INTO canonical_lease_scopes VALUES (?,?,?)', (t['id'], t['scope_sha256'], t['scope_revision']))
 
     def _cache_path(self) -> Path:
         return self.root / ".watchpost" / "plan-md-cache.json"
@@ -436,6 +490,9 @@ class Tasks:
         return self._md
 
     def get(self, tid: str) -> dict | None:
+        if self.canonical:
+            tasks, aliases = self._canonical_plan()
+            return tasks.get(aliases.get(tid))
         if not self.db_mode:
             return self._plan().get(tid)
         r = self.conn.execute("select * from tasks where id = ?", (tid,)).fetchone()
@@ -447,6 +504,8 @@ class Tasks:
                 "archived": r["archived_at"] is not None}
 
     def all(self) -> list[dict]:
+        if self.canonical:
+            return list(self._canonical_plan()[0].values())
         if not self.db_mode:
             return list(self._plan().values())
         return [self.get(r["id"]) for r in self.conn.execute("select id from tasks where archived_at is null")]
@@ -466,7 +525,7 @@ class Tasks:
 
     def write_plan_file(self, tid: str, status: str) -> str | None:
         """Markdown mode, after the lease is saved: the plan file shows the status. None = written; else why not."""
-        if self.db_mode:
+        if self.canonical or self.db_mode:
             return None
         row = self.conn.execute("select value from plan_meta where key = 'status_cmd'").fetchone()
         board = TO_PLAN_FILE.get(status, status)
@@ -775,13 +834,16 @@ def grant(conn, tasks: Tasks, t: dict, by: str, display: str, why: str, now: flo
         tasks.set_status_db(t["id"], "in_progress", ts)
         if took:
             how = ("forced: " + why) if forced and took["state"] == "live" else f"its lease ran out {round(now - (took['expires_at'] or now))}s ago"
-            log_event(conn, t["id"], "take", t["status"], "in_progress", by,
+            log_event(conn, t["id"], "take", t["status"], t['status'] if tasks.canonical else "in_progress", by,
                       f"took over from {took['holder']} (generation {took['generation']}, {how}); their last note: {took['note'] or note or '(none)'}", ts)
         lease = issue_lease(conn, t["id"], by, display, now, note="")
-        log_event(conn, t["id"], "claim", t["status"], "in_progress", by, f"{why} (generation {lease['generation']})", ts)
+        tasks.bind_scope(t)
+        log_event(conn, t["id"], "claim", t["status"], t["status"] if tasks.canonical else "in_progress", by, f"{why} (generation {lease['generation']})", ts)
     problem = tasks.write_plan_file(t["id"], "in_progress") if t["status"] != "in_progress" else None
-    out = {"ok": True, "id": t["id"], "title": t["title"], "status": "in_progress", "holder": by, **lease,
+    out = {"ok": True, "id": t["id"], "title": t["title"], "status": t["status"] if tasks.canonical else "in_progress", "holder": by, **lease,
            "branch": f"task/{t['id'].lower()}-g{lease['generation']}", "worktree": f".worktrees/{t['id']}-g{lease['generation']}"}
+    if tasks.canonical:
+        out['aliases'] = [t['id'], t['display_id']]
     if took:
         out["took_from"] = took["holder"]
     if note:
@@ -798,18 +860,22 @@ def do_claim(conn, tasks: Tasks, tid: str, by: str, display: str, why: str, forc
     t = tasks.get(tid)
     if not t:
         return 1, f"task not found: {tid}"
-    if t["status"] in DONE_STATES:
+    tid = t['id']
+    if t["status"] in DONE_STATES or t.get('archived'):
         return 2, f"refused: {tid} is {t['status']}; there is nothing to claim"
+    if tasks.canonical and tasks.dep_open(t):
+        return 2, f"refused: {tid} has an unfinished dependency"
     now, ts = now_s(), now_iso()
     l = lease_of(conn, tid, now)
     if l and l.get("holder"):
-        if same_agent(l["holder"], by):  # the same session claiming again: its lease, renewed (same token)
+        if same_agent(l["holder"], by) and tasks.scope_matches(t):  # same session, same scope
             secs = lease_seconds(conn)
             with conn:
                 conn.execute("update leases set seen_at = ?, expires_at = ? where task_id = ?", (now, now + secs, tid))
-            return 0, {"ok": True, "id": tid, "title": t["title"], "status": "in_progress", "holder": by, "token": l["token"],
-                       "generation": l["generation"], "expires_at": iso_of(now + secs), "lease_seconds": secs, "already_yours": True}
-        if l["state"] == "live" and not force:
+            return 0, {"ok": True, "id": tid, "title": t["title"], "status": t["status"] if tasks.canonical else "in_progress", "holder": by, "token": l["token"],
+                       "generation": l["generation"], "expires_at": iso_of(now + secs), "lease_seconds": secs, "already_yours": True,
+                       **({'aliases': [t['id'], t['display_id']]} if tasks.canonical else {})}
+        if l["state"] == "live" and not force and not same_agent(l['holder'], by):
             return EXIT_HELD, {"refused": "held", "id": tid, "holder": l["holder"], "seconds_left": l["seconds_left"],
                                "generation": l["generation"], "message": held_message(tid, l)}
     if l and not l.get("holder") and not reserved_match(l.get("reserved_for"), by) and not force \
@@ -851,6 +917,8 @@ def cmd_next(args, root: Path) -> int:
         prio = BUCKET_NAME.get(PRIO_BUCKET.get(prio, -1)) if prio else ""
         cands, start_clock = [], []
         for t in tasks.all():
+            if tasks.canonical and t['status'] != 'open':
+                continue  # Historical Working tasks may be owned through an older board.
             if t["archived"] or t["status"] not in ("open", "in_progress"):
                 continue
             if lane and str(t["lane"]).casefold() != lane:
@@ -904,15 +972,20 @@ def holder_write(args, root: Path, verb: str, fn) -> int:
         t = tasks.get(args.id)
         if not t:
             return refuse({}, f"task not found: {args.id}", 1)
+        args.id = t['id']
         now, ts = now_s(), now_iso()
         l = lease_of(conn, args.id, now)
         tp = token_problem(l, args.by, args.token)
+        if tasks.canonical and verb == 'touch' and (t.get('archived') or not tasks.scope_matches(t)):
+            tp = 'refused: canonical task closed or its scope changed; claim the current scope again'
         if tp:
             with conn:
                 log_event(conn, args.id, "refused", t["status"], t["status"], args.by, f"{verb}: {tp}", ts)
             return refuse({"refused": "not_holder", "id": args.id, "holder": (l or {}).get("holder"),
                            "generation": (l or {}).get("generation")}, tp, EXIT_HELD)
         out, file_status = fn(conn, tasks, t, l, now, ts)
+        if tasks.canonical and 'status' in out:
+            out['status'] = t['status']
         problem = tasks.write_plan_file(args.id, file_status) if file_status else None
         if problem:
             out["plan_file_not_written"] = problem
@@ -942,7 +1015,7 @@ def cmd_release(args, root: Path) -> int:
         with conn:
             tasks.set_status_db(args.id, args.to, ts)
             free_lease(conn, args.id, now, note=note)
-            log_event(conn, args.id, "release", t["status"], args.to, args.by, f"released (generation {l['generation']}): {note}", ts)
+            log_event(conn, args.id, "release", t["status"], t['status'] if tasks.canonical else args.to, args.by, f"released (generation {l['generation']}): {note}", ts)
             if tasks.db_mode:
                 conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
                              (args.id, f"[{args.by} released -> {args.to}] {note}", ts))
@@ -964,7 +1037,7 @@ def cmd_handoff(args, root: Path) -> int:
         with conn:
             tasks.set_status_db(args.id, "open", ts)
             free_lease(conn, args.id, now, reserved_for=None if to == "any" else to, wanted=reason, note=note)
-            log_event(conn, args.id, "handoff", t["status"], "open", args.by,
+            log_event(conn, args.id, "handoff", t["status"], t['status'] if tasks.canonical else "open", args.by,
                       f"handed to {to} ({reason}, generation {l['generation']}): {note}", ts)
             if tasks.db_mode:
                 conn.execute("insert into comments (task_id, content, created_at) values (?, ?, ?)",
@@ -1048,10 +1121,17 @@ def cmd_status(args, root: Path) -> int:
 
 def cmd_holders(args, root: Path) -> int:
     with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        if tasks.canonical:
+            tasks.all()  # A failed canonical read must not return legacy ownership.
         secs = lease_seconds(conn)
         out = []
         for r in conn.execute("select task_id from leases order by task_id"):
             l = lease_of(conn, r["task_id"])
+            if tasks.canonical:
+                t = tasks.get(r['task_id'])
+                if not t or t.get('archived') or not tasks.scope_matches(t):
+                    continue
             wanted = not l.get("holder") and l.get("wanted_reason")
             if not l.get("holder") and not wanted:
                 continue
@@ -1084,7 +1164,10 @@ def cmd_show(args, root: Path) -> int:
         if not t:
             print(f"task not found: {args.id}", file=sys.stderr)
             return 1
+        args.id = t['id']
         l = lease_of(conn, args.id)
+        if tasks.canonical and (t.get('archived') or not tasks.scope_matches(t)):
+            l = None
         events = [dict(e) for e in conn.execute(
             "select action, old_status, new_status, agent, reason, at from plan_events where task_id = ? order by id desc limit ?",
             (args.id, args.events))]
@@ -1287,6 +1370,16 @@ def main() -> int:
 
     args = ap.parse_args()
     root = resolve_root(args.cwd)
+    try:
+        canonical = canonical_binding(root)
+        if canonical:
+            if args.cmd not in ('claim', 'next', 'show', 'holders', 'touch', 'release', 'handoff'):
+                return refuse({}, 'Canonical ownership does not change task status; use the canonical plan editor', 2)
+            if args.cmd == 'release' and args.to != 'open':
+                return refuse({}, 'Canonical release does not change task status; omit --to', 2)
+            canonical_snapshot(canonical)  # Fail before creating a lease store on unreadable authority.
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return refuse({}, str(error), 2)
     if args.cmd in WRITE_COMMANDS and plan_file_owns_tasks(root):
         print(
             f"refused: {root} keeps its tasks in MASTER_PLAN.md (not in database mode). Watchpost refills "
