@@ -14,10 +14,14 @@ async function fixture(mode = 'ok') {
     const server = http.createServer((req, res) => {
         let data = ''; req.on('data', chunk => { data += chunk; }); req.on('end', () => {
             const body = data ? JSON.parse(data) : null; calls.push({ url: req.url, body });
+            if (mode === 'hang') return;
             res.setHeader('content-type', 'application/json');
             if (mode === 'refused') { res.writeHead(403); return res.end('{"error":"not authorized"}'); }
             if (req.url === '/api/projects') return res.end(JSON.stringify({ projects: [{ name: 'fixture', root: mode === 'unknown' ? path.join(root, 'other') : root }] }));
-            if (req.url.startsWith('/api/task/context')) return res.end(JSON.stringify({ ok: true, tasks: [{ id: 'T-1', title: 'Saved work' }], candidates: [], observed_at: '2026-12-18T10:00:00Z' }));
+            if (req.url.startsWith('/api/task/context')) {
+                const send = () => res.end(JSON.stringify({ ok: true, tasks: [{ id: 'T-1', title: 'Saved work' }], candidates: [], observed_at: '2026-12-18T10:00:00Z' }));
+                return mode === 'slow-context' ? setTimeout(send, 1100) : send();
+            }
             res.end(JSON.stringify({ ok: true, sid: body.sid, lastSeenMs: Date.now() }));
         });
     });
@@ -75,5 +79,17 @@ describe('connect an existing agent', () => {
             child.on('close', code => resolve({ code, json: JSON.parse(out) }));
         });
         expect(r.code).toBe(0); expect(r.json.project).toBe(x.root);
+    });
+    it('waits for valid interactive context beyond the native host deadline', async () => {
+        const x = await fixture('slow-context'), start = Date.now(), r = await x.run(['--agent', 'codex:slow-context']);
+        expect(r.code, r.err).toBe(0);
+        expect(r.json).toMatchObject({ state: 'online', presence: 'registered', context: { tasks: 1 }, ownershipVerified: false });
+        expect(Date.now() - start).toBeGreaterThanOrEqual(1100);
+        expect(Date.now() - start).toBeLessThan(5500);
+    });
+    it('still bounds an interactive connection to a hanging service', async () => {
+        const x = await fixture('hang'), start = Date.now(), r = await x.run(['--agent', 'codex:hang']);
+        expect(r.code).toBe(4); expect(r.json.state).toBe('unavailable');
+        expect(Date.now() - start).toBeLessThan(5500);
     });
 });
