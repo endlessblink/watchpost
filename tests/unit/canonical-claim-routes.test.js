@@ -9,7 +9,7 @@ const express = require('express');
 const { createCanonicalPlan } = require('../fixtures/canonical-claim-plan.cjs');
 const { createCanonicalTaskWriteGuard } = require('../../modules/canonical-task-write-guard');
 const taskClaims = require('../../modules/task-claims');
-const { http, wpTask, baseEnv } = (() => {
+const { http, wpTask, run, WP_TASK, baseEnv } = (() => {
     const fixture = require('./claims-fixture');
     return { ...fixture, baseEnv: { ...process.env, PLAN_DB_CANONICAL_ROOT: '', PLAN_DB_CANONICAL_DB: '' } };
 })();
@@ -69,6 +69,12 @@ describe('canonical ownership through production middleware and wp-task', () => 
         const got = await call('claim', '--id', 'REC-1');
         expect(got.code, got.err).toBe(0);
         expect(got.json.id).toBe('REC.1');
+        const human = await run('node', [WP_TASK, 'claim', '--id', 'REC.1', '--project', root, '--agent', 'codex:client'], {
+            ...env, WATCHPOST_URL: url, WATCHPOST_WRITE_KEY: 'test',
+        });
+        expect(human.code, human.err).toBe(0);
+        expect(human.out).toContain(`renew: wp-task touch --project ${root} --id REC.1`);
+        expect(human.out).toContain(`PR body line: Watchpost: termfleet#REC-1 gen ${got.json.generation}`);
         const renewed = await call('touch', '--id', got.json.id);
         expect(renewed.code, renewed.err).toBe(0);
         const released = await call('release', '--id', 'REC-1', '--note', 'Ready for another worker');

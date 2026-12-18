@@ -8,7 +8,7 @@ The reported failure was a canonical-plan refusal before Watchpost reached its l
 
 - `wp-task claim`, `next`, `touch`, `release` and `handoff` use the existing project lease mechanism and lock.
 - The server binds the canonical source to the registered project. Request bodies cannot select a database or task source.
-- Board IDs and source IDs refer to the same ownership record. The CLI prints and retains the canonical source ID.
+- Board IDs and source IDs refer to the same ownership record. The CLI retains the canonical source ID for storage and renewal commands; its PR ownership line uses the server-returned board alias so Assembly Line can parse it.
 - Leases contain ownership metadata only. They do not mirror the canonical task list, alter generated Markdown, mark a task Working, or complete it.
 - Task status, dependencies, completion evidence and plan projections remain owned by the canonical editor. Ordinary legacy task writes remain refused, including writes carrying a valid lease token.
 - A claim coordinates cooperating agents; it does not lock source files against arbitrary edits. Separate worktrees and non-overlapping task scopes remain necessary.
