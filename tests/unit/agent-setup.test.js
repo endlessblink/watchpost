@@ -107,13 +107,13 @@ describe('a working session renews its own leases', () => {
         await new Promise(r => setTimeout(r, 1100));
         const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'hook-0001-test', WP_AGENT_ID: '', WP_TASK_HOME: home,
             WATCHPOST_URL: api.url, WATCHPOST_WRITE_KEY: 'test', WP_TOUCH_EVERY: '600' };
-        expect(spawnSync('bash', [HOOK, 'touch'], { env, input: '{}' }).status).toBe(0);
+        expect((await f.run('bash', [HOOK, 'touch'], env)).code).toBe(0);
         let after = before;
         for (let i = 0; i < 50 && after === before; i++) { await new Promise(r => setTimeout(r, 100)); after = seen(); }
         expect(after).not.toBe(before);
         // within the interval: no second call
         await new Promise(r => setTimeout(r, 1100));
-        spawnSync('bash', [HOOK, 'touch'], { env, input: '{}' });
+        await f.run('bash', [HOOK, 'touch'], env);
         await new Promise(r => setTimeout(r, 1500));
         expect(seen()).toBe(after);
     });

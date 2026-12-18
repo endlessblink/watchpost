@@ -96,6 +96,8 @@ describe('read-only task continuation context', () => {
         const env = { PLAN_DB_CANONICAL_ROOT: root, PLAN_DB_CANONICAL_DB: plan.dbPath };
         const before = snapshot(root), fresh = await context(root, [], env);
         expect(fresh.code, fresh.err).toBe(0);
+        expect(fresh.json.tasks.find(t => t.id === 'REC.1').scope_revision).toBe(1);
+        expect(fresh.json.tasks.find(t => t.id === 'REC.1').scope_sha256).toMatch(/^[a-f0-9]{64}$/);
         expect(fresh.json.tasks.find(t => t.id === 'REC.5').ownership).toBe('ownership_unknown');
         expect(fresh.json.tasks.find(t => t.id === 'REC.5').source_progress).toBe('Design drafted; implementation remains');
         expect(fresh.json.tasks.find(t => t.id === 'REC.4').blockers).toContain('unfinished_dependencies');
@@ -106,6 +108,7 @@ describe('read-only task continuation context', () => {
         plan.tasks[0].revision = 2; plan.publish();
         const changed = await context(root, [], env);
         expect(changed.json.candidates).toEqual([]);
+        expect(changed.json.tasks.find(t => t.id === 'REC.1').scope_revision).toBe(2);
         expect(changed.json.tasks.find(t => t.id === 'REC.1').blockers).toContain('scope_changed');
         expect(changed.json.tasks.find(t => t.id === 'REC.1').aliases).toEqual(['REC.1', 'REC-1']);
         const beforeFailure = snapshot(root);

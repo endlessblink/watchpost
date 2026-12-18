@@ -1260,6 +1260,7 @@ def cmd_context(args, root: Path) -> int:
                             'title': t['title'], 'status': t['status'], 'lane': t['lane'],
                             'ownership': ownership, 'lease': public_lease(lease), 'previous_holder': previous,
                             'last_note': note, 'source_progress': t.get('source_progress', ''),
+                            **({'scope_sha256': t['scope_sha256'], 'scope_revision': t['scope_revision']} if tasks.canonical else {}),
                             'progress': progress, 'progress_provenance': provenance,
                             'progress_events': [e for e in events if e['action'] != 'claim'],
                             'blockers': blockers, 'continuable': inactive and not blockers})

@@ -20,12 +20,15 @@
 //   wp-task whoami                                                 the agent session name wp-task will use
 //   wp-task context --project <repo> [--id <ID>] [--json]            read ownership and saved progress without claiming
 // Claim exit codes: 0 you hold it, 2 refused (name or arguments), 3 someone else holds it / your token is old,
-//   4 Watchpost unreachable: do NOT start work, 5 no free task, 6 no such task, 7 review continuation and claim an explicit ID.
+//   4 no confirmed answer (inspect failure; never implies ownership), 5 no free task, 6 no such task, 7 review continuation.
+//   wp-task offline begin|record|status|list|recover --project <repo> [--id <ID>] [--note "..."]
+// Offline preparation requires a verified transport outage and an isolated worktree; recovery confirms ownership.
 //
 // Exit codes (add/status): 0 = sent or safely queued, 2 = bad arguments (fix the call), 1 = reconcile found drift.
 
 const path = require('path');
 const sync = require('../lib/task-sync');
+const offline = require('../lib/task-offline');
 
 function parseArgs(argv) {
     const out = { _: [] };
@@ -66,6 +69,37 @@ async function main() {
     const say = m => { if (!quiet) console.log(m); };
     const deadlineMs = Math.max(500, Number(args.deadline || 4) * 1000);
 
+    if (cmd === 'offline') {
+        const action = args._[1];
+        const op = { project: projectPath(args.project), worktree: process.cwd(), agent: args.agent, id: args.id, note: args.note };
+        if (action === 'list') {
+            console.log(JSON.stringify({ journals: offline.activeForProject(cfg, op.project) }, null, 2));
+            return 0;
+        }
+        if (action === 'status') {
+            const journal = await offline.inspect(cfg, op);
+            console.log(JSON.stringify({ journal }, null, 2));
+            return 0;
+        }
+        const method = { begin: offline.begin, record: offline.record, recover: offline.recover }[action];
+        if (!method) { console.error('usage: wp-task offline begin|record|status|list|recover --project <repo>'); return 2; }
+        const r = await method(cfg, op);
+        if (args.json) console.log(JSON.stringify(r));
+        else if (r.code === 0) {
+            if (action === 'recover') {
+                const owner = r.json.ownership;
+                say(`wp-task: ownership reconciled. PR body line: Watchpost: ${owner.project}#${owner.displayId || owner.id} gen ${owner.generation}\nReview local changes and rerun required checks before publishing.`);
+            }
+            else console.error(`wp-task: ${action === 'begin' ? 'Watchpost unavailable; work is unregistered and ownership unverified.' : 'Offline work remains uncoordinated; ownership is unverified.'} Local preparation saved; do not push, publish, deploy or mark done before offline recover succeeds.`);
+        } else console.error(`wp-task: ${r.error || 'offline operation refused'}`);
+        return r.code;
+    }
+
+    if (['add', 'status', 'next', 'claim', 'done'].includes(cmd) && args.project && offline.isProvisional(cfg, { project: projectPath(args.project), agent: sync.agentIdentity(args.agent), worktree: process.cwd() })) {
+        console.error('wp-task: unresolved offline work exists. Use offline record for progress and offline recover before shared task changes.');
+        return 3;
+    }
+
     if (cmd === 'add' || cmd === 'status') {
         const op = cmd === 'add'
             ? { kind: 'add', project: projectPath(args.project), key: args.key, title: args.title, status: args.status,
@@ -91,7 +125,7 @@ async function main() {
     }
     if (cmd === 'context') {
         const r = await sync.contextOp(cfg, { project: projectPath(args.project), id: args.id, agent: args.agent, lane: args.lane, priority: args.priority });
-        if (args.json) console.log(JSON.stringify({ code: r.code, ...r.json, ...(r.error ? { error: r.error } : {}) }));
+        if (args.json) console.log(JSON.stringify({ code: r.code, ...r.json, ...(r.error ? { error: r.error } : {}), ...(r.failure ? { failure: r.failure } : {}) }));
         else if (r.code === 0) printContext(r.json, say, true);
         else console.error(`wp-task: ${r.error || 'context unavailable; do not start work'}`);
         return r.code;
@@ -108,7 +142,7 @@ async function main() {
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
         if ((cmd === 'release' || cmd === 'handoff') && !op.note) { console.error(`wp-task: ${cmd} needs --note (the state of the work)`); return 2; }
         const r = await sync.claimOp(cfg, op, { onContext: args.json ? undefined : context => printContext(context, say, cmd === 'claim') });
-        if (args.json) console.log(JSON.stringify({ code: r.code, ...(r.json || {}), ...(r.error ? { error: r.error } : {}) }));
+        if (args.json) console.log(JSON.stringify({ code: r.code, ...(r.json || {}), ...(r.error ? { error: r.error } : {}), ...(r.failure ? { failure: r.failure } : {}) }));
         else if (r.code === 0) {
             const j = r.json || {};
             if (cmd === 'next' || cmd === 'claim') {
@@ -121,7 +155,7 @@ async function main() {
             } else say(`wp-task: ${cmd} ${r.id}: ok`);
         } else if (r.code === 7) say(`wp-task: review saved progress, then claim an explicit task: wp-task claim --project ${args.project} --id <ID>. No task was claimed.`);
         else if (r.code === 5) say('wp-task: none free (no open task without a holder, a block or an open dependency)');
-        else if (r.code === 4) console.error(`wp-task: Watchpost unreachable (${r.error}). Do NOT start work; try again later.`);
+        else if (r.code === 4) console.error(`wp-task: no confirmed answer (${r.error}). Ownership is unverified. For a transport outage, use offline begin from an isolated worktree; refusals cannot be bypassed.`);
         else console.error(`wp-task: ${r.error || 'refused'}`);
         return r.code;
     }
@@ -145,14 +179,14 @@ async function main() {
         say(`waiting: ${sync.queueFiles(cfg).join(', ') || 'none'}\nrefused: ${sync.deadFiles(cfg).join(', ') || 'none'}\nfolder: ${cfg.home}`);
         return 0;
     }
-    console.error('usage: wp-task context|next|claim|touch|release|handoff|done|whoami|add|status|flush|reconcile|queue  (see the header of this file)');
+    console.error('usage: wp-task context|next|claim|touch|release|handoff|done|whoami|add|status|flush|reconcile|queue|offline  (see the header of this file)');
     return 2;
 }
 
-main().then(code => process.exit(code), e => {
-    // Unexpected bug: log it, never break the caller's work.
+main().then(code => { process.exitCode = code; }, e => {
+    // Unexpected failures must not look like confirmed task writes or offline admission.
     try { require('fs').appendFileSync(require('path').join(sync.config().home, 'log.jsonl'), JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: `crash: ${e && e.stack}` }) + '\n'); } catch { /* ignore */ }
     console.error(`wp-task: internal error logged (${e && e.message})`);
-    // A claim that could not be answered is not held: the agent must not start work.
-    process.exit(['context', 'next', 'claim', 'touch', 'release', 'handoff', 'done'].includes(process.argv[2]) ? 4 : 0);
+    // The caller can continue investigation; coordination remains unconfirmed.
+    process.exitCode = 4;
 });
