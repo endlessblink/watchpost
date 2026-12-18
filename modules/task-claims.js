@@ -84,6 +84,12 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
     const agentOf = req => String((req.body && req.body.agent) || '').trim();
     const E = root => envForRoot ? envForRoot(root) : env || process.env;
 
+    app.get('/api/task/context', async (req, res) => {
+        const r0 = root(req, res); if (!r0) return;
+        send(res, await planDb(r0, ['context', ...opt('--id', req.query.id), ...opt('--by', req.query.agent),
+            ...opt('--lane', req.query.lane), ...opt('--priority', req.query.priority)], E(r0)));
+    });
+
     app.post('/api/task/next', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
         const b = req.body || {};
@@ -118,7 +124,7 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
         const action = String(b.action || '');
         if (!['touch', 'release', 'handoff'].includes(action)) return res.status(400).json({ error: 'action must be touch, release or handoff' });
         const args = [action, req.params.id, `--by=${agentOf(req)}`, ...opt('--token', b.token), ...opt('--note', b.note),
-            ...opt('--branch', b.branch), ...opt('--pr', b.pr), ...opt('--next', b.next)];
+            ...opt('--branch', b.branch), ...opt('--worktree', b.worktree), ...opt('--pr', b.pr), ...opt('--next', b.next)];
         if (action === 'release') args.push(...opt('--to', b.to));
         if (action === 'handoff') args.push(...opt('--to', b.to), ...opt('--reason', b.reason));
         if (action !== 'touch' && !b.note) args.push('--note=(no note)');
