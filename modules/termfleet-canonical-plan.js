@@ -9,14 +9,15 @@ const decode=s=>s.replace(/&#(\d{1,6});|&(amp|lt|gt|quot);/g,(raw,n,name)=>{
  if(name)return {amp:'&',lt:'<',gt:'>',quot:'"'}[name];
  const point=Number(n);return point<=0x10ffff&&point!==0?String.fromCodePoint(point):raw;
 });
-function readTermFleetPlan(configuredPath) {
+function readTermFleetPlan(configuredPath,{ownership=false}={}) {
  const db=new Database(configuredPath,{readonly:true,fileMustExist:true,timeout:1500});
  try{
   db.pragma('query_only = ON');
   const read=db.transaction(()=>{
    const doc=db.prepare('SELECT m.generation, g.master_bytes, g.master_sha256 FROM plan_meta m JOIN plan_generations g ON m.generation=g.generation WHERE m.singleton=1').get();
    if(!doc||typeof doc.master_bytes!=='string'||createHash('sha256').update(doc.master_bytes).digest('hex')!==doc.master_sha256)throw Error('Canonical plan snapshot not confirmed');
-   const known=new Set(db.prepare('SELECT task_id FROM plan_authority WHERE active=1').all().map(r=>r.task_id));
+   const authority=new Map(db.prepare(`SELECT ${ownership?'task_id,row_revision,scope_revision,scope_sha256':'task_id'} FROM plan_authority WHERE active=1`).all().map(r=>[r.task_id,r]));
+   const known=new Set(authority.keys());
    // Management is an opt-in label, never a run status or authorization grant.
    const dotMarks=new Map();
    for(const row of db.prepare("SELECT task_id,operation_id,result_json FROM plan_operations WHERE operation_id LIKE 'dot-managed-v1:%' ORDER BY generation").iterate()){
@@ -36,8 +37,12 @@ function readTermFleetPlan(configuredPath) {
     if(seen.has(sourceId))throw Error('Ambiguous canonical plan task');
     if(!Object.hasOwn(statuses,display))throw Error('Unrecognized canonical plan status: '+display);
     seen.add(sourceId);const sep=body.indexOf(' — Progress: ');
-    tasks.push({id,sourceId,lane,dot_managed:dotMarks.get(sourceId)===true,title:sep<0?body:body.slice(0,sep),progress:sep<0?'':body.slice(sep+13),priority,status:statuses[display],deps:deps==='-'?[]:deps.split(/[,;\s]+/).filter(Boolean)});
+    const a=authority.get(sourceId);
+    if(ownership&&(!Number.isSafeInteger(a.row_revision)||!Number.isSafeInteger(a.scope_revision)||!/^[a-f0-9]{64}$/.test(a.scope_sha256)))throw Error('Canonical task revision not confirmed');
+    tasks.push({id,sourceId,lane,dot_managed:dotMarks.get(sourceId)===true,title:sep<0?body:body.slice(0,sep),progress:sep<0?'':body.slice(sep+13),priority,status:statuses[display],deps:deps==='-'?[]:deps.split(/[,;\s]+/).filter(Boolean),
+      ...(ownership?{row_revision:a.row_revision,scope_revision:a.scope_revision,scope_sha256:a.scope_sha256}:{})});
    }
+   if(ownership&&seen.size!==known.size)throw Error('Canonical task projection is incomplete');
    return {generation:doc.generation,tasks};
   });
   return read();
