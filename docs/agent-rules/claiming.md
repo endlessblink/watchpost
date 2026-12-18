@@ -37,6 +37,8 @@ work on this repo at once; these rules keep them from colliding.
   `wp-agent <provider> --project <repo> -- <provider arguments>` where available. A directly launched agent must
   follow this same protocol; installed instructions alone do not prove its hooks are running.
 - Report loss of Watchpost immediately: "Watchpost unavailable; work is unregistered and ownership unverified."
+  If the native host provides `TERMFLEET_WATCHPOST_STATE`, read that coordination receipt at startup and after
+  a reported failure. Missing or unreadable state grants no ownership; presence registration alone is not a claim.
   A timeout or disconnected server must not stop useful isolated preparation. Authorization failures, another
   owner's claim, unknown tasks, invalid replies and damaged canonical data are refusals, not offline permission.
 - From a clean, separate Git worktree on a unique development branch, run
