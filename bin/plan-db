@@ -25,8 +25,9 @@ import sqlite3
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -305,7 +306,7 @@ def last_note(conn: sqlite3.Connection, tid: str) -> str:
 
 def build_note(args) -> str:
     parts = []
-    for label, val in (("branch", getattr(args, "branch", None)), ("PR", getattr(args, "pr", None)),
+    for label, val in (("branch", getattr(args, "branch", None)), ("worktree", getattr(args, "worktree", None)), ("PR", getattr(args, "pr", None)),
                        ("next", getattr(args, "next", None))):
         if val:
             parts.append(f"{label}: {val}")
@@ -414,8 +415,9 @@ class Tasks:
     """Database mode: the tasks table. Markdown mode: MASTER_PLAN.md read with Watchpost's own board parser (plan-md),
     and a status written with Watchpost's own plan writer, or the project's own tool (plan_meta status_cmd)."""
 
-    def __init__(self, conn, root: Path):
+    def __init__(self, conn, root: Path, readonly: bool = False):
         self.conn, self.root = conn, root
+        self.readonly = readonly
         self.canonical = canonical_binding(root)
         self.db_mode = not self.canonical and is_db_first(conn)
         self._md = None
@@ -423,7 +425,11 @@ class Tasks:
 
     def _canonical_plan(self):
         if self._canonical is None:
-            source = canonical_snapshot(self.canonical)
+            if self.readonly:
+                with context_snapshot(Path(self.canonical)) as snapshot:
+                    source = canonical_snapshot(str(snapshot))
+            else:
+                source = canonical_snapshot(self.canonical)
             aliases = {}
             tasks = {}
             for t in source['tasks']:
@@ -435,7 +441,8 @@ class Tasks:
                 tasks[tid] = {'id': tid, 'display_id': t['id'], 'title': t['title'], 'status': MD_STATUS.get(t['status'], t['status']),
                               'prio': PRIO_BUCKET.get(str(t['priority']).lower(), 1), 'lane': t['lane'],
                               'deps': t['deps'], 'updated': None, 'archived': t['status'] in ('done', 'superseded'),
-                              'scope_sha256': t['scope_sha256'], 'scope_revision': t['scope_revision']}
+                              'scope_sha256': t['scope_sha256'], 'scope_revision': t['scope_revision'],
+                              'source_progress': t.get('progress', '')}
             self._canonical = (tasks, aliases)
         return self._canonical
 
@@ -457,6 +464,8 @@ class Tasks:
         return [st.st_mtime_ns, st.st_size]
 
     def _save_cache(self):
+        if self.readonly:
+            return
         try:
             tmp = self._cache_path().with_suffix(f".{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"stamp": self._stamp(), "tasks": self._md}), encoding="utf-8")
@@ -465,7 +474,7 @@ class Tasks:
             pass
 
     def _plan(self) -> dict:
-        if self._md is None:
+        if self._md is None and not self.readonly:
             # Reading a big plan takes a node start and a parse: kept per file version (time and size), under the flock.
             try:
                 cached = json.loads(self._cache_path().read_text(encoding="utf-8"))
@@ -1119,6 +1128,147 @@ def cmd_status(args, root: Path) -> int:
     return finish(code, res)
 
 
+@contextmanager
+def context_snapshot(source: Path):
+    """Ephemeral DB+WAL snapshot; SQLite readonly itself may create source WAL/SHM files."""
+    with ExitStack() as stack:
+        lock = source.with_name('db.lock')
+        if lock.exists():
+            lf = stack.enter_context(lock.open('rb'))
+            fcntl.flock(lf.fileno(), fcntl.LOCK_SH)
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='wp-context-')))
+        files = [source, source.with_name(source.name + '-wal'), source.with_name(source.name + '-journal')]
+        def stamps():
+            result = []
+            for f in files:
+                try:
+                    s = f.stat()
+                    result.append((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns))
+                except FileNotFoundError:
+                    result.append(None)
+            return result
+        before = stamps()
+        if before[0] is None:
+            raise RuntimeError('task database is missing')
+        if before[2] and before[2][2]:
+            raise RuntimeError('task database has a rollback journal; retry when its writer finishes')
+        for f, stamp in zip(files[:2], before[:2]):
+            if stamp is not None:
+                shutil.copyfile(f, folder / f.name)
+        # Other SQLite writers need not honor plan-db's flock. Refuse a changing snapshot.
+        if before != stamps():
+            raise RuntimeError('task database changed while reading context; retry')
+        yield folder / source.name
+
+
+@contextmanager
+def context_db(root: Path):
+    """Snapshot ownership without creating files, migrating claims, or writing source tables."""
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    try:
+        source = root / '.watchpost' / 'db.sqlite'
+        if source.exists():
+            with context_snapshot(source) as snapshot:
+                reader = sqlite3.connect(snapshot.as_uri() + '?mode=ro', uri=True, timeout=15)
+                try:
+                    reader.backup(conn)
+                finally:
+                    reader.close()
+        # Older projects may not have ownership tables. Defaults live only in memory.
+        conn.executescript(LEASE_SCHEMA)
+        conn.execute('CREATE TABLE IF NOT EXISTS canonical_lease_scopes (task_id TEXT PRIMARY KEY, scope_sha256 TEXT NOT NULL, scope_revision INTEGER NOT NULL)')
+        yield conn
+    finally:
+        conn.close()
+
+
+def cmd_context(args, root: Path) -> int:
+    try:
+        with context_db(root) as conn:
+            tasks = Tasks(conn, root, readonly=True)
+            all_tasks = tasks.all()  # Missing/corrupt authority is an error, never an empty successful overview.
+            selected = [tasks.get(args.id)] if args.id else all_tasks
+            if args.id and not selected[0]:
+                return refuse({}, f'task not found: {args.id}', 1)
+            now = now_s()
+            secs = lease_seconds(conn)
+            lane = (args.lane or '').strip().casefold()
+            priority = (args.priority or '').strip().lower()
+            priority = BUCKET_NAME.get(PRIO_BUCKET.get(priority, -1)) if priority else ''
+            out, candidates = [], []
+            for t in selected:
+                if not args.id and (t['archived'] or t['status'] in DONE_STATES):
+                    continue
+                tid = t['id']
+                lease = lease_of(conn, tid, now)
+                events = [dict(e) for e in conn.execute(
+                    "SELECT action,agent,reason,at FROM plan_events WHERE task_id=? AND action IN ('claim','take','release','handoff','note','unheld') ORDER BY id DESC LIMIT 10", (tid,))]
+                note = last_note(conn, tid)
+                scope_ok = not tasks.canonical or tasks.scope_matches(t)
+                ownership = (lease or {}).get('state', 'free')
+                blockers = []
+                unheld_working = t['status'] == 'in_progress' and not (lease or {}).get('holder')
+                since = max(t['updated'] or 0, (lease or {}).get('released_at') or 0)
+                stale_unheld = not tasks.canonical and unheld_working and bool(since) and now - since >= secs
+                if tasks.canonical and lease and not scope_ok:
+                    ownership = 'ownership_unknown'
+                    blockers.append('scope_changed')
+                elif tasks.canonical and t['status'] == 'in_progress' and (not lease or not lease.get('generation')):
+                    ownership = 'ownership_unknown'
+                    blockers.append('ownership_unknown')
+                elif unheld_working and not tasks.canonical:
+                    ownership = 'ownership_unknown'  # Age permits explicit review, not proof an agent abandoned work.
+                    if not stale_unheld:
+                        blockers.append('inactivity_not_confirmed')
+                if t['archived'] or t['status'] in DONE_STATES:
+                    blockers.append('closed')
+                elif t['status'] not in ('open', 'in_progress'):
+                    blockers.append('status_not_ready')
+                if lease and lease.get('holder') and lease['state'] == 'live':
+                    blockers.append('held')
+                if tasks.dep_open(t):
+                    blockers.append('unfinished_dependencies')
+                if lease and not lease.get('holder') and not reserved_match(lease.get('reserved_for'), args.by) and now - (lease.get('released_at') or 0) < secs:
+                    blockers.append('reserved')
+                if lane and str(t['lane']).casefold() != lane:
+                    blockers.append('different_lane')
+                if priority and BUCKET_NAME[t['prio']] != priority:
+                    blockers.append('different_priority')
+                # A recorded release/expiry is evidence; a historical Working row alone is not.
+                inactive = stale_unheld or bool(lease and (lease.get('state') == 'expired' or (not lease.get('holder') and lease.get('generation', 0) > 0)))
+                if inactive and not blockers:
+                    candidates.append(tid)
+                # Plain updates must not erase saved locations. Read fields from the generation
+                # containing the latest progress note, never borrowing fields across generations.
+                latest = conn.execute("SELECT id FROM plan_events WHERE task_id=? AND action IN ('note','release','handoff') ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
+                progress, provenance = {}, {}
+                if latest:
+                    start = conn.execute("SELECT id,reason FROM plan_events WHERE task_id=? AND action='claim' AND id<=? ORDER BY id DESC LIMIT 1", (tid, latest['id'])).fetchone()
+                    generation = re.search(r'\(generation (\d+)\)$', start['reason']) if start else None
+                    for event in conn.execute("SELECT agent,reason,at FROM plan_events WHERE task_id=? AND id>=? AND id<=? AND action IN ('note','release','handoff') ORDER BY id DESC", (tid, start['id'] if start else 0, latest['id'])):
+                        reason = re.sub(r'^(?:released \(generation \d+\)|handed to .+? \(.+?, generation \d+\)): ', '', event['reason'])
+                        for item in reason.split(' | '):
+                            key, sep, value = item.partition(': ')
+                            key = key.lower()
+                            if sep and key in ('branch', 'worktree', 'pr', 'next') and key not in progress:
+                                progress[key] = value
+                                provenance[key] = {'agent': event['agent'], 'at': event['at'], 'generation': int(generation[1]) if generation else None}
+                previous_event = conn.execute("SELECT agent FROM plan_events WHERE task_id=? AND action IN ('release','handoff','claim') ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
+                previous = previous_event['agent'] if previous_event else None
+                out.append({'id': tid, 'aliases': [tid, t['display_id']] if tasks.canonical else [tid],
+                            'title': t['title'], 'status': t['status'], 'lane': t['lane'],
+                            'ownership': ownership, 'lease': public_lease(lease), 'previous_holder': previous,
+                            'last_note': note, 'source_progress': t.get('source_progress', ''),
+                            'progress': progress, 'progress_provenance': provenance,
+                            'progress_events': [e for e in events if e['action'] != 'claim'],
+                            'blockers': blockers, 'continuable': inactive and not blockers})
+            print(json.dumps({'ok': True, 'tasks': out, 'candidates': candidates, 'observed_at': iso_of(now)}, ensure_ascii=False))
+            return 0
+    except (OSError, ValueError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as error:
+        return refuse({}, f'Context unavailable: {error}', 2)
+
+
 def cmd_holders(args, root: Path) -> int:
     with open_db(root) as conn:
         tasks = Tasks(conn, root)
@@ -1290,6 +1440,7 @@ def main() -> int:
     def note_args(p, required):
         p.add_argument("--note", required=required, help="the state of the work: what is done, what is not")
         p.add_argument("--branch")
+        p.add_argument("--worktree")
         p.add_argument("--pr")
         p.add_argument("--next", help="the next step")
 
@@ -1315,6 +1466,13 @@ def main() -> int:
     p.add_argument("--reason", default="handoff", help="stuck, quota, ...")
     note_args(p, True)
     p.set_defaults(fn=cmd_handoff)
+
+    p = sub.add_parser("context", help="Read-only overview of unfinished work, ownership and saved progress")
+    p.add_argument('--id')
+    p.add_argument('--by', default='')
+    p.add_argument('--lane')
+    p.add_argument('--priority')
+    p.set_defaults(fn=cmd_context)
 
     p = sub.add_parser("holders", help="Who holds what, lease time left, and tasks waiting for another agent")
     p.add_argument("--agent")
@@ -1373,11 +1531,12 @@ def main() -> int:
     try:
         canonical = canonical_binding(root)
         if canonical:
-            if args.cmd not in ('claim', 'next', 'show', 'holders', 'touch', 'release', 'handoff'):
+            if args.cmd not in ('claim', 'next', 'show', 'holders', 'touch', 'release', 'handoff', 'context'):
                 return refuse({}, 'Canonical ownership does not change task status; use the canonical plan editor', 2)
             if args.cmd == 'release' and args.to != 'open':
                 return refuse({}, 'Canonical release does not change task status; omit --to', 2)
-            canonical_snapshot(canonical)  # Fail before creating a lease store on unreadable authority.
+            if args.cmd != 'context':
+                canonical_snapshot(canonical)  # Fail before creating a lease store on unreadable authority.
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return refuse({}, str(error), 2)
     if args.cmd in WRITE_COMMANDS and plan_file_owns_tasks(root):
