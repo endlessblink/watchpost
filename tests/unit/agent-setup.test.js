@@ -118,6 +118,30 @@ describe('a working session renews its own leases', () => {
         expect(seen()).toBe(after);
     });
 
+    // BUG-1722: under load the hook's 1-second limit cut it off after Watchpost had applied the renewal but before it
+    // noted the time, so the next prompt renewed again (Assembly Line check on PR 38, 19.12.2026). A renewal cut off
+    // mid-way still counts for its interval.
+    it('a renewal cut off by the time limit is not sent again within the interval', async () => {
+        const root = f.dbProject(3);
+        const api2 = await f.startApi(root);
+        const hang = require('http').createServer(() => { /* never answers: the hook's time limit cuts it off */ });
+        await new Promise(r => hang.listen(0, '127.0.0.1', r));
+        try {
+            const home = f.tmp('wp-home-');
+            const me = 'claude:hook-0002-test';
+            expect((await f.wpTask(api2.url, ['next', '--project', root, '--agent', me], { WP_TASK_HOME: home })).code).toBe(0);
+            const seen = () => (f.holdersOf(root).find(h => h.holder === me) || {}).seen_at;
+            const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'hook-0002-test', WP_AGENT_ID: '', WP_TASK_HOME: home,
+                WATCHPOST_WRITE_KEY: 'test', WP_TOUCH_EVERY: '600' };
+            await f.run('bash', [HOOK, 'touch'], { ...env, WATCHPOST_URL: `http://127.0.0.1:${hang.address().port}` });
+            const before = seen();
+            await new Promise(r => setTimeout(r, 1100));
+            await f.run('bash', [HOOK, 'touch'], { ...env, WATCHPOST_URL: api2.url });
+            await new Promise(r => setTimeout(r, 1500));
+            expect(seen()).toBe(before);
+        } finally { hang.close(); await api2.close(); }
+    });
+
     it('a session that holds nothing does nothing', () => {
         const home = f.tmp('wp-home-');
         const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'idle-0002-test', WP_AGENT_ID: '', WP_TASK_HOME: home, WATCHPOST_URL: 'http://127.0.0.1:9' };

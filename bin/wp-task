@@ -150,7 +150,7 @@ async function main() {
                     ? j.aliases.find(id => typeof id === 'string' && /^[A-Z][A-Z0-9]*-\d+$/.test(id)) || j.id
                     : j.id;
                 say(`wp-task: you hold ${j.id}: ${j.title || ''}\n  lease ${Math.round((j.lease_seconds || 0) / 60)} min (renew: wp-task touch --project ${args.project} --id ${j.id}), generation ${j.generation}\n  branch ${j.branch || '-'} in ${j.worktree || '-'}; PR body line: Watchpost: ${r.project}#${prId} gen ${j.generation}`
-                    + (j.branch && j.worktree && !j.already_yours ? `\n  start: git -C ${args.project} fetch -q origin && git -C ${args.project} worktree add ${j.worktree} -b ${j.branch} origin/HEAD` : ''));
+                    + (j.branch && j.worktree && !j.already_yours ? `\n  start: ${require("../lib/start-remote").startLine(args.project, j.worktree, j.branch)}` : ''));
                 if (j.last_note) say(`  last note: ${j.last_note}`);
             } else say(`wp-task: ${cmd} ${r.id}: ok`);
         } else if (r.code === 7) say(`wp-task: review saved progress, then claim an explicit task: wp-task claim --project ${args.project} --id <ID>. No task was claimed.`);
