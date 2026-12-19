@@ -126,3 +126,4 @@ details.fine summary:hover{color:var(--text)}
 /* English titles (no Hebrew title yet) keep their own direction but line up with the Hebrew ones on the right. */
 .title[dir="auto"],.card .t,.audit>div:first-child,.picker-btn span{text-align:right}
 .rows+details.fine{border-top:0;margin-top:8px}
+.table td.nowrap{white-space:nowrap}.table td.files{max-width:320px}

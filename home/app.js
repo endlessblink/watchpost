@@ -45,7 +45,8 @@ const allTasks = () => cached('tasks', async () => {
 const decisions = () => cached('decisions', async () => (await getJson('/api/decisions?state=pending')).decisions || []);
 // "Hey, I'm Working Here" (devops/working-here/CONTRACT.md). Not served yet -> null, and the screen says so.
 const claims = () => cached('working', async () => {
-  try { return await getJson('/api/working-here/state', { timeout: 8000 }); } catch { return null; }
+  // 404: not connected to Watchpost yet. 502/timeout: connected, but the service is not answering.
+  try { return await getJson('/api/working-here/state', { timeout: 8000 }); } catch (e) { return e.status === 404 ? null : { down: true }; }
 });
 // What the task databases record as closed in the last 7 days (the plan files' own times are unreliable).
 const weekDone = () => cached('weekdone', async () => {
@@ -153,7 +154,12 @@ const SCREENS = {
   },
 
   async working(el) {
-    const v = workingView(await claims());
+    const state = await claims();
+    if (state && state.down) {
+      el.innerHTML = head('מי עובד איפה') + '<div class="empty"><strong>הכלי לא עונה כרגע</strong>"Hey, I\'m Working Here" מחובר ל-Watchpost, אבל השירות שלו לא ענה. ננסה שוב בעוד דקה.</div>';
+      return;
+    }
+    const v = workingView(state);
     if (!v) {
       el.innerHTML = head('מי עובד איפה') + '<div class="empty"><strong>הכלי עוד לא מחובר</strong>כש-"Hey, I\'m Working Here" יתחבר ל-Watchpost, יופיע כאן מי עובד על איזו משימה ועל אילו קבצים.</div>';
       return;
@@ -161,8 +167,8 @@ const SCREENS = {
     const claimRows = v.claims.map((c) => `<tr class="${c.stale ? 'stale' : ''}">
       <td><div dir="auto">${esc(c.task)}</div><div class="sub">${esc(c.project)}${c.taskId ? ` · <span class="ltr">${esc(c.taskId)}</span>` : ''}</div></td>
       <td><div class="ltr">${esc(c.holder)}</div><div class="sub">${c.stale ? 'לא נשמע ' : 'נשמע '}${esc(c.lastSeen)}</div></td>
-      <td class="files">${c.files.map(esc).join(', ') || '<span class="sub">—</span>'}</td>
-      <td class="sub">${esc(c.since)}</td>
+      <td class="files">${c.files.slice(0, 3).map(esc).join(', ') + (c.files.length > 3 ? ` <span class="sub">ועוד ${c.files.length - 3}</span>` : '') || '<span class="sub">—</span>'}</td>
+      <td class="sub nowrap">${esc(c.since)}</td>
       <td>${c.stale ? `<button class="btn-outline" type="button" data-take="${esc(c.claimId)}">לקחת</button>` : ''}</td></tr>`).join('');
     const issueRows = v.issues.map((i) => `<div class="row"><div class="kind ltr">${esc(i.id)}</div><div class="main-col"><div class="title" dir="auto">${esc(i.title)}</div><div class="meta">${i.holder ? `<span class="ltr">${esc(i.holder)}</span>` : 'אף אחד'}</div></div>
       ${i.canTake ? `<button class="btn-outline" type="button" data-take-issue="${esc(i.id)}">לקחת</button>` : ''}</div>`).join('');

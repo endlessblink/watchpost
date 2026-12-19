@@ -244,6 +244,8 @@ mountVpsRoutes(app);
 
 // 8. Mount Bots catalog routes (/api/bots, /api/bots/index.md, /api/bots/resolve)
 mountBotsRoutes(app);
+// "Hey, I'm Working Here" (who holds which task and files): forwarded to its own service (WORKING_HERE_URL).
+require('./modules/working-here-proxy').mountWorkingHereProxy(app);
 require('./health/paperbot-api').mountPaperbotHealth(app);
 
 // Usage snapshot (plan limits) - written to ~/.watchpost/data/usage.json by whoever reads the Claude Code usage card
