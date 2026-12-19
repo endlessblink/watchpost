@@ -248,6 +248,8 @@ mountBotsRoutes(app);
 require('./modules/working-here-proxy').mountWorkingHereProxy(app);
 // Short Hebrew titles for the home screens (cache filled by bin/wp-title-he).
 require('./modules/title-he').mountTitleHe(app);
+// "להזכיר לי" on a task (Q-74): the shared reminders file TermFleet's board, phone and bridge also read.
+require('./modules/task-reminders').mountTaskReminders(app);
 require('./health/paperbot-api').mountPaperbotHealth(app);
 
 // Usage snapshot (plan limits) - written to ~/.watchpost/data/usage.json by whoever reads the Claude Code usage card
