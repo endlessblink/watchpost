@@ -298,3 +298,60 @@ export function route(hash) {
   if (OLD_SCREENS.some(([k]) => k === h)) return { old: h };
   return { screen: SCREENS.includes(h) ? h : 'waiting' };
 }
+
+// ---------- "להזכיר לי" (Q-74, Noam approved 19.12.2026) ----------
+// Same key as TermFleet's shared reminders file: "<project folder, lower case>#<TASK-ID, dots -> dashes>".
+
+export function reminderKey(project, taskId) {
+  const p = String(project || '').trim().toLowerCase().split('/').filter(Boolean).pop() || '';
+  return `${p}#${String(taskId || '').trim().toUpperCase().replace(/\./g, '-')}`;
+}
+
+/** Hides tasks whose reminder is still ahead, marks the ones that came back, and lists the hidden ones (soonest first). */
+export function applyReminders(board, reminders, now = Date.now()) {
+  const byKey = new Map((reminders || []).map((r) => [reminderKey(r.project, r.taskId), r]));
+  const waiting = [];
+  for (const col of board) {
+    if (col.key === 'done') continue;
+    col.cards = col.cards.filter((c) => {
+      if (c.kind !== 'task' || !c.id) return true;
+      const r = byKey.get(reminderKey(c.project, c.id));
+      if (!r) return true;
+      const at = Date.parse(r.remindAt);
+      if (at > now) { waiting.push({ ...c, remindAt: r.remindAt, at }); return false; }
+      c.returned = true;
+      return true;
+    });
+  }
+  waiting.sort((a, b) => a.at - b.at);
+  return waiting;
+}
+
+const at = (d, h) => { const x = new Date(d); x.setHours(h, 0, 0, 0); return x; };
+const plusDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+
+/** The quick times: tonight 20:00 (only when it is more than 30 minutes away), tomorrow 09:00, in 3 days 09:00, next Sunday 09:00. */
+export function quickTimes(now = new Date()) {
+  const out = [];
+  const tonight = at(now, 20);
+  if (tonight - now > 30 * 60000) out.push({ key: 'tonight', label: 'הערב ב-20:00', at: tonight });
+  out.push({ key: 'tomorrow', label: 'מחר ב-09:00', at: at(plusDays(now, 1), 9) });
+  out.push({ key: 'in3', label: 'בעוד 3 ימים', at: at(plusDays(now, 3), 9) });
+  const toSunday = ((7 - now.getDay()) % 7) || 7;
+  out.push({ key: 'sunday', label: 'ביום ראשון הבא', at: at(plusDays(now, toSunday), 9) });
+  return out;
+}
+
+const DAYS_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+/** "היום 20:00" / "מחר 09:00" / "יום ראשון 09:00" / "22.12 09:00" */
+export function whenText(iso, now = new Date()) {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86400000);
+  if (diff === 0) return `היום ${hm}`;
+  if (diff === 1) return `מחר ${hm}`;
+  if (diff > 1 && diff < 7) return `יום ${DAYS_HE[d.getDay()]} ${hm}`;
+  return `${d.getDate()}.${d.getMonth() + 1} ${hm}`;
+}

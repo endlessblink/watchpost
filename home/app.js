@@ -2,6 +2,7 @@
 // Only the open screen loads data, and it refreshes only while the page is visible: no hidden frames polling.
 import {
   buildBoard, boardProjects, workingView, systemView, todayView, startOfToday, route, OLD_SCREENS, WEEK_MS, heTitle, filesText,
+  applyReminders, quickTimes, whenText,
 } from './model.mjs';
 
 const REFRESH_MS = 60000;
@@ -54,10 +55,13 @@ const weekDone = () => cached('weekdone', async () => {
 });
 // Short Hebrew titles, cached on the server by the hash of the English title (bin/wp-title-he). None -> the title as is.
 const heTitles = () => cached('he', async () => { try { return (await getJson('/api/title-he')).titles || {}; } catch { return {}; } }, 10 * 60000);
+// "להזכיר לי" (Q-74): the reminders file TermFleet's board and phone share. Unreadable -> nothing hidden.
+const reminders = () => cached('reminders', async () => { try { return (await getJson('/api/task-reminders')).reminders || []; } catch { return []; } }, 20000);
 async function getBoard(project = '') {
-  const [blocks, decs, wh, feed, he] = await Promise.all([allTasks(), decisions().catch(() => []), claims(), weekDone(), heTitles()]);
+  const [blocks, decs, wh, feed, he, rems] = await Promise.all([allTasks(), decisions().catch(() => []), claims(), weekDone(), heTitles(), reminders()]);
   const board = buildBoard(blocks, { decisions: decs, claims: wh, doneFeed: feed, project });
   for (const col of board) for (const c of col.cards) c.title = heTitle(c.title, he);
+  board.reminded = applyReminders(board, rems);
   return board;
 }
 
@@ -108,8 +112,8 @@ const loadingRows = `<div class="loading" aria-label="טוען">${'<i></i>'.repe
 const failed = (what) => `<div class="empty"><strong>לא הצלחתי לטעון את ${what}</strong>Watchpost לא ענה. אנסה שוב בעוד דקה.</div>`;
 const head = (title, sub = '', extra = '') => `<div class="head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${extra}</div>`;
 
-const card = (c) => `<article class="card ${c.kind === 'decision' ? 'decision' : ''}">
-  <div class="t" dir="auto">${esc(c.title)}</div>
+const card = (c) => `<article class="card ${c.kind === 'decision' ? 'decision' : ''} ${c.returned ? 'returned' : ''}" ${c.kind === 'task' && c.id ? `tabindex="0" role="button" data-card="${esc(c.key)}"` : ''}>
+  ${c.returned ? '<div class="back-tag">חזרה מתזכורת</div>' : ''}<div class="t" dir="auto">${esc(c.title)}</div>
   <div class="m"><span class="p">${esc(c.project)}${c.holder ? ` · ${esc(c.holder)}` : ''}</span><span class="a">${esc(c.age)}</span></div></article>`;
 
 const SCREENS = {
@@ -146,7 +150,15 @@ const SCREENS = {
     const col = (c) => `<section class="col" data-col="${c.key}"><h2><span>${c.label}</span><span class="n">${c.cards.length}</span></h2>
       <div class="cards">${c.cards.slice(0, LIMIT).map(card).join('') || '<div class="col-empty">אין כאן כלום</div>'}</div>
       ${c.cards.length > LIMIT ? `<button class="more" type="button" data-more="${c.key}">עוד ${c.cards.length - LIMIT}</button>` : ''}</section>`;
-    el.innerHTML = head('משימות', chosen ? '' : `${projects.length} פרויקטים עם משימות`, picker) + `<div class="board">${board.map(col).join('')}</div>`;
+    const snoozed = board.reminded.length ? `<details class="fine snoozed"><summary>ממתינות לתזכורת · ${board.reminded.length}</summary><div class="rows">${board.reminded.map((c) => `<div class="row" tabindex="0" role="button" data-card="${esc(c.key)}"><div class="main-col"><div class="title" dir="auto">${esc(c.title)}</div><div class="meta">${esc(c.project)} · <span class="ltr">${esc(c.id)}</span></div></div><div class="end">${esc(whenText(c.remindAt))}</div></div>`).join('')}</div></details>` : '';
+    el.innerHTML = head('משימות', chosen ? '' : `${projects.length} פרויקטים עם משימות`, picker) + `<div class="board">${board.map(col).join('')}</div>` + snoozed;
+    const byKey = new Map([...board.flatMap((c) => c.cards), ...board.reminded].map((c) => [c.key, c]));
+    const open = (e) => {
+      const t = e.target.closest('[data-card]'); if (!t || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault(); const c = byKey.get(t.dataset.card); if (c) openTask(c);
+    };
+    // On the board and the folded list themselves: the screen box is emptied into the page, so its own listeners are lost.
+    el.querySelectorAll('.board, .snoozed').forEach((x) => { x.addEventListener('click', open); x.addEventListener('keydown', open); });
 
     const btn = $('#picker-btn', el); const pop = $('#picker-pop', el);
     const close = () => { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
@@ -226,6 +238,60 @@ const systemData = () => cached('system', async () => {
   if (!vps.services && !bots.bots) throw new Error('no data');
   return systemView({ services: vps.services || [], bots: bots.bots || [] });
 });
+
+// ---------- one task, and "להזכיר לי" ----------
+
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+const remindersChanged = () => { cache.delete('reminders'); refreshCounts(); if (current === 'tasks') show('tasks', { quiet: true }); };
+
+function openTask(c) {
+  const ref = { project: c.project, taskId: c.id };
+  // Opening a task that came back from its reminder is what clears it.
+  if (c.returned) post('/api/task-reminders/clear', ref).then(remindersChanged).catch(() => {});
+  const dlg = document.createElement('dialog'); dlg.className = 'task-sheet';
+  dlg.innerHTML = `<form method="dialog" class="sheet-x"><button aria-label="סגירה">✕</button></form>
+    <div class="sheet-title" dir="auto">${esc(c.title)}</div>
+    <div class="meta">${esc(c.project)} · <span class="ltr">${esc(c.id)}</span>${c.holder ? ` · ${esc(c.holder)}` : ''}${c.age ? ` · ${esc(c.age)}` : ''}</div>
+    ${c.remindAt ? `<p class="sheet-note">תחזור ${esc(whenText(c.remindAt))}</p>` : ''}
+    <h2 class="section-title">להזכיר לי</h2>
+    <div class="quick">${quickTimes().map((q) => `<button type="button" class="btn-outline" data-at="${q.at.toISOString()}">${q.label}</button>`).join('')}</div>
+    ${c.remindAt ? '<button type="button" class="more-link" data-clear>לבטל את התזכורת</button>' : ''}
+    <div class="inline-msg" hidden></div>`;
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  const fail = () => { const m = $('.inline-msg', dlg); m.hidden = false; m.textContent = 'זה לא הצליח. אפשר לנסות שוב.'; };
+  dlg.addEventListener('click', async (e) => {
+    if (e.target === dlg) { dlg.close(); return; }
+    const b = e.target.closest('[data-at],[data-clear]'); if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.dataset.at) {
+        const prev = c.remindAt;
+        await post('/api/task-reminders', { ...ref, title: c.title, remindAt: b.dataset.at });
+        dlg.close(); remindersChanged();
+        undoLine(`המשימה תחזור ${whenText(b.dataset.at)}`, () => (prev
+          ? post('/api/task-reminders', { ...ref, title: c.title, remindAt: prev })
+          : post('/api/task-reminders/clear', ref)).then(remindersChanged));
+      } else {
+        await post('/api/task-reminders/clear', ref); dlg.close(); remindersChanged();
+      }
+    } catch { b.disabled = false; fail(); }
+  });
+  dlg.showModal();
+}
+
+function undoLine(text, undo) {
+  document.querySelector('.undo-line')?.remove();
+  const bar = document.createElement('div'); bar.className = 'undo-line'; bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span>${esc(text)}</span><button type="button">ביטול</button>`;
+  document.body.append(bar);
+  const t = setTimeout(() => bar.remove(), 6000);
+  bar.querySelector('button').addEventListener('click', () => { clearTimeout(t); bar.remove(); undo().catch(() => {}); });
+}
 
 async function take(button, path, body) {
   button.disabled = true;
