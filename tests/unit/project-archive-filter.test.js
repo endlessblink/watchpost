@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../../classic.html', import.meta.url), 'utf8');
 const start = html.indexOf('function applyFilter(items)');
 const code = html.slice(start, html.indexOf('function render()', start));
 describe('everyday project selection', () => {
