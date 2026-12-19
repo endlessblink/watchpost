@@ -90,10 +90,19 @@ async function touch() {
     const dir = path.join(cfg.home, 'leases', agent.replace(/[^A-Za-z0-9._:-]/g, '_').replace(/:/g, '__'));
     const stamp = path.join(dir, '.touched');
     const interval = Math.max(1, Number(process.env.WP_TOUCH_EVERY) || 600) * 1000;
-    try { if (Date.now() - fs.statSync(stamp).mtimeMs < interval) return; } catch { /* first renewal */ }
+    let last = null;
+    try { last = fs.statSync(stamp).mtime; if (Date.now() - last.getTime() < interval) return; } catch { /* first renewal */ }
+    // BUG-1722: note the time BEFORE sending. The hook's 1-second limit can cut this process off after Watchpost applied
+    // the renewal; a renewal cut off mid-way still counts for its interval. Only a renewal that clearly failed is undone,
+    // so the next prompt tries again.
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(stamp, '');
     const result = await sync.touchAll({ ...cfg, deadlineAt: Date.now() + 700 }, agent);
-    if (result.leases.every(l => l.code === 0)) fs.writeFileSync(stamp, '');
-    else warn('Watchpost renewal failed or unavailable; ownership is unverified. Report this and use read-only diagnosis; mutable offline work requires the documented offline begin admission.');
+    if (result.leases.every(l => l.code === 0)) return;
+    // A request that timed out may have landed (outcomeUnknown): it counts. One known not to have landed is tried again.
+    const notSent = result.leases.some(l => l.code !== 0 && !(l.failure && l.failure.outcomeUnknown));
+    if (notSent) try { if (last) fs.utimesSync(stamp, last, last); else fs.unlinkSync(stamp); } catch { /* best effort */ }
+    warn('Watchpost renewal failed or unavailable; ownership is unverified. Report this and use read-only diagnosis; mutable offline work requires the documented offline begin admission.');
 }
 
 async function hook(action, project = process.cwd()) {
