@@ -39,7 +39,7 @@ describe('tasks board across projects', () => {
   it('a card shows title, project, holder only when someone holds it, and an age only when the time is known', () => {
     const board = buildBoard(blocks, { now: NOW, claims: { claims: [{ task_id: 'T-2', project: 'desk', holder: { name: 'codex/t2', kind: 'codex' } }] } });
     const working = board[1].cards;
-    expect(working[0]).toMatchObject({ title: 'בעבודה', project: 'desk', holder: 'codex/t2', age: 'לפני 2 ימים' });
+    expect(working[0]).toMatchObject({ title: 'בעבודה', project: 'desk', holder: 'Codex', age: 'לפני 2 ימים' });
     expect(working[1]).toMatchObject({ title: 'English title', project: 'termfleet', holder: null, age: '' });
     expect(JSON.stringify(board)).not.toMatch(/no holder|50%/);
   });
@@ -104,8 +104,8 @@ describe('who works where (Hey, I\'m Working Here)', () => {
     expect(v.claims.map((c) => [c.claimId, c.stale])).toEqual([['C-2', true], ['C-1', false]]);
     expect(v.claims[1]).toMatchObject({ files: ['server.mjs', 'app/'], lastSeen: 'לפני 5 דק׳', since: 'לפני שעה' });
     expect(v.issues).toEqual([
-      { id: 'TF-1', title: 'פעילה', holder: 'claude/a', canTake: false },
-      { id: 'TF-9', title: 'אין לה אף אחד', holder: null, canTake: true },
+      { id: 'TF-9', title: 'אין לה אף אחד', holder: null },
+      { id: 'TF-1', title: 'פעילה', holder: 'claude/a' },
     ]);
   });
 
@@ -193,5 +193,57 @@ describe('detailHe unknown parts', () => {
     const { detailHe } = await import('../../home/model.mjs');
     expect(detailHe('Main: ? / Gateway: ?')).toBe('');
     expect(detailHe('Main: exited / Gateway: ?')).toBe('ראשי: נעצר');
+  });
+});
+
+describe('coordinator review fixes (19.12)', () => {
+  it('names holders the way a person reads them, branch apart', async () => {
+    const { holderLabel, workingView } = await import('../../home/model.mjs');
+    expect(holderLabel({ name: 'claude/claude/ship-through-line', kind: 'claude' })).toBe('Claude');
+    expect(holderLabel({ name: 'codex/tf-071', kind: 'codex' })).toBe('Codex');
+    expect(holderLabel({ name: 'Desk', kind: 'bot' })).toBe('בוט Desk');
+    expect(holderLabel({ name: 'noam', kind: 'human' })).toBe('נועם');
+    const v = workingView({ claims: [{ claim_id: 'C-1', holder: { name: 'claude/x', kind: 'claude' }, paths: [] }], issues: [] });
+    expect(v.claims[0]).toMatchObject({ holder: 'Claude', branch: 'claude/x' });
+  });
+
+  it('locked files: the count and at most two names', async () => {
+    const { filesText } = await import('../../home/model.mjs');
+    expect(filesText([])).toBe('');
+    expect(filesText(['a.md'])).toBe('a.md');
+    expect(filesText(['a.md', 'b.md'])).toBe('2 קבצים: a.md, b.md');
+    expect(filesText(['a', 'b', 'c', 'd'])).toBe('4 קבצים: a, b…');
+  });
+
+  it('issues: unheld first, then newest; no take button field', async () => {
+    const { workingView } = await import('../../home/model.mjs');
+    const v = workingView({ claims: [], issues: [
+      { tf_id: 'TF-3', title_he: 'a', holder: 'x' }, { tf_id: 'TF-2', title_he: 'b', holder: null }, { tf_id: 'TF-10', title_he: 'c', holder: null }] });
+    expect(v.issues.map((i) => i.id)).toEqual(['TF-10', 'TF-2', 'TF-3']);
+    expect(v.issues[0]).not.toHaveProperty('canTake');
+  });
+
+  it('Hebrew titles come from the cache by the hash of the English title', async () => {
+    const { titleHash, heTitle } = await import('../../home/model.mjs');
+    const map = { [titleHash('Clean the server')]: 'ניקוי השרת' };
+    expect(titleHash('Clean the server')).toMatch(/^[0-9a-f]{8}$/);
+    expect(titleHash('Clean the server ')).toBe(titleHash('Clean the server'));
+    expect(heTitle('Clean the server', map)).toBe('ניקוי השרת');
+    expect(heTitle('Clean the server, again', map)).toBe('Clean the server, again');
+    expect(heTitle('כבר בעברית', map)).toBe('כבר בעברית');
+    expect(heTitle('x', null)).toBe('x');
+  });
+
+  it('the logo is the ship alone, no name beside it', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
+    expect(html).toMatch(/<div class="nav-logo"><img src="home\/ship.svg"[^>]*><\/div>/);
+  });
+
+  it('waiting shows the 5 newest to review with an expand, and issues have no take button', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../home/app.js'), 'utf8');
+    expect(src).toMatch(/const FIRST = 5;/);
+    expect(src).toMatch(/הכול ›/);
+    expect(src).not.toMatch(/data-take-issue/);
+    expect(src).toMatch(/setCount\('tasks', String\(board\[1\]\.cards\.length \+ board\[2\]\.cards\.length\)\)/);
   });
 });

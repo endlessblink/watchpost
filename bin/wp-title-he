@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+'use strict';
+// wp-title-he — short Hebrew titles for the Watchpost home screens (Noam 19.12.2026).
+//
+//   wp-title-he missing [--out file.json]   English titles the home shows that have no Hebrew yet: [{hash, title}]
+//   wp-title-he add <file.json>             merge translations: {"<hash>": "<hebrew>"} or [{hash, he}]
+//   wp-title-he stats                       how many are cached, how many are missing
+//
+// The cache is keyed by the hash of the English title, so only new or changed titles need translating.
+// Watchpost is read through WATCHPOST_URL only. Translating is up to the caller (a person or an agent);
+// this tool calls no language model.
+
+const fs = require('fs');
+const path = require('path');
+const { readTitles, cacheFile } = require('../modules/title-he');
+
+const BASE = (process.env.WATCHPOST_URL || 'http://localhost:6010').replace(/\/+$/, '');
+const HAS_HEBREW = /[֐-׿]/;
+
+async function get(p) {
+    const r = await fetch(BASE + p, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
+    return r.json();
+}
+
+/** Every English title the home screens can show: tasks, decisions, the week's events, Working Here issues and claims. */
+async function shownTitles() {
+    const { boardProjects } = await import('../home/model.mjs');
+    const titles = new Set();
+    const projects = boardProjects(await get('/api/projects/enriched'));
+    for (const p of projects) {
+        try { for (const t of (await get(`/api/project-tasks?project=${encodeURIComponent(p.name)}`)).tasks || []) if (t.status !== 'done') titles.add(t.title); } catch { /* one project down is fine */ }
+        // Done tasks show only through the week's events, read below.
+    }
+    try { for (const d of (await get('/api/decisions?state=pending')).decisions || []) titles.add(d.title); } catch { /* none */ }
+    try {
+        const since = new Date(Date.now() - 7 * 864e5).toISOString();
+        for (const i of (await get(`/api/today?since=${encodeURIComponent(since)}`)).items || []) titles.add(i.title);
+    } catch { /* none */ }
+    try {
+        // Through Watchpost when it forwards Working Here; else straight from the service (WORKING_HERE_URL).
+        const s = await get('/api/working-here/state').catch(async () => {
+            const r = await fetch(require('../modules/working-here-proxy').target() + '/api/working-here/state', { signal: AbortSignal.timeout(8000) });
+            if (!r.ok) throw new Error(`working-here: HTTP ${r.status}`);
+            return r.json();
+        });
+        for (const i of s.issues || []) titles.add(i.title_he);
+        for (const c of s.claims || []) titles.add(c.title_he);
+    } catch { /* not connected */ }
+    return [...titles].filter((t) => typeof t === 'string' && t.trim() && !HAS_HEBREW.test(t));
+}
+
+async function missing() {
+    const { titleHash } = await import('../home/model.mjs');
+    const have = readTitles();
+    const seen = new Set();
+    const out = [];
+    for (const title of await shownTitles()) {
+        const hash = titleHash(title);
+        if (have[hash] || seen.has(hash)) continue;
+        seen.add(hash);
+        out.push({ hash, title: title.trim() });
+    }
+    return out;
+}
+
+function writeCache(titles) {
+    const file = cacheFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, updated_at: new Date().toISOString(), titles }, null, 1));
+    fs.renameSync(tmp, file);
+}
+
+function add(file) {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const pairs = Array.isArray(raw) ? raw.map((x) => [x.hash, x.he]) : Object.entries(raw);
+    const titles = readTitles();
+    let added = 0;
+    for (const [hash, he] of pairs) {
+        if (!/^[0-9a-f]{8}$/.test(String(hash)) || typeof he !== 'string' || !HAS_HEBREW.test(he)) continue;
+        const clean = he.replace(/\s+/g, ' ').trim();
+        if (clean.split(' ').length > 12) continue; // short titles only
+        if (titles[hash] !== clean) { titles[hash] = clean; added++; }
+    }
+    writeCache(titles);
+    return { added, total: Object.keys(titles).length };
+}
+
+async function main(argv) {
+    const [cmd, ...rest] = argv;
+    if (cmd === 'missing') {
+        const list = await missing();
+        const i = rest.indexOf('--out');
+        if (i >= 0 && rest[i + 1]) { fs.writeFileSync(rest[i + 1], JSON.stringify(list, null, 1)); console.log(`wp-title-he: ${list.length} titles need Hebrew -> ${rest[i + 1]}`); }
+        else console.log(JSON.stringify(list, null, 1));
+        return 0;
+    }
+    if (cmd === 'add' && rest[0]) { const r = add(rest[0]); console.log(`wp-title-he: added ${r.added}, cached ${r.total}`); return 0; }
+    if (cmd === 'stats') { const m = await missing(); console.log(`wp-title-he: cached ${Object.keys(readTitles()).length}, missing ${m.length}`); return 0; }
+    console.error('usage: wp-title-he missing [--out file] | add <file.json> | stats');
+    return 2;
+}
+
+if (require.main === module) main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error(`wp-title-he: ${e.message}`); process.exit(1); });
+module.exports = { add, missing };

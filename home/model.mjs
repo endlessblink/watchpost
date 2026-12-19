@@ -67,7 +67,7 @@ export function holderMap(state) {
   const map = new Map();
   for (const c of (state && state.claims) || []) {
     if (!c || !c.task_id || !c.holder) continue;
-    const name = c.holder.name || '';
+    const name = holderLabel(c.holder);
     if (c.project) map.set(`${c.project}:${c.task_id}`, name);
     if (!map.has(c.task_id)) map.set(c.task_id, name);
   }
@@ -155,15 +155,54 @@ export function workingView(state, now = Date.now()) {
   if (!state || !Array.isArray(state.claims)) return null;
   const claims = state.claims.map((c) => ({
     claimId: c.claim_id, task: c.title_he || c.task_id || '', taskId: c.task_id || '', project: c.project || '',
-    holder: (c.holder && c.holder.name) || '', lastSeen: sinceText(c.last_seen_at, now),
+    holder: holderLabel(c.holder), branch: (c.holder && c.holder.name) || '', lastSeen: sinceText(c.last_seen_at, now),
     files: (c.paths || []).map(shortPath), since: sinceText(c.claimed_at, now),
     stale: c.state === 'stale',
   }));
   claims.sort((a, b) => Number(b.stale) - Number(a.stale));
-  const issues = (state.issues || []).map((i) => ({
-    id: i.tf_id || '', title: i.title_he || '', holder: i.holder || null, canTake: !i.holder,
-  }));
+  // Unheld first, then newest (a higher TF number is newer). Taking an issue is not in the contract yet: no button.
+  const num = (id) => Number((String(id).match(/\d+/) || [0])[0]);
+  const issues = (state.issues || []).map((i) => ({ id: i.tf_id || '', title: i.title_he || '', holder: i.holder || null }))
+    .sort((a, b) => Number(!!a.holder) - Number(!!b.holder) || num(b.id) - num(a.id));
   return { claims, issues, active: claims.filter((c) => !c.stale).length };
+}
+
+const KIND_LABEL = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', gemini: 'Gemini' };
+
+/** Who holds a claim, as a person reads it: "Claude", "Codex", "בוט Desk", "נועם". The branch-like name is shown apart. */
+export function holderLabel(holder) {
+  if (!holder) return '';
+  const name = String(holder.name || '');
+  if (KIND_LABEL[holder.kind]) return KIND_LABEL[holder.kind];
+  if (holder.kind === 'bot') return `בוט ${name.replace(/^bot[/:-]?/i, '') || ''}`.trim();
+  if (holder.kind === 'human') return name.toLowerCase() === 'noam' ? 'נועם' : name;
+  return name;
+}
+
+/** "3 קבצים: a, b" — the count and at most two short names. */
+export function filesText(files) {
+  if (!files || !files.length) return '';
+  const names = files.slice(0, 2).join(', ');
+  return files.length === 1 ? names : `${files.length} קבצים: ${names}${files.length > 2 ? '…' : ''}`;
+}
+
+// ---------- Hebrew titles ----------
+
+/** FNV-1a of the English title: the cache key, so a changed title gets a new translation. */
+export function titleHash(title) {
+  let h = 0x811c9dc5;
+  const s = String(title || '').trim();
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+
+const HAS_HEBREW = /[֐-׿]/;
+
+/** The cached short Hebrew title when there is one; Hebrew titles and unknown ones stay as they are. */
+export function heTitle(title, map) {
+  const s = String(title || '');
+  if (!s || HAS_HEBREW.test(s) || !map) return s;
+  return map[titleHash(s)] || s;
 }
 
 // ---------- system ----------

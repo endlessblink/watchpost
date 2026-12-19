@@ -1,7 +1,7 @@
 // Watchpost home (redesign approved by Noam 19.12.2026). One labeled menu, five screens.
 // Only the open screen loads data, and it refreshes only while the page is visible: no hidden frames polling.
 import {
-  buildBoard, boardProjects, workingView, systemView, todayView, startOfToday, route, OLD_SCREENS, WEEK_MS,
+  buildBoard, boardProjects, workingView, systemView, todayView, startOfToday, route, OLD_SCREENS, WEEK_MS, heTitle, filesText,
 } from './model.mjs';
 
 const REFRESH_MS = 60000;
@@ -52,9 +52,13 @@ const claims = () => cached('working', async () => {
 const weekDone = () => cached('weekdone', async () => {
   try { return (await getJson(`/api/today?since=${encodeURIComponent(new Date(Date.now() - WEEK_MS).toISOString())}`)).items || []; } catch { return []; }
 });
+// Short Hebrew titles, cached on the server by the hash of the English title (bin/wp-title-he). None -> the title as is.
+const heTitles = () => cached('he', async () => { try { return (await getJson('/api/title-he')).titles || {}; } catch { return {}; } }, 10 * 60000);
 async function getBoard(project = '') {
-  const [blocks, decs, wh, feed] = await Promise.all([allTasks(), decisions().catch(() => []), claims(), weekDone()]);
-  return buildBoard(blocks, { decisions: decs, claims: wh, doneFeed: feed, project });
+  const [blocks, decs, wh, feed, he] = await Promise.all([allTasks(), decisions().catch(() => []), claims(), weekDone(), heTitles()]);
+  const board = buildBoard(blocks, { decisions: decs, claims: wh, doneFeed: feed, project });
+  for (const col of board) for (const c of col.cards) c.title = heTitle(c.title, he);
+  return board;
 }
 
 // ---------- menu ----------
@@ -118,9 +122,14 @@ const SCREENS = {
       el.innerHTML = head('מחכה לך') + '<div class="empty"><strong>אין כלום שמחכה לך</strong>כשסוכן יסיים משהו שצריך את הבדיקה או ההחלטה שלך, הוא יופיע כאן.</div>';
       return;
     }
+    const newest = [...review].sort((a, b) => b.at - a.at);
+    const FIRST = 5;
     el.innerHTML = head('מחכה לך', `${decCards.length ? `${decCards.length} החלטות · ` : ''}${review.length} משימות לבדיקה שלך`)
-      + (decCards.length ? `<h2 class="section-title">החלטות</h2><div class="rows">${decCards.map(row).join('')}</div>` : '')
-      + (review.length ? `<h2 class="section-title">לבדיקה שלך</h2><div class="rows">${review.map(row).join('')}</div>` : '');
+      + (decCards.length ? `<h2 class="section-title">החלטות · ${decCards.length}</h2><div class="rows">${decCards.map(row).join('')}</div>` : '')
+      + (review.length ? `<h2 class="section-title">לבדיקה שלך · ${review.length}</h2><div class="rows" id="review-rows">${newest.slice(0, FIRST).map(row).join('')}</div>`
+        + (review.length > FIRST ? `<button class="more-link" type="button" id="review-all">הכול ›</button>` : '') : '');
+    const all = $('#review-all', el);
+    if (all) all.addEventListener('click', () => { $('#review-rows', el).innerHTML = newest.map(row).join(''); all.remove(); });
   },
 
   async tasks(el) {
@@ -160,33 +169,36 @@ const SCREENS = {
       return;
     }
     const v = workingView(state);
+    if (v) { const he = await heTitles(); v.claims.forEach((c) => { c.task = heTitle(c.task, he); }); v.issues.forEach((i) => { i.title = heTitle(i.title, he); }); }
     if (!v) {
       el.innerHTML = head('מי עובד איפה') + '<div class="empty"><strong>הכלי עוד לא מחובר</strong>כש-"Hey, I\'m Working Here" יתחבר ל-Watchpost, יופיע כאן מי עובד על איזו משימה ועל אילו קבצים.</div>';
       return;
     }
     const claimRows = v.claims.map((c) => `<tr class="${c.stale ? 'stale' : ''}">
-      <td><div dir="auto">${esc(c.task)}</div><div class="sub">${esc(c.project)}${c.taskId ? ` · <span class="ltr">${esc(c.taskId)}</span>` : ''}</div></td>
-      <td><div class="ltr">${esc(c.holder)}</div><div class="sub">${c.stale ? 'לא נשמע ' : 'נשמע '}${esc(c.lastSeen)}</div></td>
-      <td class="files">${c.files.slice(0, 3).map(esc).join(', ') + (c.files.length > 3 ? ` <span class="sub">ועוד ${c.files.length - 3}</span>` : '') || '<span class="sub">—</span>'}</td>
+      <td><div dir="auto">${esc(c.task)}</div><div class="sub">${esc(c.project)}${c.taskId && c.taskId !== c.task ? ` · <span class="ltr">${esc(c.taskId)}</span>` : ''}</div></td>
+      <td><div dir="auto">${esc(c.holder)}</div><div class="sub">${c.stale ? 'לא נשמע ' : 'נשמע '}${esc(c.lastSeen)}</div>${c.branch && c.branch !== c.holder ? `<div class="sub ltr branch">${esc(c.branch)}</div>` : ''}</td>
+      <td class="files" title="${esc(c.files.join(', '))}">${esc(filesText(c.files)) || '<span class="sub">—</span>'}</td>
       <td class="sub nowrap">${esc(c.since)}</td>
       <td>${c.stale ? `<button class="btn-outline" type="button" data-take="${esc(c.claimId)}">לקחת</button>` : ''}</td></tr>`).join('');
-    const issueRows = v.issues.map((i) => `<div class="row"><div class="kind ltr">${esc(i.id)}</div><div class="main-col"><div class="title" dir="auto">${esc(i.title)}</div><div class="meta">${i.holder ? `<span class="ltr">${esc(i.holder)}</span>` : 'אף אחד'}</div></div>
-      ${i.canTake ? `<button class="btn-outline" type="button" data-take-issue="${esc(i.id)}">לקחת</button>` : ''}</div>`).join('');
+    const issueRow = (i) => `<div class="row"><div class="kind ltr">${esc(i.id)}</div><div class="main-col"><div class="title" dir="auto" title="${esc(i.title)}">${esc(i.title)}</div><div class="meta">${i.holder ? `<span class="ltr">${esc(i.holder)}</span>` : 'אף אחד'}</div></div></div>`;
+    const ISSUES = 8;
+    const issueRows = v.issues.slice(0, ISSUES).map(issueRow).join('');
     el.innerHTML = head('מי עובד איפה', `${v.active} עובדים עכשיו`)
       + (v.claims.length ? `<table class="table"><thead><tr><th>משימה</th><th>מי</th><th>קבצים נעולים</th><th>מאז</th><th></th></tr></thead><tbody>${claimRows}</tbody></table>`
         : '<div class="empty"><strong>אף אחד לא עובד עכשיו</strong></div>')
-      + `<h2 class="section-title">תקלות פתוחות</h2>`
-      + (v.issues.length ? `<div class="rows">${issueRows}</div>` : '<div class="empty">אין תקלות פתוחות.</div>');
+      + `<h2 class="section-title">תקלות פתוחות · ${v.issues.length}</h2>`
+      + (v.issues.length ? `<div class="rows" id="issue-rows">${issueRows}</div>` + (v.issues.length > ISSUES ? '<button class="more-link" type="button" id="issues-all">הכול ›</button>' : '') : '<div class="empty">אין תקלות פתוחות.</div>');
+    const allIssues = $('#issues-all', el);
+    if (allIssues) allIssues.addEventListener('click', () => { $('#issue-rows', el).innerHTML = v.issues.map(issueRow).join(''); allIssues.remove(); });
 
     el.querySelectorAll('[data-take]').forEach((b) => b.addEventListener('click', () => take(b, '/api/working-here/takeover',
       { claim_id: b.dataset.take, new_holder: { name: 'noam', kind: 'human' }, why: 'נועם לקח מהמסך' })));
-    // Taking an issue nobody holds is not in the contract (v1) yet; the button says so when the tool refuses.
-    el.querySelectorAll('[data-take-issue]').forEach((b) => b.addEventListener('click', () => take(b, '/api/working-here/claim',
-      { task_id: b.dataset.takeIssue, holder: { name: 'noam', kind: 'human' } })));
   },
 
   async today(el) {
-    const v = todayView(await getJson(`/api/today?since=${encodeURIComponent(startOfToday())}`));
+    const [raw, he] = await Promise.all([getJson(`/api/today?since=${encodeURIComponent(startOfToday())}`), heTitles()]);
+    const v = todayView(raw);
+    v.items.forEach((i) => { i.title = heTitle(i.title, he); });
     const audit = v.audit ? `<div class="audit ${v.audit.stale ? 'stale' : ''}"><div dir="auto">${esc(v.audit.text)}</div>
       <div class="meta">${v.audit.stale ? `הבדיקה הלילית האחרונה רצה ${esc(v.audit.age)}, לא הלילה` : `הבדיקה הלילית · ${esc(v.audit.time)}`}</div></div>` : '';
     const rows = v.items.map((i) => `<div class="row"><div class="kind ${esc(i.kind)}">${esc(i.kindHe)}</div><div class="main-col"><div class="title" dir="auto">${esc(i.title)}</div><div class="meta">${esc(i.project)}</div></div><div class="end">${esc(i.time)}</div></div>`).join('');
