@@ -10,7 +10,7 @@ describe('Project switcher regression coverage', () => {
     // (badge + popover + search + per-project meta) was replaced with a
     // bare <select id="project-select"> that rendered as the native dropdown.
     it('keeps the project-switcher badge + popover markup in the header', () => {
-        const html = readRepoFile('index.html');
+        const html = readRepoFile('classic.html');
 
         expect(html).toContain('id="active-project-badge"');
         expect(html).toContain('id="bar-name"');
@@ -41,7 +41,7 @@ describe('Project switcher regression coverage', () => {
     });
 
     it('always shows which project is on and follows the server', () => {
-        const html = readRepoFile('index.html');
+        const html = readRepoFile('classic.html');
 
         expect(html).toContain('id="bar-name"');
         expect(html).toContain('id="bar-thumb"');
@@ -51,7 +51,7 @@ describe('Project switcher regression coverage', () => {
     });
 
     it('wires the switcher to the activate API and broadcasts to iframes', () => {
-        const html = readRepoFile('index.html');
+        const html = readRepoFile('classic.html');
 
         expect(html).toContain("'/api/projects/'");
         expect(html).toContain("'/activate'");
@@ -62,7 +62,7 @@ describe('Project switcher regression coverage', () => {
     });
 
     it('supports keyboard nav + search filtering in the popover', () => {
-        const html = readRepoFile('index.html');
+        const html = readRepoFile('classic.html');
 
         // Search input feeds the filter
         expect(html).toMatch(/search\.addEventListener\(\s*'input'/);
