@@ -246,6 +246,8 @@ mountVpsRoutes(app);
 mountBotsRoutes(app);
 // "Hey, I'm Working Here" (who holds which task and files): forwarded to its own service (WORKING_HERE_URL).
 require('./modules/working-here-proxy').mountWorkingHereProxy(app);
+// Short Hebrew titles for the home screens (cache filled by bin/wp-title-he).
+require('./modules/title-he').mountTitleHe(app);
 require('./health/paperbot-api').mountPaperbotHealth(app);
 
 // Usage snapshot (plan limits) - written to ~/.watchpost/data/usage.json by whoever reads the Claude Code usage card

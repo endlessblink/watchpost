@@ -127,3 +127,8 @@ details.fine summary:hover{color:var(--text)}
 .title[dir="auto"],.card .t,.audit>div:first-child,.picker-btn span{text-align:right}
 .rows+details.fine{border-top:0;margin-top:8px}
 .table td.nowrap{white-space:nowrap}.table td.files{max-width:320px}
+.more-link{margin-top:10px;background:none;border:0;color:var(--accent);font:inherit;font-size:14px;cursor:pointer;padding:6px 2px}
+.more-link:hover{text-decoration:underline}
+.more-link:focus-visible{outline:1px solid var(--accent);outline-offset:2px;border-radius:4px}
+.table .branch{font-size:12px;opacity:.8}
+.card .t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
