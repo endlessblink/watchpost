@@ -283,7 +283,7 @@ export function startOfToday(now = Date.now()) {
 
 // ---------- screens and the old addresses ----------
 
-export const SCREENS = ['waiting', 'tasks', 'working', 'today', 'system', 'settings'];
+export const SCREENS = ['waiting', 'line', 'tasks', 'working', 'today', 'system', 'settings'];
 
 /** The old tabs: hidden from the menu, still reachable at classic.html#<key> and from Settings. */
 export const OLD_SCREENS = [
