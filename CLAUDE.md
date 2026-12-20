@@ -17,6 +17,10 @@ Commands: `tui`, `dashboard`, `status`, `stop`, `install`, `archive`, `discover`
 Always pass the current repository path as the `cwd` query parameter to scope commands:
 `curl -sG --data-urlencode "cwd=$(pwd)" http://localhost:6010/api/status`
 
+Every write (POST and the rest) sends the agents key (20.12.2026; rule in `docs/write-guard.md`): in a shell
+`sed 's/^/Authorization: Bearer /' ~/.config/watchpost/agent-write.key | curl -H @- -X POST ...`, in Node
+`lib/write-key.js`, in Python the same file as an `Authorization: Bearer <key>` header.
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/discover` | GET | Full API manifest with all endpoints, CLI commands, and data locations |
