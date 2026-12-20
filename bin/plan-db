@@ -425,11 +425,18 @@ class Tasks:
 
     def _canonical_plan(self):
         if self._canonical is None:
-            # Read in place, also for context: the reader opens the store read-only (query_only) inside one transaction,
-            # which is already a consistent snapshot. 20.12: copying TermFleet's 2.1 GB plan store to a temp folder on every
-            # context call took longer than wp-task's timeout on a busy disk, so every claim said "Watchpost unreachable",
-            # and each killed call left its copy behind (8 GB by evening), which made the disk busier still.
-            source = canonical_snapshot(self.canonical)
+            # 20.12: copying TermFleet's 2.1 GB plan store to a temp folder on every context call took longer than Watchpost's
+            # 60 s plan-db limit on a busy disk, so every claim said "Watchpost unreachable", and each killed call left its
+            # copy behind (8 GB by evening). Context must never create files beside the store, so it reads in place only
+            # when a live writer already keeps both WAL sidecars there (the reader opens it read-only, in one transaction:
+            # a consistent snapshot that adds nothing); otherwise, and for a rollback journal, it keeps the old snapshot.
+            db = Path(self.canonical)
+            sidecars = [db.with_name(db.name + s) for s in ('-wal', '-shm')]
+            if self.readonly and not (all(s.exists() for s in sidecars) and not db.with_name(db.name + '-journal').exists()):
+                with context_snapshot(db) as snapshot:
+                    source = canonical_snapshot(str(snapshot))
+            else:
+                source = canonical_snapshot(self.canonical)
             aliases = {}
             tasks = {}
             for t in source['tasks']:

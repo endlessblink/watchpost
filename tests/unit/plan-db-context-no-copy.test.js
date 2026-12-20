@@ -14,6 +14,10 @@ describe('plan-db context on a canonical plan store', () => {
     it('reads the store in place and never copies it', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'context-no-copy-'));
         const f = { root, ...createCanonicalPlan(root) }; owned.push(f);
+        // Like TermFleet's store: a live writer keeps it in WAL mode, so both sidecars are already there.
+        f.db.pragma('journal_mode = WAL'); f.db.pragma('user_version = 1');
+        expect(fs.existsSync(`${f.dbPath}-wal`) && fs.existsSync(`${f.dbPath}-shm`)).toBe(true);
+        const filesBefore = fs.readdirSync(path.dirname(f.dbPath)).sort();
         const log = path.join(root, 'copies.jsonl');
         const r = spawnSync('python3', [path.join(repo, 'tests/fixtures/plan-db-copy-spy.py'), path.join(repo, 'bin/plan-db'),
             '--cwd', root, 'context'], { encoding: 'utf8', env: { ...process.env, COPY_SPY_LOG: log,
@@ -22,5 +26,7 @@ describe('plan-db context on a canonical plan store', () => {
         expect(r.stdout).toContain('REC.1');
         const copies = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
         expect(copies.filter(c => path.resolve(c.src) === path.resolve(f.dbPath))).toEqual([]);
+        expect(fs.readdirSync(path.dirname(f.dbPath)).filter(n => n !== 'copies.jsonl').sort())
+            .toEqual(filesBefore.filter(n => n !== 'copies.jsonl'));
     });
 });
