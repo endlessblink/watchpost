@@ -37,6 +37,7 @@
         </div>
 
         <nav class="tabs" aria-label="Sections">
+            <button class="tab line" data-panel="line" type="button" title="פס ייצור" aria-label="פס ייצור"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16h12a2.5 2.5 0 0 1 0 5H6a2.5 2.5 0 0 1 0-5zM8 18.5h.01M12 18.5h.01M16 18.5h.01"/><rect x="11" y="7" width="7" height="6" rx="1"/><path d="M8 10H3M5 8l-2 2 2 2"/></svg></span><span class="label">פס ייצור</span></button>
             <button class="tab builds" data-panel="builds" title="Releases" aria-label="Releases"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><path d="m7 5 2 2-2 2m0 1 2 2-2 2m0 1 2 2-2 2"/></svg></span><span class="label">Releases</span></button>
             <button class="tab factory" data-panel="factory" type="button" title="Factory" aria-label="Factory"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10l6 3V8l6 3V3h4v18zM7 17h1m4 0h1m4 0h1"/></svg></span><span class="label">Factory</span></button>
             <button class="tab projects" data-panel="projects" title="Projects" aria-label="Projects"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></span><span class="label">Projects</span></button>
@@ -92,6 +93,10 @@
         </button>
     </header>
     <main class="content">
+        <!-- Assembly Line, its own item since 20.12.2026 (it was a section of Projects) -->
+        <div id="line" class="panel">
+            <iframe data-src="/line/" title="פס ייצור"></iframe>
+        </div>
         <div id="builds" class="panel">
             <iframe data-src="/builds" title="Releases"></iframe>
         </div>

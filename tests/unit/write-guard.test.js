@@ -87,7 +87,7 @@ describe('write guard, enforce', () => {
     it('every served page carries the token, and it is accepted', async () => {
         const token = await s.page('/kanban/');
         expect(token).toBeTruthy();
-        for (const route of ['/', '/index.html', '/flow/', '/controlroom/', '/vps/', '/skills/', '/builds', '/factory', '/factory/floor']) expect(await s.page(route), route).toBe(token);
+        for (const route of ['/', '/index.html', '/flow/', '/controlroom/', '/vps/', '/skills/', '/builds', '/factory', '/factory/floor', '/line/']) expect(await s.page(route), route).toBe(token);
         expect((await s.status({ 'X-Watchpost-Page': token, Origin: `http://localhost:${s.port}` })).status).toBe(200);
     });
 
