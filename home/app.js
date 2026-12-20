@@ -68,6 +68,7 @@ async function getBoard(project = '') {
 // ---------- menu ----------
 
 const ICONS = {
+  line: '<path d="M6 16h12a2.5 2.5 0 0 1 0 5H6a2.5 2.5 0 0 1 0-5zM8 18.5h.01M12 18.5h.01M16 18.5h.01"/><rect x="11" y="7" width="7" height="6" rx="1"/><path d="M8 10H3M5 8l-2 2 2 2"/>',
   waiting: '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8.5"/>',
   tasks: '<rect x="3.5" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="16.5" y="4" width="4" height="13" rx="1.5"/>',
   working: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6"/><path d="M16 5.5a3 3 0 010 5.6M18 14.6c1.3.7 2.2 2.1 2.6 4.4"/>',
@@ -76,7 +77,7 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
 };
 const MENU = [
-  ['waiting', 'מחכה לך'], ['tasks', 'משימות'], ['working', 'מי עובד איפה'], ['today', 'מה קרה היום'], ['system', 'מערכת'],
+  ['waiting', 'מחכה לך'], ['line', 'פס ייצור'], ['tasks', 'משימות'], ['working', 'מי עובד איפה'], ['today', 'מה קרה היום'], ['system', 'מערכת'],
 ];
 
 function renderMenu(active) {
@@ -103,6 +104,7 @@ async function refreshCounts() {
     setCount('tasks', String(board[1].cards.length + board[2].cards.length));
   }).catch(() => {});
   claims().then((s) => { const v = workingView(s); setCount('working', v ? String(v.active) : ''); });
+  getJson('/api/assembly-line/projects').then((d) => setCount('line', String((d.projects || []).filter((p) => p.on).length))).catch(() => {});
   systemData().then((v) => setCount('system', v.broken.length ? String(v.broken.length) : 'תקין', v.broken.length ? 'bad' : 'ok')).catch(() => {});
 }
 
@@ -117,6 +119,11 @@ const card = (c) => `<article class="card ${c.kind === 'decision' ? 'decision' :
   <div class="m"><span class="p">${esc(c.project)}${c.holder ? ` · ${esc(c.holder)}` : ''}</span><span class="a">${esc(c.age)}</span></div></article>`;
 
 const SCREENS = {
+  // Assembly Line (פס ייצור): its own page, shown here in the home's colors (Noam 20.12.2026). It refreshes itself.
+  async line(el) {
+    el.innerHTML = '<iframe class="screen-frame" src="/line/?in=home" title="פס ייצור"></iframe>';
+  },
+
   async waiting(el) {
     const board = await getBoard();
     const review = board[0].cards.filter((c) => c.kind === 'task');
@@ -335,13 +342,13 @@ function onRoute() {
 function schedule() {
   clearInterval(timer);
   timer = setInterval(() => {
-    if (document.hidden || current === 'settings') return;
+    if (document.hidden || current === 'settings' || current === 'line') return;
     refreshCounts(); show(current, { quiet: true });
   }, REFRESH_MS);
 }
 
 window.addEventListener('hashchange', onRoute);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshCounts(); show(current, { quiet: true }); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshCounts(); if (current !== 'line') show(current, { quiet: true }); } });
 onRoute();
 refreshCounts();
 schedule();
