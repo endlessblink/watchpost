@@ -231,6 +231,10 @@ app.get('/favicon.ico', (req, res, next) => {
 });
 
 // 5. Serve default static files from current directory (fallback)
+// Watchpost opens on the old look (icon rail, classic.html); Noam chose "the old look everywhere" on 20.12.2026.
+// The Hebrew home stays reachable at /home.html (and /index.html).
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'classic.html')));
+app.get('/home.html', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.use(writeGuard.pages(__dirname));
 app.use(express.static(__dirname));
 
