@@ -176,7 +176,7 @@ describe('menu and the old addresses', () => {
     expect(home).not.toMatch(/<iframe/);
     expect(home).not.toMatch(/data-panel=/);
     for (const label of ['מחכה לך', 'משימות', 'מי עובד איפה', 'מה קרה היום', 'מערכת', 'הגדרות']) expect(app).toContain(`'${label}'`);
-    expect(SCREENS).toEqual(['waiting', 'tasks', 'working', 'today', 'system', 'settings']);
+    expect(SCREENS).toEqual(['waiting', 'line', 'tasks', 'working', 'today', 'system', 'settings']);
     const classic = fs.readFileSync(path.join(ROOT, 'classic.html'), 'utf8');
     for (const [key] of OLD_SCREENS) expect(classic).toContain(`data-panel="${key}"`);
     expect(classic).toContain("other.src = 'about:blank'");
@@ -184,7 +184,7 @@ describe('menu and the old addresses', () => {
 
   it('the open screen refreshes only while the page is visible', () => {
     const app = fs.readFileSync(path.join(ROOT, 'home/app.js'), 'utf8');
-    expect(app).toMatch(/if \(document\.hidden \|\| current === 'settings'\) return;/);
+    expect(app).toMatch(/if \(document\.hidden \|\| current === 'settings' \|\| current === 'line'\) return;/);
   });
 });
 
