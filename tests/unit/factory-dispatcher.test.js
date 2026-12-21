@@ -169,7 +169,7 @@ describe('dispatcher', () => {
     });
 
     it('a retry is told why the earlier attempt was not accepted', async () => {
-        const s = setup();
+        const s = setup({ stallMinutes: 10 }); // about failed attempts, not stalls: a slow start on a busy PC is no stall (TASK-1863)
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         d.step(); await settle();
         const brief = d.brief('TASK-1', require('../../modules/factory/contract.js').loadContract(store, 'demo', 'TASK-1'));
@@ -238,7 +238,7 @@ describe('dispatcher', () => {
     });
 
     it("Noam's retry starts the next attempt now, past the failure back-off", async () => {
-        const s = setup();
+        const s = setup({ stallMinutes: 10 }); // about failed attempts, not stalls (TASK-1863)
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         d.step(); await settle();
         d.backoffSeconds = 3600;
@@ -249,7 +249,7 @@ describe('dispatcher', () => {
     });
 
     it('three failed attempts stop for Noam', async () => {
-        const s = setup();
+        const s = setup({ stallMinutes: 10 }); // about failed attempts, not stalls (TASK-1863)
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         for (let i = 0; i < 3; i++) { d.step(); await settle(); }
         expect(status('TASK-1')).toEqual(['failed', 'failed', 'failed']);
@@ -258,7 +258,7 @@ describe('dispatcher', () => {
     });
 
     it('Noam\'s "retry" gives a stopped task one more attempt, and its note reaches the builder (8.12.2026)', async () => {
-        const s = setup({ attempts: 1 });
+        const s = setup({ attempts: 1, stallMinutes: 10 }); // about failed attempts, not stalls (TASK-1863)
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         d.step(); await settle();
         expect(d.pick()).toEqual([]);
@@ -517,7 +517,7 @@ describe('dispatcher', () => {
     });
 
     it('after each attempt the factory archives and removes its own old attempt branches; it keeps the last failure and never touches others (9.12.2026)', async () => {
-        const s = setup({ attempts: 3 });
+        const s = setup({ attempts: 3, stallMinutes: 10 }); // about failed attempts, not stalls (TASK-1863)
         contractFor(s, 'TASK-1'); behave('TASK-1', 'fails');
         git('branch', 'someone-else');
         for (let i = 0; i < 3; i++) { d.step(); await settle(); }
