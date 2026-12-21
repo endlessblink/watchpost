@@ -209,7 +209,7 @@ describe('Assembly Line reviver card', () => {
     it('reads the status: counts, what waits on Noam, the last 10 things it did', () => {
         const r = al.readReviver(revFile(status), NOW);
         expect(r).toMatchObject({ mode: 'observe', running: true, watching: 3, handsOff: 1 });
-        expect(r.waiting).toEqual([{ repo: 'app', pr: 3, class: 'red', why: 'still red after 2 tries', stalledMin: 500 }]);
+        expect(r.waiting).toEqual([{ repo: 'app', slug: 'endlessblink/app', pr: 3, class: 'red', why: 'still red after 2 tries', stalledMin: 500 }]);
         expect(r.recent).toHaveLength(10);
         expect(r.recent[0]).toMatchObject({ repo: 'watchpost', action: 'session', mode: 'observe' });
     });

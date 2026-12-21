@@ -40,13 +40,16 @@ function reviverFile(env = process.env) {
 
 const REVIVER_STALE_S = 3600; // it writes every 15 min; older than this means it is not running
 const REVIVER_KEEP = 10;
+const REVIVER_WAITING_MAX = 300;
 
 // The card's data, or null when there is no file. `running: false` when the file is old (the reviver stopped).
 function readReviver(file, now = Date.now()) {
     let d;
     try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
     if (!d || typeof d !== 'object') return null;
-    const short = x => ({ repo: String(x.repo || '').split('/').pop(), pr: x.pr ?? null, class: x.class || null,
+    // slug: the full "owner/repo", so the screen can link a pull request on GitHub (21.12.2026)
+    const short = x => ({ repo: String(x.repo || '').split('/').pop(),
+        slug: /^[\w.-]+\/[\w.-]+$/.test(String(x.repo || '')) ? String(x.repo) : null, pr: x.pr ?? null, class: x.class || null,
         why: String(x.why || '').slice(0, 160) });
     const watching = Array.isArray(d.watching) ? d.watching : [];
     return {
@@ -54,7 +57,8 @@ function readReviver(file, now = Date.now()) {
         running: now / 1000 - (d.at || 0) <= REVIVER_STALE_S,
         watching: watching.length,
         handsOff: watching.filter(x => x.note && /reported only/.test(x.note)).length,
-        waiting: watching.filter(x => x.waits_on_noam).slice(0, REVIVER_KEEP).map(x => ({ ...short(x), stalledMin: x.stalled_min || 0 })),
+        // every one that waits on Noam (the screen groups them per project, so the counts must be whole)
+        waiting: watching.filter(x => x.waits_on_noam).slice(0, REVIVER_WAITING_MAX).map(x => ({ ...short(x), stalledMin: x.stalled_min || 0 })),
         recent: (Array.isArray(d.recent) ? d.recent : []).slice(0, REVIVER_KEEP).map(x => ({ ...short(x), time: x.time || null,
             action: String(x.action || ''), mode: x.mode || null, outcome: String(x.outcome || '').slice(0, 160) })),
     };
