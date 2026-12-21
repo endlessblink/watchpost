@@ -898,13 +898,20 @@ module.exports = function mountControlRoomRoutes(app, { getTaskEngine } = {}) {
     app.get('/api/projects/enriched', (req, res) => {
         const projects = loadProjects();
         const enriched = projects.map(project => {
-            const taskStats = projectTaskStats(project);
+            // One project that cannot load (e.g. a plan tool that exists only on the PC, as on the hub) is marked,
+            // never allowed to empty the whole list (Noam 21.12.2026).
+            let taskStats, taskError = null;
+            try { taskStats = projectTaskStats(project); } catch (err) {
+                taskError = String(err && err.message || err).split('\n')[0];
+                taskStats = { total: 0, done: 0, inProgress: 0, planned: 0, paused: 0, review: 0 };
+            }
             const cover = findCoverFile(project.name);
             const gitInfo = getGitInfo(project.root || '');
 
             return {
                 ...project,
                 taskStats,
+                taskError,
                 // The plan file itself, so every screen can say "No plan file yet" the same way.
                 planExists: project.planDoor ? true : fs.existsSync(project.masterPlan || path.join(project.root || '', 'MASTER_PLAN.md')),
                 coverUrl: cover ? `/api/projects/${encodeURIComponent(project.name)}/cover` : null,
