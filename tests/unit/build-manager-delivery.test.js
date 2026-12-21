@@ -18,6 +18,9 @@ const root = resolve(import.meta.dirname, '../..');
 const OWNER = 'Lane 16 builder';
 const SESSION = 'local_e72baf50-0cc4-4b75-9387-080e9f4a55ab';
 const node = code => ['/usr/bin/node', '-e', code];
+// The time limit of every check here. None of them tests a time-out, and on the busy merge runner (low CPU and disk
+// priority, the whole suite at once) starting Node took over 5 s: a passing check timed out (21.12.2026).
+const LIMIT = 20;
 let dir, repo, stateDir, manager, config, children, server, base;
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
 function commit(value, ...body) {
@@ -51,7 +54,7 @@ beforeEach(() => {
     mkdirSync(repo); mkdirSync(stateDir);
     git('init', '-q'); git('config', 'user.name', 'Sandbox'); git('config', 'user.email', 'sandbox@example.invalid');
     children = []; server = null;
-    const check = { name: 'value check', argv: node("if(require('fs').readFileSync('value','utf8')==='bad'){console.log('FAILED again: tests/test_value.py::test_good');process.exit(2)}"), timeoutSeconds: 5 };
+    const check = { name: 'value check', argv: node("if(require('fs').readFileSync('value','utf8')==='bad'){console.log('FAILED again: tests/test_value.py::test_good');process.exit(2)}"), timeoutSeconds: LIMIT };
     config = { projects: [{ id: 'demo', mode: 'sandbox', repo, quick: [check], full: [check], watch: true }] };
     reopen();
 });
@@ -226,11 +229,11 @@ describe('who was told (TASK-1830)', () => {
 
 describe('checks after going live (Desk plan 16.6): never block or undo a release, always tell the owner', () => {
     const release = after => {
-        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: 5 };
+        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: LIMIT };
         config.projects[0] = { ...config.projects[0], mode: 'release', deploy: [deploy], after };
         reopen();
     };
-    const liveCheck = { name: 'live smoke', argv: node("if(require('fs').readFileSync('value','utf8')==='odd'){console.log('FAILED again: tests/test_live.py::test_ping');process.exit(3)}"), timeoutSeconds: 5 };
+    const liveCheck = { name: 'live smoke', argv: node("if(require('fs').readFileSync('value','utf8')==='odd'){console.log('FAILED again: tests/test_live.py::test_ping');process.exit(3)}"), timeoutSeconds: LIMIT };
 
     it('a failing after-check leaves the release live, tells the owner, is an event, and the card says "after live: red"', async () => {
         release([liveCheck]);
@@ -274,13 +277,13 @@ describe('checks after going live (Desk plan 16.6): never block or undo a releas
 
 describe('after-live failures are blamed per test, never on the newest change by default (build watcher 12.11, job 457)', () => {
     const release = check => {
-        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: 5 };
+        const deploy = { name: 'release', argv: ['/usr/bin/true'], timeoutSeconds: LIMIT };
         config.projects[0] = { ...config.projects[0], mode: 'release', deploy: [deploy], after: [check] };
         reopen();
     };
     // Red while a file named "broken" is in the released copy, or always when the check itself cannot run.
-    const brokenCheck = { name: 'slow browser', timeoutSeconds: 5, argv: node("if(require('fs').existsSync('broken')){console.log('FAILED again: test_browser');process.exit(1)}") };
-    const alwaysRed = { name: 'slow browser', timeoutSeconds: 5, argv: node("console.log('FAILED again: test_browser');process.exit(1)") };
+    const brokenCheck = { name: 'slow browser', timeoutSeconds: LIMIT, argv: node("if(require('fs').existsSync('broken')){console.log('FAILED again: test_browser');process.exit(1)}") };
+    const alwaysRed = { name: 'slow browser', timeoutSeconds: LIMIT, argv: node("console.log('FAILED again: test_browser');process.exit(1)") };
     const change = (file, agent) => {
         writeFileSync(join(repo, file), file); git('add', '-f', '--', file);
         git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', `add ${file}`, '-m', `Agent: ${agent}`);
@@ -341,7 +344,7 @@ describe('event owners are the change that broke it (build watcher 12.11, run 25
     });
 
     it('while the breaking change is still being narrowed down the owner is "unknown, searching"', async () => {
-        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: 5 }]; reopen();
+        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: LIMIT }]; reopen();
         commit('good'); manager.watch(); await drain();
         for (const [value, who] of [['x', 'A'], ['bad', 'B'], ['bad', 'C'], ['bad', 'D']]) manager.submit({ project: 'demo', sha: commit(value, `Agent: ${who}`) });
         for (let i = 0; i < 4; i++) await manager.quickStep();
@@ -365,7 +368,7 @@ describe('event owners are the change that broke it (build watcher 12.11, run 25
 
 describe('blame compares failing tests, not only the check name (run 254 blamed 751a1f01 for tests it never failed)', () => {
     it('an earlier failure of the same check on other tests is no culprit; the change that broke these tests is', async () => {
-        const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const v=require('fs').readFileSync('value','utf8');if(v==='bad'){console.log('FAILED again: test_a');process.exit(2)}if(v==='worse'){console.log('FAILED again: test_b');process.exit(2)}") };
+        const suite = { name: 'suite', timeoutSeconds: LIMIT, argv: node("const v=require('fs').readFileSync('value','utf8');if(v==='bad'){console.log('FAILED again: test_a');process.exit(2)}if(v==='worse'){console.log('FAILED again: test_b');process.exit(2)}") };
         config.projects[0].quick = [suite]; config.projects[0].full = [suite]; reopen();
         commit('good'); manager.watch(); await drain();
         commit('bad', 'Agent: Lane 16 builder'); manager.watch(); await drain();      // fails test_a
@@ -376,7 +379,7 @@ describe('blame compares failing tests, not only the check name (run 254 blamed 
     });
 
     it('an earlier failure on the same tests still is the culprit', async () => {
-        const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const v=require('fs').readFileSync('value','utf8');if(v!=='good'){console.log('FAILED again: test_a');process.exit(2)}") };
+        const suite = { name: 'suite', timeoutSeconds: LIMIT, argv: node("const v=require('fs').readFileSync('value','utf8');if(v!=='good'){console.log('FAILED again: test_a');process.exit(2)}") };
         config.projects[0].quick = [suite]; config.projects[0].full = [suite]; reopen();
         commit('good'); manager.watch(); await drain();
         const bad = commit('bad', 'Agent: Lane 16 builder'); manager.watch(); await drain();
@@ -388,7 +391,7 @@ describe('blame compares failing tests, not only the check name (run 254 blamed 
 
 describe('one run, several changes broke it: one owner per group of tests (build watcher 12.11, run 254)', () => {
     // Each of the files a, b, c breaks its own test when it says "bad".
-    const suite = { name: 'suite', timeoutSeconds: 5, argv: node("const fs=require('fs');let bad=false;for(const t of ['a','b','c']){if(fs.existsSync(t)&&fs.readFileSync(t,'utf8')==='bad'){console.log('FAILED again: test_'+t);bad=true}}process.exit(bad?2:0)") };
+    const suite = { name: 'suite', timeoutSeconds: LIMIT, argv: node("const fs=require('fs');let bad=false;for(const t of ['a','b','c']){if(fs.existsSync(t)&&fs.readFileSync(t,'utf8')==='bad'){console.log('FAILED again: test_'+t);bad=true}}process.exit(bad?2:0)") };
     const change = (file, text, agent) => {
         writeFileSync(join(repo, file), text); git('add', '-f', '--', file);
         git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', `${file} ${text}`, '-m', `Agent: ${agent}`);
@@ -419,7 +422,7 @@ describe('one run, several changes broke it: one owner per group of tests (build
     });
 
     it('a test with untested changes before it still gets a search run, only for that group', async () => {
-        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: 5 }]; config.projects[0].full = [suite]; reopen();
+        config.projects[0].quick = [{ name: 'fast', argv: ['/usr/bin/true'], timeoutSeconds: LIMIT }]; config.projects[0].full = [suite]; reopen();
         commit('good'); manager.watch(); await drain();
         const a = change('a', 'bad', 'Lane 8 builder'); manager.watch(); await drain();      // judged alone: test_a known
         manager.submit({ project: 'demo', sha: change('x', '1', 'Lane 2 builder') });
