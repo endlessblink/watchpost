@@ -23,7 +23,15 @@ if ! /opt/watchpost/node/bin/node -v 2>/dev/null | grep -q "^v$NODE_VERSION\."; 
 fi
 export PATH=/opt/watchpost/node/bin:$PATH
 
-healthy() { for _ in $(seq 1 20); do curl -fsS -m 5 http://127.0.0.1:6011/api/factory/inbox/how >/dev/null 2>&1 && return 0; sleep 3; done; return 1; }
+# Healthy = the inbox answers AND the hub still looks right (Noam 21.12.2026): the main page is the old look with the
+# icon rail, and the Projects list answers with at least one project. Either one missing rolls the release back.
+looks_right() {
+  curl -fsS -m 10 http://127.0.0.1:6011/ | grep -q 'class="rail"' || { echo "smoke: main page has no icon rail"; return 1; }
+  curl -fsS -m 30 http://127.0.0.1:6011/api/projects/enriched \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const n=JSON.parse(s).length;console.log("smoke: "+n+" projects");process.exit(n>0?0:1)})' \
+    || { echo "smoke: projects list is empty or fails"; return 1; }
+}
+healthy() { for _ in $(seq 1 20); do curl -fsS -m 5 http://127.0.0.1:6011/api/factory/inbox/how >/dev/null 2>&1 && { looks_right; return; }; sleep 3; done; return 1; }
 switch_to() { ln -sfn "$1" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"; systemctl restart watchpost-hub; }
 
 if [ "${1:-}" = "--rollback" ]; then
