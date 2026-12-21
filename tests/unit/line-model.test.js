@@ -60,3 +60,40 @@ describe('the server gives the screen what it groups', () => {
     expect(r.waiting[0]).toMatchObject({ repo: 'termfleet-private', slug: 'endlessblink/termfleet-private', pr: 1 });
   });
 });
+
+// v2 (Noam 21.12.2026: "מחולקים לפי קטגוריות, שיהיה אפשר להסתיר חלק", "לא ייפתח כולו במכה אחת")
+describe('switches in category tiles', () => {
+  const AI = '/media/endlessblink/data/my-projects/ai-development/';
+  const items = [
+    { project: 'paper-bot', on: true, root: AI + 'bots+automation/paper-bot' },
+    { project: 'botson', on: true, root: AI + 'bots+automation/botson' },
+    { project: 'watchpost', on: true, root: AI + 'devops/watchpost' },
+    { project: 'interactive-book', on: true, root: '/home/x/TermFleet/bots/interactive-book' },
+    { project: 'bina-ve-ze', on: false, root: AI + 'freelance/bina-ve-ze' },
+  ];
+  it('uses the Projects page categories, in its order, only ON projects, sorted by name', () => {
+    const g = M.groupByCategory(items);
+    expect(g.map(x => x.name)).toEqual(['Bots & Automation', 'DevOps', 'Uncategorized']);
+    expect(g[0].projects.map(p => p.project)).toEqual(['botson', 'paper-bot']);
+    expect(g[0].color).toBe('#D58E8E');
+    expect(g.some(x => x.name === 'Freelance')).toBe(false); // its only project is off: no tile
+  });
+  it('maps folders exactly like the Projects page', () => {
+    expect(M.categoryOf(AI + 'cc-linux-enhancments/x')).toBe('Linux Tools');
+    expect(M.categoryOf(AI + 'content-creation/rough-cut')).toBe('Content Creation');
+    expect(M.categoryOf('/somewhere/else')).toBe('Uncategorized');
+  });
+  it('a hidden category is remembered, and comes back on a second tap', () => {
+    const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+    expect(M.hiddenCategories(store)).toEqual([]);
+    expect(M.toggleHidden(store, 'DevOps')).toEqual(['DevOps']);
+    expect(M.hiddenCategories(store)).toEqual(['DevOps']);
+    expect(M.toggleHidden(store, 'DevOps')).toEqual([]);
+    m.set('line-hidden-categories', 'not json');
+    expect(M.hiddenCategories(store)).toEqual([]);
+  });
+  it('the placeholder cover is the Projects page gradient for the same name', () => {
+    expect(M.projectGradient('watchpost')).toMatch(/^linear-gradient\(135deg, hsl\(\d+, 26%, 30%\), hsl\(\d+, 22%, 21%\)\)$/);
+    expect(M.projectGradient('watchpost')).toBe(M.projectGradient('watchpost'));
+  });
+});

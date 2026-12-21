@@ -27,29 +27,32 @@
         <h2 class="line-h" id="lineWaitTitle"></h2>
         <div class="line-rows" id="lineWaitList"></div>
         <button class="line-more" id="lineWaitMore" type="button" hidden></button>
-        <p class="line-fine" id="lineWaitFine"></p>
     </section>
 
-    <!-- 2. Worked on lately and not on the line -->
-    <section class="line-sec" id="lineSuggest" hidden aria-labelledby="lineSuggestTitle">
-        <h2 class="line-h" id="lineSuggestTitle"></h2>
-        <div class="line-rows" id="lineSuggestList"></div>
-        <button class="line-more" id="lineSuggestMore" type="button" hidden></button>
-    </section>
-
-    <!-- 3. The switches: on ones shown, off ones folded -->
+    <!-- 2. The switches (21.12.2026 v2, Noam: "מאוד קשה להתמצא במתגים... סאמנל קטן... מחולקים לפי קטגוריות... להסתיר חלק...
+         לא ייפתח כולו במכה אחת"): one closed tile per category; a tile opens into its switches; off projects only by search -->
     <section class="line-sec" id="lineProjects" hidden aria-labelledby="lineProjectsTitle">
         <div class="line-h-row">
             <h2 class="line-h" id="lineProjectsTitle"></h2>
-            <input class="line-search" id="lineSearch" type="search" placeholder="חיפוש פרויקט" aria-label="חיפוש פרויקט" hidden>
+            <div class="line-find" id="lineFind">
+                <input class="line-search" id="lineSearch" type="search" placeholder="חיפוש פרויקט, גם כבויים" aria-label="חיפוש פרויקט" hidden>
+                <button class="icon-btn" id="lineSearchBtn" type="button" aria-label="חיפוש פרויקט" title="חיפוש פרויקט"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button>
+            </div>
         </div>
-        <div class="line-grid" id="lineOn"></div>
-        <details class="line-fold" id="lineOffFold">
-            <summary id="lineOffTitle"></summary>
-            <div class="line-grid" id="lineOff"></div>
-        </details>
+        <div class="line-tiles" id="lineTiles"></div>
+        <div class="line-rows" id="lineResults" hidden></div>
+        <div class="line-foot">
+            <button class="line-quiet" id="lineAddBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>להוסיף פרויקט</button>
+            <button class="line-quiet" id="lineHiddenBtn" type="button" hidden></button>
+        </div>
         <p class="line-error" id="lineError" role="alert" hidden></p>
     </section>
+
+    <!-- 3. Worked on lately and not on the line: one folded line -->
+    <details class="line-sec line-fold" id="lineSuggest" hidden>
+        <summary id="lineSuggestTitle"></summary>
+        <div class="line-rows" id="lineSuggestList"></div>
+    </details>
 
     <!-- 4. What the reviver did lately, folded -->
     <details class="line-sec line-fold" id="lineRecent" hidden>

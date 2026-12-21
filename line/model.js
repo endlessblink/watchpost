@@ -62,6 +62,57 @@
         return [p.project, p.label, p.repo, ...(p.repos || [])].some(v => String(v || '').toLowerCase().includes(s));
     }
 
-    const api = { REVIVE_ACT, REVIVE_CLASS, age, groupWaiting, prUrl, reviverState, recentRow, matches };
+    // Categories: the same ones, from the same folder names, as the Projects page (controlroom/index.html)
+    const CATEGORY_FOLDER_MAP = { 'bots+automation': 'Bots & Automation', 'content-creation': 'Content Creation',
+        productivity: 'Productivity', freelance: 'Freelance', 'game-dev': 'Game Dev', devops: 'DevOps',
+        'cc-linux-enhancments': 'Linux Tools', misc: 'Misc' };
+    const CATEGORY_COLORS = { 'Bots & Automation': '#D58E8E', 'Content Creation': '#B59AD9', Productivity: '#7CC3B3',
+        Freelance: '#D9B26F', 'Game Dev': '#8FBCC8', DevOps: '#8DA2CB', 'Linux Tools': '#8DBF9A', Misc: '#868DA2',
+        Uncategorized: '#6B7186' };
+    const CATEGORY_ORDER = Object.keys(CATEGORY_COLORS);
+    function categoryOf(root) {
+        const s = String(root || ''), at = s.indexOf('ai-development/');
+        if (at === -1) return 'Uncategorized';
+        return CATEGORY_FOLDER_MAP[s.slice(at + 'ai-development/'.length).split('/')[0]] || 'Uncategorized';
+    }
+    // The Projects page's placeholder cover: a calm two-hue gradient from the name, with its first letter
+    function projectGradient(name) {
+        let hash = 0;
+        const n = String(name || '');
+        for (let i = 0; i < n.length; i++) hash = n.charCodeAt(i) + ((hash << 5) - hash);
+        const h1 = Math.abs(hash % 360), h2 = (h1 + 40) % 360;
+        return `linear-gradient(135deg, hsl(${h1}, 26%, 30%), hsl(${h2}, 22%, 21%))`;
+    }
+
+    // The ON projects in category tiles, in the Projects page's order; only categories that have one
+    function groupByCategory(items) {
+        const by = new Map();
+        for (const p of items || []) {
+            if (!p.on) continue;
+            const c = categoryOf(p.root);
+            if (!by.has(c)) by.set(c, []);
+            by.get(c).push(p);
+        }
+        return [...by.entries()]
+            .sort((a, b) => CATEGORY_ORDER.indexOf(a[0]) - CATEGORY_ORDER.indexOf(b[0]))
+            .map(([name, projects]) => ({ name, color: CATEGORY_COLORS[name] || CATEGORY_COLORS.Uncategorized,
+                projects: projects.sort((a, b) => String(a.label || a.project).localeCompare(String(b.label || b.project))) }));
+    }
+
+    // Categories hidden from this screen, kept in the browser (localStorage-like store)
+    const HIDDEN_KEY = 'line-hidden-categories';
+    function hiddenCategories(store) {
+        try { const v = JSON.parse(store.getItem(HIDDEN_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; }
+        catch { return []; }
+    }
+    function toggleHidden(store, name) {
+        const set = new Set(hiddenCategories(store));
+        set.has(name) ? set.delete(name) : set.add(name);
+        store.setItem(HIDDEN_KEY, JSON.stringify([...set]));
+        return [...set];
+    }
+
+    const api = { REVIVE_ACT, REVIVE_CLASS, age, groupWaiting, prUrl, reviverState, recentRow, matches,
+        categoryOf, projectGradient, groupByCategory, hiddenCategories, toggleHidden, CATEGORY_COLORS };
     if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.lineModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);
