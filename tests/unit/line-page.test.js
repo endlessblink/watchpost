@@ -14,14 +14,21 @@ describe('Assembly Line on its own screen', () => {
     const html = read('line/index.html');
     expect(html).toMatch(/<html lang="he" dir="rtl">/);
     expect(html).toContain('<title>פס ייצור</title>');
-    for (const id of ['lineList', 'lineCount', 'lineMore', 'lineSuggest', 'lineSuggestList', 'lineRevive', 'lineReviveList', 'lineError']) expect(html).toContain(`id="${id}"`);
+    // calm layout (21.12.2026): waiting, suggestions, switches (off folded, search), history folded
+    for (const id of ['linePill', 'lineWait', 'lineWaitList', 'lineSuggest', 'lineSuggestList', 'lineSearch', 'lineSearchBtn', 'lineTiles', 'lineResults', 'lineAddBtn', 'lineHiddenBtn', 'lineRecent', 'lineError']) expect(html).toContain(`id="${id}"`);
+    expect(html).toMatch(/<details class="line-sec line-fold" id="lineSuggest" hidden>/);
+    expect(html).toMatch(/<details class="line-sec line-fold" id="lineRecent" hidden>/);
     expect(html).toContain('href="../dusk-tokens.css"');
+    expect(html).toContain('<script src="model.js"></script>');
     const js = read('line/line.js');
     expect(js).toContain("apiFetch('/api/assembly-line/projects')");
     expect(js).toContain("'/api/assembly-line/projects/' + encodeURIComponent(p.project)");
-    expect(js).toContain("'/api/assembly-line/suggestions/' + encodeURIComponent(s.project)");
-    expect(js).toContain('עוד ${off} כבויים');
+    expect(js).toContain("'/api/assembly-line/suggestions/' + encodeURIComponent(row.dataset.project)");
+    expect(js).toContain('לא נשמר. אפשר לנסות שוב.');
     expect(read('line/line.css')).toContain('.line-switch:checked');
+    expect(read('line/line.css')).toContain('.line-tiles{display:grid');
+    expect(js).toContain("M.groupByCategory(all)");
+    expect(js).toContain("M.toggleHidden(store, cat)");
   });
 
   it('is no longer a section of Projects', () => {
