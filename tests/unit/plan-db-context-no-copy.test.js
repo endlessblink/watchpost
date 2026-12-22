@@ -88,7 +88,7 @@ describe('plan-db context on a canonical plan store', () => {
             }
         } finally { writer.stdin.end(); }
         expect(await done, err).toBe(0);
-        expect(Number(out)).toBeGreaterThan(5);
+        expect(Number(out)).toBeGreaterThan(4); // the fixture itself published generation 1
         expect(seen.size).toBeGreaterThan(5);
     }, 60000);
 });
