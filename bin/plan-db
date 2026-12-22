@@ -425,18 +425,13 @@ class Tasks:
 
     def _canonical_plan(self):
         if self._canonical is None:
-            # 20.12: copying TermFleet's 2.1 GB plan store to a temp folder on every context call took longer than Watchpost's
-            # 60 s plan-db limit on a busy disk, so every claim said "Watchpost unreachable", and each killed call left its
-            # copy behind (8 GB by evening). Context must never create files beside the store, so it reads in place only
-            # when a live writer already keeps both WAL sidecars there (the reader opens it read-only, in one transaction:
-            # a consistent snapshot that adds nothing); otherwise, and for a rollback journal, it keeps the old snapshot.
-            db = Path(self.canonical)
-            sidecars = [db.with_name(db.name + s) for s in ('-wal', '-shm')]
-            if self.readonly and not (all(s.exists() for s in sidecars) and not db.with_name(db.name + '-journal').exists()):
-                with context_snapshot(db) as snapshot:
-                    source = canonical_snapshot(str(snapshot))
-            else:
-                source = canonical_snapshot(self.canonical)
+            # Read TermFleet's plan store in place, never from a copy. 20.12: a 2 GB copy per context call outran the 60 s
+            # plan-db limit and each killed call left its copy behind. 22.12: the copy was still made whenever the WAL
+            # sidecars were absent, and TermFleet's writer connects, commits and leaves, so they were absent a third of the
+            # time (25 GB of leftovers). The reader opens the store read-only in one transaction, so SQLite's own locks give
+            # a consistent view beside a live writer and refuse an unfinished rollback. With no writer connected SQLite may
+            # add an empty -wal and a -shm, as the board's own read of this store already does; the store is never written.
+            source = canonical_snapshot(self.canonical)
             aliases = {}
             tasks = {}
             for t in source['tasks']:
