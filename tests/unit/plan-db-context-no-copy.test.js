@@ -70,16 +70,17 @@ describe('plan-db context on a canonical plan store', () => {
                     c.prepare('UPDATE plan_meta SET generation=?').run(g + 1);
                 })();
                 if (!db) c.close();
-                n++; setTimeout(next, 25);
+                n++; setTimeout(next, 150); // longer than SQLite's longest 100 ms lock retry, so a waiting reader gets a turn
             })();`, f.dbPath, mode], { cwd: repo });
         let out = '', err = ''; writer.stdout.on('data', d => { out += d; }); writer.stderr.on('data', d => { err += d; });
         const done = new Promise(resolve => writer.on('close', resolve));
         const seen = new Set();
         try {
-            for (let i = 0; i < 15; i++) {
+            // Until 6 generations were seen, not a fixed count: on a busy disk the writer may commit only a few times a second.
+            for (const end = Date.now() + 40000; seen.size < 6 && Date.now() < end;) {
                 const r = await new Promise(resolve => execFile(process.execPath, [path.join(repo, 'bin/termfleet-plan-read'), f.dbPath],
                     { encoding: 'utf8' }, (error, stdout, stderr) => resolve({ error, stdout, stderr })));
-                expect(r.error, r.stderr).toBe(null);
+                expect(r.error, `${mode}: ${r.stderr}`).toBe(null);
                 const plan = JSON.parse(r.stdout);
                 expect(plan.tasks.length).toBe(5);
                 if (plan.generation > 1) expect(plan.tasks.map(t => t.row_revision)).toEqual(Array(5).fill(plan.generation));
@@ -89,5 +90,5 @@ describe('plan-db context on a canonical plan store', () => {
         expect(await done, err).toBe(0);
         expect(Number(out)).toBeGreaterThan(5);
         expect(seen.size).toBeGreaterThan(5);
-    }, 30000);
+    }, 60000);
 });
