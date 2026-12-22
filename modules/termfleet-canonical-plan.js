@@ -9,8 +9,8 @@ const decode=s=>s.replace(/&#(\d{1,6});|&(amp|lt|gt|quot);/g,(raw,n,name)=>{
  if(name)return {amp:'&',lt:'<',gt:'>',quot:'"'}[name];
  const point=Number(n);return point<=0x10ffff&&point!==0?String.fromCodePoint(point):raw;
 });
-function readTermFleetPlan(configuredPath,{ownership=false}={}) {
- const db=new Database(configuredPath,{readonly:true,fileMustExist:true,timeout:1500});
+function readTermFleetPlan(configuredPath,{ownership=false,timeout=1500}={}) {
+ const db=new Database(configuredPath,{readonly:true,fileMustExist:true,timeout});
  try{
   db.pragma('query_only = ON');
   const read=db.transaction(()=>{

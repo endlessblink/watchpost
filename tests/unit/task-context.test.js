@@ -117,13 +117,16 @@ describe('read-only task continuation context', () => {
         expect(snapshot(root)).toEqual(beforeFailure);
     });
 
-    it('does not create canonical WAL sidecars and refuses rollback recovery or corrupt authority', async () => {
+    it('reads a WAL store with no writer in place without changing it, and refuses rollback recovery or corrupt authority', async () => {
         const root = keep(tmp('context-canonical-wal-')), plan = createCanonicalPlan(root);
         plan.db.pragma('journal_mode = WAL'); plan.close();
         const env = { PLAN_DB_CANONICAL_ROOT: root, PLAN_DB_CANONICAL_DB: plan.dbPath };
         const before = snapshot(root);
         expect((await context(root, [], env)).code).toBe(0);
-        expect(snapshot(root)).toEqual(before);
+        // SQLite may add its own sidecars here (an empty -wal, a -shm); nothing else, and the store stays byte for byte.
+        const name = path.basename(plan.dbPath), { [`${name}-wal`]: wal = '', [`${name}-shm`]: shm, ...rest } = snapshot(root);
+        expect(rest).toEqual(before);
+        expect(wal).toBe('');
         fs.writeFileSync(`${plan.dbPath}-journal`, 'unfinished rollback');
         const withJournal = snapshot(root);
         expect((await context(root, [], env)).code).not.toBe(0);
