@@ -34,7 +34,7 @@ async function getJson(cfg, urlPath) {
     return res.json();
 }
 
-async function bringIn(cfg, st) {
+async function bringIn(cfg, st, save) {
     if (!args.includes('--no-fetch')) { try { git(['fetch', '--quiet', '--prune', 'origin']); } catch { console.log('wp-task-inbox: fetch failed, using what is already here'); } }
     const refs = git(['for-each-ref', '--format=%(refname)', 'refs/remotes/origin', 'refs/heads']).split('\n').filter(r => r && !r.endsWith('/HEAD'));
     const versions = inbox.collect(git, refs);
@@ -52,6 +52,7 @@ async function bringIn(cfg, st) {
             console.log(`wp-task-inbox: ${v.key}: ${e.message}`);
             if (e instanceof sync.PermanentError) st[v.key] = { when: v.when, sig: inbox.sigOf(it), refused: e.message };
         }
+        save(); // a run that is stopped halfway keeps what it already brought in
     }
     console.log(`wp-task-inbox: ${new Set(versions.map(v => v.key)).size} inbox task(s) seen, ${sent} sent or queued`);
 }
@@ -86,9 +87,10 @@ async function main() {
     const stateFile = path.join(cfg.home, 'inbox-applied.json');
     const state = loadState(stateFile);
     const st = state[repo] = state[repo] || {};
+    const save = () => saveState(stateFile, state);
     if (args.includes('--cleanup')) await cleanup(cfg, st);
-    else await bringIn(cfg, st);
-    saveState(stateFile, state);
+    else await bringIn(cfg, st, save);
+    save();
 }
 
 main().catch(e => { console.error(`wp-task-inbox: ${e.message}`); process.exit(1); });
