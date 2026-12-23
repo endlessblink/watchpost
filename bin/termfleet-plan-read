@@ -3,7 +3,8 @@
 // Internal ownership adapter. Its path and database binding come from the server, never an HTTP body.
 try {
     const { readTermFleetPlan } = require('../modules/termfleet-canonical-plan');
-    process.stdout.write(JSON.stringify(readTermFleetPlan(process.argv[2], { ownership: true })));
+    // A writer may hold the store for a commit on a busy disk; this is its own process, so it can wait (plan-db allows 15 s).
+    process.stdout.write(JSON.stringify(readTermFleetPlan(process.argv[2], { ownership: true, timeout: 10000 })));
 } catch (error) {
     process.stderr.write(error.message + '\n');
     process.exitCode = 1;

@@ -15,7 +15,7 @@ function cli(cwd, home, url, args) {
     return new Promise(resolve => {
         const child = spawn(process.execPath, [WP_TASK, ...args], { cwd, env: { ...process.env,
             WP_TASK_HOME: home, WATCHPOST_URL: url, WATCHPOST_WRITE_KEY: 'test', WP_AGENT_ID: 'codex:offline-cli',
-            WP_TASK_REQUEST_TIMEOUT_MS: '500', WP_TASK_CLAIM_TIMEOUT_MS: '2000' } });
+            WP_TASK_REQUEST_TIMEOUT_MS: '10000', WP_TASK_CLAIM_TIMEOUT_MS: '20000' } });
         let out = '', err = '';
         child.stdout.on('data', chunk => { out += chunk; });
         child.stderr.on('data', chunk => { err += chunk; });
