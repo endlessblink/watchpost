@@ -4,8 +4,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
+const { watchpostDir } = require('../../lib/paths');
 
-const DEFAULT_PILOT_FILE = path.resolve(__dirname, '../../../brainiac/reports/factory-pilot-latest.json');
+const DEFAULT_PILOT_FILE = path.resolve(watchpostDir(), '../brainiac/reports/factory-pilot-latest.json');
 const MAX_BYTES = 64 * 1024;
 const MAX_AGE_MS = 36 * 60 * 60 * 1000;
 const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;

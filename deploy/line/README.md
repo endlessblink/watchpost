@@ -28,5 +28,36 @@ The owner approved the first release only (23.12.2026). Automatic releases after
 The first release takes the hub from its side branch to main, many commits at once. Its database is copied first
 (`/var/backups/watchpost/<date>`); going back restores the code and the units, not the data.
 
-Not covered: the Watchpost on the owner's PC. It runs from a working folder that people edit, so it needs a release folder of
-its own before the line can update it.
+# The Watchpost on the owner's PC
+
+It runs from a working folder that people and agents edit, so any restart ships whatever is there. `watchpost-pc.sh` gives it
+a release folder of its own, one for each commit; `watchpost-pc-live.sh` says which commit runs. Nothing here runs until
+someone starts it.
+
+- Release folders: `~/.local/share/watchpost-pc/releases/<date>-<commit>`, the live one linked as `current`.
+- Data and settings stay in the working folder and are linked in: `.env`, `local/`, `data/`, `projects.json`,
+  `.bot-registry/`. The task databases are in each project's own folder and are not touched.
+- Before every switch the settings and all databases are copied to `~/.local/share/watchpost-pc/backups/<date>`. Going back
+  restores the code, not the data.
+- Healthy means: the running process is on the commit, the page opens, no fewer projects load than before, and the process
+  stays the same one. Otherwise it goes back by itself.
+
+## Moving out of the working folder (once)
+
+1. Everything that runs only from the working folder must be on main first: its local commits, and its unsaved code.
+   `PC_CI_SHA=<commit> bash deploy/line/watchpost-pc.sh --check` in a checkout of the commit names what is missing and
+   changes nothing.
+2. In the line, for `endlessblink/watchpost` (the hub has its own release; the line needs a second one for this project):
+
+       "release": {"cmd": "bash ~/.local/share/merge-guard/app/deploy/release/watchpost-pc.sh --first --only <commit>", "limit_min": 20}
+
+   Exit 75 means busy: try later. Copy the probe to the line's `deploy/live/`.
+3. The release writes one file, `~/.config/systemd/user/watchpost.service.d/zz-release-folder.conf`, and restarts Watchpost
+   (a few seconds without it). After it, take `--first` out; take `--only` out only when automatic releases are approved.
+
+Undo: `bash deploy/line/watchpost-pc.sh --rollback`. By hand: delete that file, then `systemctl --user daemon-reload` and
+`systemctl --user restart watchpost.service`. Watchpost then runs from the working folder again, as that folder is now.
+
+Stays in the working folder: `~/.watchpost`, the command-line tools (`wp-task`, `plan-db`, `wp-agent`), the timers and the
+skills. They change when that folder is updated, not with a release. The build worker is a process of its own and keeps the
+code it started with until it is started again. `scripts/release-watchpost.sh` refuses to run after the move.
