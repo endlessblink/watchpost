@@ -1,0 +1,9 @@
+[Unit]
+Description=Bring tasks that cloud agents logged through the board door onto the Watchpost board
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env node %h/.watchpost/bin/wp-board pull
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=2min

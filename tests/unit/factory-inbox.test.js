@@ -172,9 +172,9 @@ describe('factory inbox over HTTP', () => {
 
         // The runner releases through the project's own step, with the request and task in its environment.
         const out = path.join(root, 'released.txt');
-        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK" > ${out}` }, once: true, log: () => {} });
+        const done = await runLoop({ client: runner, projects: { desk: root }, onApprove: { desk: `echo "$FACTORY_REQUEST $FACTORY_TASK $FACTORY_LEASE" > ${out}` }, once: true, log: () => {} });
         expect(done).toMatchObject([{ status: 'done' }]);
-        expect(fs.readFileSync(out, 'utf8').trim()).toBe('REQ-1 TASK-1');
+        expect(fs.readFileSync(out, 'utf8').trim()).toMatch(/^REQ-1 TASK-1 [1-9]\d*$/);   // the release step gets the live lease
         expect((await (await call('GET', '/REQ-1', agentKey)).json()).status).toBe('done');
     });
 
@@ -267,5 +267,42 @@ describe('review fixes 08.12', () => {
         watchOnce({ home: root, notify: `cat >> ${out}` });
         for (let i = 0; i < 100 && new Inbox(store).unreported().length; i++) await new Promise(res => setTimeout(res, 50));
         expect(new Inbox(store).unreported()).toEqual([]);
+    });
+});
+
+describe('work found in git that nobody registered', () => {
+    const sha = 'a'.repeat(40);
+    it('is kept as seen once per project and commit, and never handed to a runner', () => {
+        const inbox = new Inbox(store, { clock: () => clock.t });
+        const s = inbox.submit({ agent: 'github-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha: sha.toUpperCase(), branch: 'main' });
+        expect(s).toMatchObject({ status: 'seen', sha, branch: 'main' });
+        const again = inbox.submit({ agent: 'pc-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(again).toMatchObject({ id: s.id, duplicate: true });
+        expect(inbox.submit({ agent: 'github-watch', project: 'watchpost', words: 'x', doing: 'seen', sha }).id).not.toBe(s.id);
+        expect(inbox.claim({ runner: 'vps', projects: ['*'] })).toBeNull();
+        expect(() => inbox.submit({ agent: 'a', project: 'desk', words: 'x', doing: 'seen', sha: 'abc' })).toThrow(/sha/);
+    });
+    it('can be handed in over HTTP with an agent key', async () => {
+        const r = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha, branch: 'feat/x' });
+        expect(r.status).toBeLessThan(300);
+        expect(await r.json()).toMatchObject({ status: 'seen', sha, branch: 'feat/x' });
+        const d = await call('POST', '', agentKey, { project: 'desk', words: 'Fix login', doing: 'seen', sha });
+        expect(await d.json()).toMatchObject({ duplicate: true });
+        const pc = await call('POST', '', runnerKey, { project: 'desk', words: 'From the PC', doing: 'seen', sha: 'c'.repeat(40), branch: 'main' });
+        expect(await pc.json()).toMatchObject({ status: 'seen', agent: 'vps' });
+        expect((await call('POST', '', runnerKey, { project: 'desk', words: 'do it' })).status).toBe(403);
+    });
+});
+
+describe('hub health for watchers', () => {
+    it('answers with a key and says what waits, without one it refuses', async () => {
+        const inbox = new Inbox(store, { clock: () => clock.t });
+        const r = inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'x', doing: 'self' });
+        inbox.finish(r.id, 'phone-chat', { status: 'needs-noam', result: 'ok?', decision: { kind: 'release' } });
+        expect((await call('GET', '/health')).status).toBe(401);
+        const h = await (await call('GET', '/health', runnerKey)).json();
+        expect(h).toMatchObject({ schema: 'factory-health.v1', waiting_for_noam: 1, requests: { 'needs-noam': 1 } });
+        expect(Array.isArray(h.modes)).toBe(true);
+        expect((await call('GET', '/health', agentKey)).status).toBe(200);
     });
 });

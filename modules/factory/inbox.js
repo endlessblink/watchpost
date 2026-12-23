@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { now } = require('./store');
 
-const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled'];
+const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled', 'seen'];
 const FINISHED = ['done', 'needs-noam', 'failed', 'cancelled'];
 const DEFAULTS = { stallMinutes: 60, attempts: 3 };
 
@@ -43,6 +43,10 @@ function ensureTables(db) {
         db.exec('ALTER TABLE requests ADD COLUMN lease INTEGER NOT NULL DEFAULT 0');
         db.exec("UPDATE requests SET lease=1 WHERE status='working'"); // work held before leases existed: lease 1
     }
+    // Work found in git that nobody registered ("doing": "seen"), one row per project + commit (added 09.12.2026).
+    if (!cols.includes('sha')) db.exec("ALTER TABLE requests ADD COLUMN sha TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('branch')) db.exec("ALTER TABLE requests ADD COLUMN branch TEXT NOT NULL DEFAULT ''");
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS requests_seen_sha ON requests(project, sha) WHERE sha != ''");
 }
 const MAX_STALL = 1440;
 function stallOk(v) {
@@ -89,7 +93,9 @@ class Inbox {
 
     // doing: "self" registers work the agent does itself: it starts as working with the agent as its runner, the agent
     // sends heartbeats and finishes it with its own key. If it goes quiet past its limit, the factory takes it over.
-    submit({ agent, project, words, callback = '', doing = '', stall_minutes = null }) {
+    // doing: "seen" records work found in git that nobody registered (sha = the commit). Never claimed by a runner;
+    // the same commit seen again (from the PC or the VPS) returns the first record with duplicate: true.
+    submit({ agent, project, words, callback = '', doing = '', stall_minutes = null, sha = '', branch = '' }) {
         callback = String(callback || '').trim();
         if (!callbackOk(callback) || callback.length > 2000) throw new InboxError(400, 'callback: an https address the result is sent to when the request ends');
         project = String(project || '').trim();
@@ -97,7 +103,18 @@ class Inbox {
         if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) throw new InboxError(400, 'project: the factory name of a project (letters, digits, . _ -)');
         if (!words) throw new InboxError(400, 'words: what should be built or fixed, in plain words');
         if (words.length > 20000) throw new InboxError(400, 'words: at most 20000 characters');
-        if (doing && doing !== 'self' && doing !== 'factory') throw new InboxError(400, 'doing: "self" (you do it and report) or "factory" (default)');
+        if (doing && !['self', 'factory', 'seen'].includes(doing)) throw new InboxError(400, 'doing: "self" (you do it and report), "seen" (work found in git) or "factory" (default)');
+        if (doing === 'seen') {
+            sha = String(sha || '').trim().toLowerCase();
+            if (!/^[0-9a-f]{40}$/.test(sha)) throw new InboxError(400, 'sha: the full 40-character commit id');
+            branch = String(branch || '').slice(0, 200);
+            const had = this.db.prepare('SELECT n FROM requests WHERE project=? AND sha=?').get(project, sha);
+            if (had) return { ...this.get(rid(had.n)), duplicate: true };
+            const t = this.at();
+            const n = this.db.prepare("INSERT INTO requests(project,words,agent,callback,created_at,status,sha,branch,finished_at) VALUES(?,?,?,?,?,'seen',?,?,?)").run(project, words, agent, '', t, sha, branch, t).lastInsertRowid;
+            this.store.event(project, rid(n), 'unregistered', `${agent} saw ${sha.slice(0, 9)}${branch ? ' on ' + branch : ''}: ${words.replace(/\s+/g, ' ').slice(0, 200)}`);
+            return this.get(rid(n));
+        }
         const stall = stallOk(stall_minutes);
         const n = this.db.prepare('INSERT INTO requests(project,words,agent,callback,created_at,stall_minutes) VALUES(?,?,?,?,?,?)').run(project, words, agent, callback, this.at(), stall).lastInsertRowid;
         this.store.event(project, rid(n), 'request', `${agent}: ${words.replace(/\s+/g, ' ').slice(0, 300)}`);

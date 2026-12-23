@@ -14,7 +14,7 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-floor-'
 afterEach(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe('factory floor feed', () => {
-    it('puts every registered request on its station and animates only work with a fresh sign of life', () => {
+    it('puts every registered request on its station and animates every task in build and marks whether its sign of life is fresh', () => {
         let t = Date.parse('2026-12-08T20:00:00Z');
         const inbox = new Inbox(store, { clock: () => t });
         const q = inbox.submit({ agent: 'claude-code', project: 'desk', words: 'Four swipeable screens on the phone. More detail.' });
@@ -30,8 +30,8 @@ describe('factory floor feed', () => {
         expect(f).toMatchObject({ schema: 'factory-floor.v1', at: t });
         const by = Object.fromEntries(f.runs.filter(r => r.task).map(r => [r.task, r]));
         expect(by[q.id]).toMatchObject({ name: 'desk', station: 'inbox', motion: false, title: 'Four swipeable screens on the phone.' });
-        expect(by[w.id]).toMatchObject({ station: 'build', motion: true, note: 'checking' });
-        expect(by[old.id]).toMatchObject({ station: 'build', motion: false });
+        expect(by[w.id]).toMatchObject({ station: 'build', motion: true, fresh: true, note: 'checking' });
+        expect(by[old.id]).toMatchObject({ station: 'build', motion: true, fresh: false });
         expect(by[n.id]).toMatchObject({ station: 'waiting-approval' });
         expect(by[d.id]).toMatchObject({ station: 'published' });
         t += 2 * 86400000;
@@ -41,5 +41,17 @@ describe('factory floor feed', () => {
 
     it('is an empty floor, not an error, when nothing is registered', () => {
         expect(floorData(store).runs).toEqual([]);
+    });
+});
+
+describe('unregistered work on the floor', () => {
+    it('shows commits nobody registered for a week, with branch and commit', () => {
+        let t = Date.parse('2026-12-09T10:00:00Z');
+        const inbox = new Inbox(store, { clock: () => t });
+        const s = inbox.submit({ agent: 'github-watch', project: 'desk', words: 'Fix login', doing: 'seen', sha: 'b'.repeat(40), branch: 'main' });
+        const run = floorData(store, { now: t }).runs.find(r => r.task === s.id);
+        expect(run).toMatchObject({ station: 'unregistered', motion: false, branch: 'main', sha: 'bbbbbbbbb', agent: 'github-watch' });
+        t += 8 * 86400000;
+        expect(floorData(store, { now: t }).runs.some(r => r.task === s.id)).toBe(false);
     });
 });
