@@ -413,6 +413,48 @@ describe('the shadow learner: no model, ask once, learn', () => {
         expect(fs.readdirSync(path.join(store.home, 'shadow', 'demo', 'probe-logs'))[0]).toMatch(/-pass\.log$/);
     });
 
+    it('checks turned away while a release holds the machine are busy, never a failure: the probe and the replay wait (15.12.2026: 97 Desk checks refused)', async () => {
+        // the project's own runner refuses (exit 1, "REFUSED: ...") while the flag file says a release holds the machine
+        const flag = path.join(root, 'release-running');
+        const command = `if [ -f '${flag}' ]; then echo "check 'gate' failed"; echo 'REFUSED: a release waits for the machine (ship); it goes first, then the next heavy run'; exit 1; fi; test -f src/ok.txt`;
+        const p = project({ checks: [command] });
+        fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: p } }));
+        shadow.scan(store, 'demo', p);
+        commit('src/a.txt', '1\n', 'one');
+        shadow.scan(store, 'demo', p);
+        const posted = [];
+        const cards = { post: async c => { posted.push(c); return {}; } };
+        const opts = { modeImpl: shadowMode, notify: 'cat >/dev/null', loadLimit: Infinity, cards, day: '2026-12-15' };
+        // a confirmed hold, already looked at yesterday: today's look at the tip is turned away
+        const row = store.db.prepare("SELECT * FROM shadow_tasks WHERE status='queued'").get();
+        shadow.hold(store, 'demo', { command, sha: row.base, tail: 'FAILED: R18' });
+        store.db.prepare("UPDATE shadow_holds SET confirmed_at=?, probed_at=?").run('2026-12-12T19:00:00.000Z', '2026-12-14T00:00:00.000Z');
+        fs.writeFileSync(flag, '');
+        const refused = await shadow.tick(store, opts);
+        expect(refused.probed).toBe(undefined);
+        expect(refused.skipped.join()).toMatch(/demo: held.*turned away \(busy\)/);
+        const h = shadow.openHold(store, 'demo');
+        expect(h.probed_at.slice(0, 10)).toBe('2026-12-14');
+        expect(store.db.prepare("SELECT COUNT(*) n FROM events WHERE kind='shadow-hold-probe'").get().n).toBe(0);
+        expect(fs.existsSync(path.join(store.home, 'shadow', 'demo', 'probe-logs'))).toBe(false);
+        // the release is over and the line passes: the same day's next quiet pass looks again and lets the hold go
+        fs.rmSync(flag);
+        commit('src/ok.txt', 'ok\n', 'fix the line');
+        const released = await shadow.tick(store, opts);
+        expect(released.probed).toMatchObject({ project: 'demo', held: false });
+        expect(shadow.openHold(store, 'demo')).toBe(undefined);
+        // a replay turned away goes back in the queue, never judged
+        commit('src/c.txt', '3\n', 'three');
+        shadow.scan(store, 'demo', p);
+        fs.writeFileSync(flag, '');
+        const waited = await shadow.tick(store, opts);
+        expect(waited.replayed).toMatchObject({ busy: true });
+        expect(store.db.prepare("SELECT status FROM shadow_tasks WHERE words='three'").get().status).toBe('queued');
+        expect(store.db.prepare("SELECT COUNT(*) n FROM shadow_holds WHERE released_at IS NULL").get().n).toBe(0);
+        await new Promise(r => setTimeout(r, 20));
+        expect(posted).toHaveLength(0);
+    });
+
     it('a hold whose check left the settings lets go without running the old command (16.12.2026: the Desk held 4 days by its old --swap)', async () => {
         const p = project({ checks: ['test -f src/ok.txt'] });
         fs.writeFileSync(path.join(store.home, 'shadow.json'), JSON.stringify({ projects: { demo: p } }));
