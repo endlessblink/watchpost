@@ -1,4 +1,5 @@
 'use strict';
+const { trustedLogin } = require('../serve-listener.js');
 // HTTP door of the factory inbox (see inbox.js). Every call carries "Authorization: Bearer <key>"; keys are made with
 // `watchpost-factory key add NAME [--runner]`. GET /api/factory/inbox/how needs no key: it is the contract any agent
 // reads to learn how to hand in work.
@@ -44,9 +45,10 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
 
     app.get('/api/factory/inbox/how', (_req, res) => res.type('text/markdown; charset=utf-8').send(fs.readFileSync(HOW, 'utf8')));
     app.post('/api/factory/inbox', express_json, withInbox((inbox, who, req) => {
-        if (who.role !== 'agent') throw new InboxError(403, 'use an agent key to hand in work');
         const b = req.body || {};
-        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes });
+        // A runner key may report work it found in git ("seen"), but never hand in work for itself to do.
+        if (who.role !== 'agent' && !(who.role === 'runner' && b.doing === 'seen')) throw new InboxError(403, 'use an agent key to hand in work (a runner key may only report "seen" work)');
+        return inbox.submit({ agent: who.name, project: b.project, words: b.words, callback: b.callback, doing: b.doing, stall_minutes: b.stall_minutes, sha: b.sha, branch: b.branch });
     }));
     app.get('/api/factory/inbox', withInbox((inbox, who, req) => {
         const all = inbox.list({ status: req.query.status, project: req.query.project, limit: req.query.limit });
@@ -98,6 +100,29 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
 
     // Telling Noam goes through his PC (the VPS cannot reach TermFleet): the PC relay pulls what is not yet told and
     // acks each one only after the phone push went through (scripts/factory/relay-to-noam.mjs).
+    // One look at the hub for a watcher (agent or runner key): is it up, what version, what waits, when the GitHub
+    // watcher last ran, the switch per project, and the shadow numbers this hub holds (the shadow replays run on the PC,
+    // so on the VPS hub "shadow" is usually empty; the PC's numbers come from its own factory store).
+    app.get('/api/factory/inbox/health', withInbox((inbox) => {
+        const db = inbox.db, now = inbox.clock();
+        const by = Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM requests GROUP BY status').all().map(r => [r.status, r.n]));
+        const oldest = db.prepare("SELECT MIN(finished_at) t FROM requests WHERE status='needs-noam'").get().t;
+        let github = null;
+        try { github = JSON.parse(fs.readFileSync(path.join(inbox.store.root || home || factoryHome(), 'github-watch-state.json'), 'utf8')).lastRun || null; } catch { /* not running here */ }
+        const { Modes } = require('./modes');
+        let shadow = [];
+        try {
+            const sh = require('./shadow');
+            const projects = db.prepare("SELECT DISTINCT project FROM shadow_tasks").all().map(r => r.project);
+            shadow = projects.map(p => { const r = sh.report(inbox.store, p); return { project: p, streak: r.streak, streak_target: r.streak_target, days_all_met: r.days_all_met, eligible: r.eligible }; });
+        } catch { /* no shadow tables on this hub */ }
+        return {
+            schema: 'factory-health.v1', at: new Date(now).toISOString(), version: hubVersion(), up_seconds: Math.round(process.uptime()),
+            requests: by, waiting_for_noam: by['needs-noam'] || 0,
+            oldest_wait_hours: oldest ? Math.round((now - Date.parse(oldest)) / 360000) / 10 : null,
+            untold: inbox.unreported().length, github_watch: github, modes: new Modes(inbox.store).all(), shadow,
+        };
+    }));
     app.get('/api/factory/inbox/untold', withInbox((inbox, who) => { runnerOnly(who); return { requests: inbox.unreported() }; }));
     app.post('/api/factory/inbox/:id(REQ-\\d+)/told', express_json, withInbox((inbox, who, req) => {
         runnerOnly(who);
@@ -131,7 +156,7 @@ function mountInboxRoutes(app, { ownerLogins = () => String(process.env.WATCHPOS
     app.get('/api/factory/mode', local((m, req) => req.query.project ? m.get(String(req.query.project)) : { projects: m.all(), changes: m.changes(null, 10) }));
     app.post('/api/factory/mode', express_json, local((m, req) => {
         const owners = ownerLogins();
-        const login = String(req.get('tailscale-user-login') || '').toLowerCase();
+        const login = trustedLogin(req);   // only a login that really came through Tailscale Serve (see serve-listener.js)
         if (!owners.length) throw Object.assign(new Error('the switch is off: no owner login set on the hub (WATCHPOST_OWNER_LOGINS)'), { code: 503 });
         if (!login || !owners.includes(login)) throw Object.assign(new Error('only Noam, from his own devices on Tailscale, can flip the switch'), { code: 403 });
         return m.set(String(req.body?.project || ''), String(req.body?.mode || ''), `noam (${login}, floor)`, String(req.body?.why || ''));

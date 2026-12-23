@@ -19,6 +19,11 @@ Restart=always
 RestartSec=5
 # Factory state (queue, runs, keys) lives outside the code folder, so a release or rollback never touches it.
 Environment=WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory
+# Tailscale Serve is pointed at this socket (tailscale serve --bg --https=8443 unix:/run/watchpost-hub/serve.sock);
+# only requests through it may carry Noam's login. The TCP port 6011 ignores that header.
+RuntimeDirectory=watchpost-hub
+RuntimeDirectoryMode=0700
+Environment=WATCHPOST_SERVE_SOCKET=/run/watchpost-hub/serve.sock
 StandardOutput=journal
 StandardError=journal
 

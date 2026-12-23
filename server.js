@@ -538,6 +538,8 @@ require('./modules/factory/floor').mountFloorRoutes(app);
 // Factory inbox: the one door any agent uses to hand in work (per-agent keys; docs/factory-inbox.md). The watchdog
 // takes work back from runners that went quiet and tells Noam about finished requests ($WATCHPOST_FACTORY_NOTIFY).
 require('./modules/factory/inbox-api').mountInboxRoutes(app, { watch: process.env.WATCHPOST_FACTORY_INBOX_WATCH !== '0' });
+// Board door: per-project keys let cloud agents log and update their project's tasks (docs/board-door.md).
+require('./modules/board-door').mountBoardDoor(app);
 // Monitoring board: every admin monitor of every project reports its findings here (Noam 15.12, docs/monitoring.md).
 require('./modules/monitor/monitor-api').mountMonitorRoutes(app);
 
@@ -4010,6 +4012,8 @@ app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
     }
 });
 
+// Tailscale Serve reaches us on a unix socket when WATCHPOST_SERVE_SOCKET is set; only there is its login header trusted.
+require('./modules/serve-listener').listenServe(app);
 app.listen(PORT, HOST, () => {
     buildManager.start();
     const url = `http://localhost:${PORT}`;

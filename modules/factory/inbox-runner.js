@@ -100,6 +100,8 @@ const tail = (s, n = 600) => { s = String(s || '').trim(); return s.length > n ?
 
 // The default work for one request: the whole factory line on the project folder. Returns { status, result, task }.
 async function factoryWork(req, { dir, release = 'none', home, cli = CLI, note = async () => {} }) {
+    // The release step asks the hub right before going live whether this lease still holds (stage 1, 09.12).
+    const releaseEnv = { ...process.env, FACTORY_REQUEST: req.id, FACTORY_LEASE: String(req.lease || '') };
     const idea = await runCli(['idea', dir, req.words, '--ledger', req.id], { cli, home });
     if (idea.code !== 0) return { status: 'failed', result: `could not record the idea: ${tail(idea.out)}` };
     const ideaId = idea.out.trim().split('\n').pop().trim();
@@ -113,7 +115,7 @@ async function factoryWork(req, { dir, release = 'none', home, cli = CLI, note =
     const tasks = Object.values(plan.ids || {});
     await note(`planned ${tasks.length} task(s): ${tasks.join(', ')}; building`, ideaId);
 
-    const run = await runCli(['run', dir, '--release', release], { cli, home });
+    const run = await runCli(['run', dir, '--release', release], { cli, home, env: releaseEnv });
     const state = ideaState({ dir, home, ideaId, tasks });
     if (state.questions.length) return { status: 'needs-noam', result: state.questions.map(q => q.question).join(' | ').slice(0, 2000), task: ideaId };
     if (state.done) {
@@ -146,7 +148,7 @@ function ideaState({ dir, home, ideaId, tasks }) {
 
 // A request that comes back with Noam's answer: act on the answer instead of starting over.
 //   approve      -> the project's own release command (onApprove[project], run in the project folder, with
-//                   FACTORY_REQUEST, FACTORY_TASK and FACTORY_APPROVAL set); none configured = ask again, plainly
+//                   FACTORY_REQUEST, FACTORY_LEASE, FACTORY_TASK and FACTORY_APPROVAL set); none configured = ask again, plainly
 //   route:NAME   -> hand it to that agent in TermFleet (termfleet-team send NAME "...")
 //   retry / own  -> the whole factory line again, with his words added
 async function answerWork(req, opts) {
@@ -164,7 +166,7 @@ async function answerWork(req, opts) {
         // FACTORY_APPROVAL names Noam's answer itself (request, who, when, and the card id when TermFleet gave one),
         // so a release script can record exactly which approval it acted on.
         const approval = [req.id, a.by || 'noam', a.at || '', a.card || ''].filter(Boolean).join(':');
-        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_TASK: req.task || '', FACTORY_APPROVAL: approval });
+        const r = await run('sh', ['-c', cmd], { FACTORY_REQUEST: req.id, FACTORY_LEASE: String(req.lease || ''), FACTORY_TASK: req.task || '', FACTORY_APPROVAL: approval });
         return r.code === 0 ? { status: 'done', result: `released with Noam's approval: ${tail(r.out, 300)}`, task: req.task }
             : { status: 'needs-noam', result: `release failed: ${tail(r.out)}`, task: req.task, decision: { kind: 'stuck' } };
     }

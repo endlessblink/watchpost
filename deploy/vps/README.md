@@ -16,3 +16,17 @@ mirror (port 6010) on **127.0.0.1:6011** as user `endlessblink`; nothing listens
     sudo -u endlessblink WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory node /opt/watchpost/current/bin/watchpost-factory key add NAME [--runner]
 
 Public door: Caddy forwards only `/api/factory/inbox*` to the hub; the full board stays private (Tailscale).
+
+## Board door (docs/board-door.md)
+
+Per-project keys that let cloud agents log and update their project's tasks; task tracking only.
+
+1. Caddy: add `deploy/vps/caddy-board-door.snippet` inside the `api.in-theflow.com` block, then `caddy reload`.
+2. Keys, on the hub (state in `/var/lib/watchpost/factory/board`, never touched by a release):
+
+       sudo -u endlessblink WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory /opt/watchpost/node/bin/node /opt/watchpost/current/bin/wp-board key add research
+       ... key add-sync | key list | key revoke NAME | audit --project research
+
+3. PC: the sync key goes in `~/.config/watchpost/board-sync.key` (mode 600); install and start
+   `deploy/pc/wp-board-pull.{service,timer}` as user units. A board-only project (no code) is made with
+   `wp-board project add <name>`.
