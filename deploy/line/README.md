@@ -47,11 +47,26 @@ someone starts it.
 1. Everything that runs only from the working folder must be on main first: its local commits, and its unsaved code.
    `PC_CI_SHA=<commit> bash deploy/line/watchpost-pc.sh --check` in a checkout of the commit names what is missing and
    changes nothing.
-2. In the line, for `endlessblink/watchpost` (the hub has its own release; the line needs a second one for this project):
+2. In the line, a second release for `endlessblink/watchpost`, beside the hub's. Copy `watchpost-pc.sh` to its
+   `deploy/release/` and `watchpost-pc-live.sh` to its `deploy/live/` (the release looks for the probe there), then:
 
-       "release": {"cmd": "bash ~/.local/share/merge-guard/app/deploy/release/watchpost-pc.sh --first --only <commit>", "limit_min": 20}
+       "release": {"name": "release-pc", "cmd": "bash ~/.local/share/merge-guard/app/deploy/release/watchpost-pc.sh --first --only <commit>", "class": "light", "limit_min": 45, "quiet_min": 20}
+       "live": {"cmd": "bash ~/.local/share/merge-guard/app/deploy/live/watchpost-pc-live.sh", "project": "<Watchpost folder>"}
 
-   Exit 75 means busy: try later. Copy the probe to the line's `deploy/live/`.
+   It runs on the PC as its owner, with the user's systemd, in a checkout of the commit, with `PC_CI_SHA` set, after
+   `never-back.sh` with the live command above (not the hub's). Usually 1 to 2 minutes. 45 covers the slowest failure and
+   the way back: the line stops a job 5 seconds after its limit, too short to finish going back.
+
+   | Exit | Release | Live command |
+   |---|---|---|
+   | 0 | live and healthy on the commit, or it already was | prints the full commit |
+   | 1 | refused, nothing changed; or failed, and Watchpost is on the old version. The last lines say which | not known: not running, not answering, or no commit found. Prints none |
+   | 2 | wrong use: an unknown option, no `PC_CI_SHA`, or another checkout | - |
+   | 3 | failed and could not go back: a person is needed now | - |
+   | 75 | another Watchpost release is running; nothing was changed | - |
+
+   The line counts every exit but 0 as a failure and does not come back by itself after 75. It does run a job again when it
+   was stuck or the machine failed; the script refuses a commit that already failed twice.
 3. The release writes one file, `~/.config/systemd/user/watchpost.service.d/zz-release-folder.conf`, and restarts Watchpost
    (a few seconds without it). After it, take `--first` out; take `--only` out only when automatic releases are approved.
 
