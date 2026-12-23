@@ -1,18 +1,19 @@
 #!/bin/bash
 # Watchpost hub release for the Assembly Line. Runs on the PC, in a checkout of the exact green commit (PC_CI_SHA),
 # after the line's never-back.sh found the live commit inside it.
-#   watchpost.sh --host <ssh target> [--check]
+#   watchpost.sh --host <ssh target> [--only <sha>] [--check]
 # 1. Reads the server (changes nothing) and refuses when the live folder or the installed units differ from the live commit.
 # 2. Sends this commit's deploy/vps/deploy.sh and runs it there for the full sha. That script tests the commit on the
 #    server, backs up the database, switches, checks the hub, and goes back by itself when it is not healthy.
 #    It runs detached, so a lost connection cannot stop it halfway; this script waits for its answer.
-# --check stops after 1. The PC's own Watchpost is not touched.
+# --only: this commit and no other may go out (one approved release). --check stops after 1. The PC's own Watchpost is not touched.
 set -euo pipefail
 export LC_ALL=C
-HOST="" CHECK=0
+HOST="" CHECK=0 ONLY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST=$2; shift 2 ;;
+    --only) ONLY=$2; shift 2 ;;
     --check) CHECK=1; shift ;;
     *) echo "release: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -21,6 +22,9 @@ done
 SHA=${PC_CI_SHA:-}
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "release: PC_CI_SHA is not a full commit sha" >&2; exit 2; }
 [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "release: the checkout is not $SHA" >&2; exit 2; }
+if [ -n "$ONLY" ] && [ "$ONLY" != "$SHA" ]; then
+  echo "release: REFUSED: only ${ONLY:0:12} is approved to go out, this is ${SHA:0:12}; nothing was changed" >&2; exit 1
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$HOST")
 refuse() { echo "release: REFUSED: $*" >&2; exit 1; }

@@ -124,6 +124,16 @@ describe('hub release through the line', () => {
         expect(read('calls')).not.toMatch(/restart|start /);
     });
 
+    it('--only refuses every commit but the approved one, before touching the server', () => {
+        const two = commit('two');
+        const r = release(two, '--only', first);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('REFUSED: only');
+        expect(read('calls')).toBe('');
+        expect(release(two, '--only', two).code).toBe(0);
+        expect(live()).toBe('two');
+    });
+
     it('releases only the commit that is checked out', () => {
         commit('two');
         expect(release(first).code).toBe(2);
