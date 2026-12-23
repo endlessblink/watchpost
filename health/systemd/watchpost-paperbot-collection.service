@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh read-only PaperBot collection observation for Watchpost
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+# PAPERBOT_HOST (the server) and BRAINIAC_DIR (the Brainiac folder); private, so not in this repository.
+EnvironmentFile=%h/.config/watchpost/paperbot.env
+ExecStart=-/usr/bin/python3 -B %h/.watchpost/scripts/factory-paperbot-observe.py --host ${PAPERBOT_HOST} --output ${BRAINIAC_DIR}/data/paperbot-collection-observation.json
+ExecStart=/usr/bin/python3 -B ${BRAINIAC_DIR}/scripts/paperbot_health.py
+ExecStart=-/usr/bin/python3 -B %h/.watchpost/scripts/factory-paperbot-notify.py ${BRAINIAC_DIR}/data %h/.local/state/watchpost/paperbot
+TimeoutStartSec=32
+SuccessExitStatus=75
