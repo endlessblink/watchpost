@@ -149,7 +149,7 @@ async function main() {
                 const prId = /^[A-Z][A-Z0-9]*\.\d+$/.test(j.id) && Array.isArray(j.aliases)
                     ? j.aliases.find(id => typeof id === 'string' && /^[A-Z][A-Z0-9]*-\d+$/.test(id)) || j.id
                     : j.id;
-                say(`wp-task: you hold ${j.id}: ${j.title || ''}\n  lease ${Math.round((j.lease_seconds || 0) / 60)} min (renew: wp-task touch --project ${args.project} --id ${j.id}), generation ${j.generation}\n  branch ${j.branch || '-'} in ${j.worktree || '-'}; PR body line: Watchpost: ${r.project}#${prId} gen ${j.generation}`
+                say(`wp-task: you hold ${j.id}: ${j.title || ''}\n  lease ${Math.round((j.lease_seconds || 0) / 60)} min (renew: wp-task touch --project ${args.project} --id ${j.id}), generation ${j.generation}\n  branch ${j.branch || '-'} in ${j.worktree || '-'}; PR body line: Watchpost: ${r.project}#${prId} gen ${j.generation}\n  when that pull request finishes the task, add a second line, Closes ${prId}: the task then closes by itself once the change is live`
                     + (j.branch && j.worktree && !j.already_yours ? `\n  start: ${require("../lib/start-remote").startLine(args.project, j.worktree, j.branch)}` : ''));
                 if (j.last_note) say(`  last note: ${j.last_note}`);
             } else say(`wp-task: ${cmd} ${r.id}: ok`);

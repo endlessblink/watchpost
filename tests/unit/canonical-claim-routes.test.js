@@ -75,6 +75,7 @@ describe('canonical ownership through production middleware and wp-task', () => 
         expect(human.code, human.err).toBe(0);
         expect(human.out).toContain(`renew: wp-task touch --project ${root} --id REC.1`);
         expect(human.out).toContain(`PR body line: Watchpost: termfleet#REC-1 gen ${got.json.generation}`);
+        expect(human.out).toContain('Closes REC-1:');   // Assembly Line closes a live task only on this line (test L, 24.12)
         const renewed = await call('touch', '--id', got.json.id);
         expect(renewed.code, renewed.err).toBe(0);
         const released = await call('release', '--id', 'REC-1', '--note', 'Ready for another worker');

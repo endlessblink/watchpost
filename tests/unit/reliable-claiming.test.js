@@ -165,29 +165,41 @@ function acceptance(kind) {
             });
 
             it('G: touch every 1 s for 10 s keeps it: nobody can take it', async () => {
-                const a = f.pdbSync(p.root, ['claim', id, '--by', 'claude:keeper-01']).json;
-                expect(a.token).toBeTruthy();
-                const end = Date.now() + 10000;
-                let taken = 0, tries = 0;
-                const toucher = (async () => {
-                    while (Date.now() < end) {
-                        expect((await f.pdb(p.root, ['touch', id, '--by', 'claude:keeper-01', '--token', a.token])).code).toBe(0);
-                        await sleep(1000);
-                    }
-                })();
-                const thieves = (async () => {
-                    while (Date.now() < end) {
-                        const r = await f.pdb(p.root, ['claim', id, '--by', `codex:thief-${tries++}`]);
-                        if (r.code === 0) taken++;
-                        const n = await f.pdb(p.root, ['next', '--by', `codex:thief-${tries++}`]);
-                        if (n.code === 0 && n.json.id === id) taken++;
-                        await sleep(300);
-                    }
-                })();
-                await Promise.all([toucher, thieves]);
-                expect(taken).toBe(0);
-                expect(tries).toBeGreaterThan(10);
-                expect(f.pdbSync(p.root, ['show', id]).json.lease).toMatchObject({ holder: 'claude:keeper-01', generation: a.generation });
+                // CLI duration + sleep(1000) can exceed the 2 s lease on a busy runner.
+                // Control only lease time; contenders still race through real processes and locks.
+                const start = Math.floor(Date.now() / 1000);
+                const at = (second, args) => f.run('python3', [
+                    path.join(f.REPO, 'tests', 'fixtures', 'plan-db-clock.py'), String(start + second),
+                    f.PLAN_DB, '--cwd', p.root, ...args,
+                ]);
+                const a = await at(0, ['claim', id, '--by', 'claude:keeper-01']);
+                expect(a.code, a.err).toBe(0);
+                expect(a.json.token).toBeTruthy();
+                const touch = ['touch', id, '--by', 'claude:keeper-01', '--token', a.json.token];
+                for (let second = 1; second <= 10; second++) {
+                    const [heartbeat, claim, next] = await Promise.all([
+                        at(second, touch),
+                        at(second, ['claim', id, '--by', `codex:thief-claim-${second}`]),
+                        at(second, ['next', '--by', `codex:thief-next-${second}`]),
+                    ]);
+                    expect(heartbeat.code, heartbeat.err).toBe(0);
+                    expect(claim.code, claim.out).toBe(3);
+                    expect([0, 5], next.err).toContain(next.code);
+                    expect(next.json?.id).not.toBe(id);
+                    const show = await at(second, ['show', id]);
+                    expect(show.code, show.err).toBe(0);
+                    expect(show.json.lease).toMatchObject({
+                        holder: 'claude:keeper-01', generation: a.json.generation, state: 'live',
+                        expires_at: new Date((start + second + 2) * 1000).toISOString().replace('.000Z', 'Z'),
+                    });
+                }
+                // Stopping renewal must still allow takeover at the unchanged 2 s boundary.
+                const contender = ['claim', id, '--by', 'codex:after-heartbeats'];
+                expect((await at(11, contender)).code).toBe(3);
+                const takeover = await at(12, contender);
+                expect(takeover.code, takeover.err).toBe(0);
+                expect(takeover.json).toMatchObject({ took_from: 'claude:keeper-01', generation: a.json.generation + 1 });
+                expect((await at(12, touch)).code).toBe(3);
             }, 30000);
         });
     });
