@@ -16,6 +16,8 @@ const UNITS = ['watchpost-hub.service', 'watchpost-hub-check.service', 'watchpos
 function commit(name) {
     for (const u of UNITS) put(`repo/deploy/vps/${u}`, `# ${u} of ${name}\n`);
     fs.copyFileSync(path.join(ROOT, 'deploy/vps/deploy.sh'), path.join(repo, 'deploy/vps/deploy.sh'));
+    // the backup each version brings: logs itself, and fails when the test says so (the real one: hub-backup.test.js)
+    put('repo/deploy/vps/backup.sh', `#!/bin/sh\n[ ! -e ${T}/no-backup ] && echo "backup of ${name} @$(cat ${T}/srv/current/version)" >> ${T}/calls\n`);
     put('repo/version', name);
     git('add', '-A'); git('commit', '-qm', name);
     return git('rev-parse', 'HEAD');
@@ -31,23 +33,25 @@ beforeEach(() => {
     execFileSync('git', ['clone', '-q', repo, live]);
     fs.symlinkSync(live, path.join(T, 'srv/current'));
     for (const u of UNITS) put(`units/${u}`, `# ${u} of one\n`);
-    put('sick', ''); put('calls', ''); put('state/factory/x', '');
+    put('sick', ''); put('broken', ''); put('calls', ''); put('state/factory/x', '');
     // ssh <options> host cmd...: run it here, with the server's paths turned into the test's
     put('bin/ssh', `#!/bin/bash
 while [ "$1" != srv ]; do shift; done; shift
 fix() { sed -e "s#/etc/systemd/system/#${T}/units/#g" -e "s#/proc/[^ ]*/cwd#${T}/srv/current#g"; }
 if [ "$1" = bash ]; then fix | sed 's#readlink "[^"]*"#readlink "${T}/srv/current"#; s#^cwd=.*#cwd=$(readlink -f ${T}/srv/current)#' | bash -s; else exec bash -c "$*"; fi
 `, 0o755);
-    // the hub: its answers depend on the version that is live
+    // the hub: its answers depend on the version that is live. broken: "<version> <part of an address>" fails there
     put('bin/curl', `#!/bin/bash
 v=$(cat ${T}/srv/current/version); grep -qx "$v" ${T}/sick && exit 22
-case "$*" in *enriched*) echo '[1]';; *) echo '<nav class="rail">';; esac
+while read -r w a; do if [ "$w" = "$v" ] && [ -n "$a" ]; then case "$*" in *"$a"*) exit 22;; esac; fi; done < ${T}/broken
+case "$*" in *enriched*) echo '[{"name":"termfleet"},{"name":"a b"},{"name":"empty"}]';; *project=empty*) echo '{"tasks":[]}';; */api/tasks/list*) echo '{"tasks":[{"id":"T-1"}]}';; *) echo '<nav class="rail">';; esac
 `, 0o755);
     put('bin/systemctl', `#!/bin/bash
 echo "$* @$(cat ${T}/srv/current/version)" >> ${T}/calls
-case "$*" in *MainPID*) echo 4242;; "start watchpost-hub-backup.service") [ ! -e ${T}/no-backup ];; esac
+case "$*" in *MainPID*) echo 4242;; esac
 `, 0o755);
-    for (const n of ['chown', 'journalctl', 'npm', 'sleep']) put(`bin/${n}`, '#!/bin/bash\nexit 0\n', 0o755);
+    put('bin/npm', `#!/bin/bash\n[ ! -e ${T}/during ] || . ${T}/during\n`, 0o755);   // during: somebody edits while it installs
+    for (const n of ['chown', 'journalctl', 'sleep']) put(`bin/${n}`, '#!/bin/bash\nexit 0\n', 0o755);
     put('srv/node/bin/node', `#!/bin/bash
 case "$1" in -v) echo v24.0.0;; -e) exec ${process.execPath} "$@";; *) [ ! -e ${T}/red ];; esac
 `, 0o755);
@@ -72,8 +76,10 @@ describe('hub release through the line', () => {
         expect(live()).toBe('two');
         expect(read('units/watchpost-hub.service')).toContain('of two');
         const calls = read('calls');
-        expect(calls).toContain('start watchpost-hub-backup.service @one');
-        expect(calls.indexOf('start watchpost-hub-backup.service')).toBeLessThan(calls.indexOf('restart watchpost-hub'));
+        // the new version's own backup, so what it adds is copied before its first release
+        expect(calls).toContain('backup of two @one');
+        expect(calls.indexOf('backup of two')).toBeLessThan(calls.indexOf('restart watchpost-hub'));
+        expect(r.out).toContain('boards and screens that worked still work');
     });
 
     it('goes back, with the old units, when the new version is not healthy', () => {
@@ -84,6 +90,30 @@ describe('hub release through the line', () => {
         expect(r.out).toContain('went back to');
         expect(live()).toBe('one');
         expect(read('units/watchpost-hub.service')).toContain('of one');
+    });
+
+    // 24.12.2026: TermFleet's board loaded on the server's version and answered 503 on the next one; every other check passed.
+    it.each([['a board', '/api/tasks/list?project=termfleet'], ['a board with a space in its name', '/api/tasks/list?project=a%20b'],
+        ['a screen', '/kanban/index.html'], ['the cloud agents\' door', '/api/board/how']])('goes back when %s that worked stops loading, and names it', (_what, address) => {
+        const two = commit('two'); put('broken', `two ${address}\n`);
+        const r = release(two);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain(`worked before the switch and not now:\n${address}`);
+        expect(r.out).toMatch(/went back to .*, healthy/);
+        expect(live()).toBe('one');
+        expect(read('units/watchpost-hub.service')).toContain('of one');
+    });
+
+    it('a board that already failed before the switch does not hold a release back', () => {
+        const two = commit('two'); put('broken', 'one /api/tasks/list?project=termfleet\ntwo /api/tasks/list?project=termfleet\n');
+        expect(release(two).code).toBe(0);
+        expect(live()).toBe('two');
+    });
+
+    it('a live version whose projects list is broken can still be repaired', () => {
+        const two = commit('two'); put('broken', 'one /api/projects/enriched\n');
+        expect(release(two).code).toBe(0);
+        expect(live()).toBe('two');
     });
 
     it('changes nothing when the tests on the server fail, or the backup does', () => {
@@ -113,6 +143,46 @@ describe('hub release through the line', () => {
         const r = release(two);
         expect(r.code).toBe(1);
         expect(r.out).toContain('watchpost-hub.service');
+    });
+
+    it.each([['a new file', 'extra.js'], ['a new file git is told to ignore', 'local/extra.js']])('refuses %s only the server has', (_what, file) => {
+        put('repo/.gitignore', 'local/\nnode_modules/\n'); const two = commit('two');
+        put('srv/current/.git/info/exclude', 'local/\nnode_modules/\n');
+        put(`srv/current/${file}`, 'mine'); put('srv/current/node_modules/x', '');
+        const r = release(two);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('REFUSED'); expect(r.out).toContain(file.split('/')[0]);
+        expect(live()).toBe('one');
+    });
+
+    it('refuses to go back: the server runs a commit this one does not contain', () => {
+        expect(release(commit('two')).code).toBe(0);
+        git('reset', '-q', '--hard', first);
+        const r = release(commit('three'));
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('is not part of');
+        expect(live()).toBe('two');
+    });
+
+    it.each([['the live code', 'srv/current/version'], ['a new file', 'srv/current/extra.js'], ['a unit', 'units/watchpost-hub.service']])('stops before the switch when somebody edits %s while it installs', (_what, file) => {
+        const two = commit('two'); put('during', `echo BY_HAND >> ${T}/${file}\n`);
+        const r = release(two);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('changed since the checks');
+        expect(read(file)).toContain('BY_HAND');
+        expect(live()).toContain('one');
+        expect(read('calls')).not.toContain('restart');
+    });
+
+    it('stops before the switch when another version went live meanwhile', () => {
+        const two = commit('two'); const other = commit('other');
+        const dir = path.join(T, 'srv/releases/other'); execFileSync('git', ['clone', '-q', repo, dir]);
+        execFileSync('git', ['-C', dir, 'checkout', '-q', other]); git('checkout', '-q', two);
+        put('during', `ln -sfn ${dir} ${T}/srv/current\n`);
+        const r = release(two);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('changed since the checks');
+        expect(live()).toBe('other');
     });
 
     it('--check only reads', () => {

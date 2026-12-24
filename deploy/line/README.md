@@ -25,8 +25,9 @@ The owner approved the first release only (23.12.2026). Automatic releases after
 
 ## What the first release does
 
-The first release takes the hub from its side branch to main, many commits at once. Its database is copied first
-(`/var/backups/watchpost/<date>`); going back restores the code and the units, not the data.
+The first release takes the hub from its side branch to main, many commits at once. Its databases, the cloud agents' board included, are copied
+first (`/var/backups/watchpost/<date>`); going back restores the code and the units, not the data. It also goes back by itself
+when a board or screen that worked before the switch stops loading.
 
 Not covered: the Watchpost on the owner's PC. It runs from a working folder that people edit, so it needs a release folder of
 its own before the line can update it.

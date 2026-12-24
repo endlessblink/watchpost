@@ -33,7 +33,35 @@ looks_right() {
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const n=JSON.parse(s).length;console.log("smoke: "+n+" projects");process.exit(n>0?0:1)})' \
     || { echo "smoke: projects list is empty or fails"; return 1; }
 }
-healthy() { for _ in $(seq 1 20); do curl -fsS -m 5 http://127.0.0.1:6011/api/factory/inbox/how >/dev/null 2>&1 && { looks_right; return; }; sleep 3; done; return 1; }
+# Every board and screen that answered on the version before the switch must still answer after it (24.12.2026: TermFleet's
+# board would have stopped loading and the checks above would not have seen it). $WORKED is written just before the switch;
+# what already failed then does not count. One address per line; a board counts only while it also has tasks.
+SCREENS="/ /builds /factory /factory/floor /kanban/index.html /flow/index.html /controlroom/index.html /health/index.html /vps/index.html /bots/index.html /docs/index.html /skills/index.html /stats/index.html
+/api/projects /api/builds /api/factory/board /api/factory/floor /api/bots /api/factory/inbox/monitor/how /api/board/how"
+WORKED=""
+works() {   # one address, asked twice before it counts as gone
+  local body try; for try in 1 2; do
+    if body=$(curl -fsS -m 30 "http://127.0.0.1:6011$1" 2>/dev/null | tr -d '\0'); then
+      case $1 in /api/tasks/list*) grep -q '"tasks":\[{' <<< "$body" && return 0;; *) [ -n "$body" ] && return 0;; esac
+    fi; sleep 2; done; return 1
+}
+export -f works
+probe() { xargs -r -d '\n' -P 4 -I{} bash -o pipefail -c 'if works "$1"; then printf "%s\n" "$1"; fi' _ {}; }   # of the addresses on stdin, those that work
+note_what_works() {   # a live version that is down has nothing to compare with, and must not stop its own repair
+  local boards; boards=$(curl -fsS -m 60 http://127.0.0.1:6011/api/projects/enriched \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const p of JSON.parse(s))console.log("/api/tasks/list?project="+encodeURIComponent(p.name))})') \
+    || { boards=""; echo "before the switch: the live version does not list its projects"; }
+  WORKED=$(printf '%s\n' $SCREENS $boards | probe)
+  echo "before the switch: $(grep -c . <<< "$WORKED") boards and screens work"
+}
+still_works() {
+  [ -n "$WORKED" ] || return 0   # first install, --rollback by hand, or a live version that was down
+  local now gone; now=$(probe <<< "$WORKED") || { echo "smoke: the boards could not be checked"; return 1; }
+  gone=$(grep -vxFf <(printf '%s\n' "$now") <<< "$WORKED" || true)
+  [ -z "$gone" ] || { echo "smoke: worked before the switch and not now:"; printf '%s\n' "$gone"; return 1; }
+  echo "smoke: all $(grep -c . <<< "$WORKED") boards and screens that worked still work"
+}
+healthy() { for _ in $(seq 1 20); do curl -fsS -m 5 http://127.0.0.1:6011/api/factory/inbox/how >/dev/null 2>&1 && { looks_right && still_works; return; }; sleep 3; done; return 1; }
 switch_to() { ln -sfn "$1" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"; systemctl restart watchpost-hub; }
 # The systemd units belong to a release too: going back to an older release brings its own units back with it.
 install_units() {
@@ -48,6 +76,15 @@ if [ "${1:-}" = "--rollback" ]; then
   cur=$(readlink -f "$ROOT/current"); install_units "$prev"; switch_to "$prev"; echo "$cur" > "$ROOT/previous"
   healthy && { echo "rolled back to $prev"; exit 0; } || { echo "rolled back to $prev but it is not healthy"; exit 1; }
 fi
+
+# What a switch would put aside: another live commit than the caller checked, code edited in the live folder, or edited units.
+changed_by_hand() {
+  local u; [ -n "$prev" ] || return 0
+  [ -z "${WATCHPOST_EXPECT_LIVE:-}" ] || [ "$(git -c safe.directory='*' -C "$prev" rev-parse HEAD)" = "$WATCHPOST_EXPECT_LIVE" ] || echo "another commit is live: $prev"
+  git -c safe.directory='*' -c core.fileMode=false -C "$prev" status --porcelain --ignored | { grep -vx '!! node_modules/' || true; }
+  for u in "$prev"/deploy/vps/watchpost-*.service "$prev"/deploy/vps/watchpost-*.timer; do
+    [ ! -e "$UNITS/${u##*/}" ] || cmp -s "$u" "$UNITS/${u##*/}" || echo "${u##*/}"; done
+}
 
 REF=${1:?usage: deploy.sh REF | --rollback}
 tmp=$(mktemp -d "$ROOT/releases/.new-XXXX")
@@ -67,8 +104,14 @@ node node_modules/vitest/vitest.mjs run tests/unit/factory-inbox.test.js tests/u
   || { failed; echo "inbox or board-door tests failed, nothing changed (log: /tmp/watchpost-deploy-tests.log)"; exit 1; }
 chmod +x deploy/vps/*.sh
 prev=""; [ -L "$ROOT/current" ] && prev=$(readlink -f "$ROOT/current")   # empty on a first install
-# A copy of the factory database just before the switch: going back brings the old code back, not old data.
-if [ -n "$prev" ]; then systemctl start watchpost-hub-backup.service || { failed; echo "the backup before the switch failed, nothing changed"; exit 1; }; fi
+# A copy of the hub's databases just before the switch: going back brings the old code back, not old data.
+if [ -n "$prev" ]; then
+  # The new version's own backup.sh, so what it adds is already copied before its first release.
+  sh deploy/vps/backup.sh || { failed; echo "the backup before the switch failed, nothing changed"; exit 1; }
+  note_what_works
+  # Last look, after the minutes of installing and testing.
+  odd=$(changed_by_hand); [ -z "$odd" ] || { printf '%s\n' "$odd"; echo "the live version changed since the checks (above), nothing switched; put it on main first"; exit 1; }
+fi
 install_units "$dir"
 go_live() {   # any step that fails here means going back, never stopping halfway
   switch_to "$dir" \

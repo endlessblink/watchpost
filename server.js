@@ -22,6 +22,9 @@ const isTermFleetPlanPath=value=>{
     if(typeof value!=='string'||!value)return false;
     try{return fs.realpathSync(value)===tfTaskPlan;}catch{return false;}
 };
+const { mountPcOnly, onHub, refuse: refusePcOnly } = require('./modules/pc-only');
+// The hub has TermFleet's plan file but not its database: there the board reads the file, as it always did.
+const usesTermFleetDb = () => !onHub() || fs.existsSync(tfTaskDb);
 const projectScanner = require('./modules/project-scanner');
 const { resolveMasterPlanPath } = require('./modules/master-plan-path');
 const { resolveBindHost } = require('./modules/network-access');
@@ -234,6 +237,7 @@ app.get('/favicon.ico', (req, res, next) => {
 // Watchpost opens on the old look (icon rail, classic.html); Noam chose "the old look everywhere" on 20.12.2026.
 // The Hebrew home stays reachable at /home.html (and /index.html).
 app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'classic.html')));
+mountPcOnly(app);
 app.get('/home.html', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.use(writeGuard.pages(__dirname));
 app.use(express.static(__dirname));
@@ -834,7 +838,7 @@ const taskEngines = new Map(); // projectRoot -> { engine, planPath, mtime }
 function getEngineForPlan(masterPlanPath, selectedProject = null) {
     if (!masterPlanPath || !fs.existsSync(masterPlanPath)) return null;
     const selected = selectedProject || projectForRequest(null);
-    if(isTermFleetPlanPath(masterPlanPath)){
+    if(isTermFleetPlanPath(masterPlanPath)&&usesTermFleetDb()){
         if(!hasTermFleetPlan(selected))throw Error('Select the registered TermFleet project.');
         const engine=createTermFleetEngine(tfTaskDb);
         return {engine,count:engine.getTasks().length};
@@ -980,6 +984,8 @@ function claimRootFor(req) {
     const plan = resolvePlanForRequest(req);
     return plan && fs.existsSync(plan) ? getProjectRoot(plan) : null;
 }
+app.get(['/api/task/context', '/api/task/holders', '/api/task/:id/lease'], (req, res, next) =>
+    !usesTermFleetDb() && claimRootFor(req) === tfTaskRoot ? refusePcOnly(res) : next());
 taskClaims.mountClaimRoutes(app, {
     rootFor: claimRootFor, who: writeGuard.who,
     envForRoot: root => root === tfTaskRoot ? {
@@ -3905,7 +3911,7 @@ app.get('/api/tasks/list', requireTaskEngine, async (req, res) => {
         if (req.query.includeArchived === '1') filters.includeArchived = true;
         if (req.query.archived === '1') filters.archivedOnly = true;
         const tasks = req.taskEngine.getTasks(Object.keys(filters).length ? filters : undefined);
-        const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath);
+        const canonical = hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(req.masterPlanPath) && usesTermFleetDb();
         if(canonical)res.set('Cache-Control','no-store');
         // Who holds each task, how long since its last sign of life, and its lease time left (Noam 15.12.2026).
         const leases = taskClaims.readLeases(req.masterPlanPath ? getProjectRoot(req.masterPlanPath) : null,

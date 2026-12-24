@@ -32,11 +32,12 @@ refuse() { echo "release: REFUSED: $*" >&2; exit 1; }
 PROBE=$HERE/watchpost-live.sh; [ -f "$PROBE" ] || PROBE=$HERE/../live/watchpost-live.sh   # beside it here, in deploy/live/ on the line
 LIVE=$(bash "$PROBE" --host "$HOST") || refuse "the server does not say which commit is live"
 git cat-file -e "$LIVE^{commit}" 2>/dev/null || refuse "live $LIVE is not in this repository"
+git merge-base --is-ancestor "$LIVE" "$SHA" || refuse "live ${LIVE:0:8} is not part of ${SHA:0:8}; put it on main first"
 
 # One read: code edited by hand in the live folder, and units that are not the live commit's.
 state=$("${SSH[@]}" bash -s < <(cat <<'EOF'
 cwd=$(readlink "/proc/$(systemctl show -p MainPID --value watchpost-hub)/cwd") || exit 1
-echo "== edited"; git -c safe.directory='*' -C "$cwd" status --porcelain || exit 1
+echo "== edited"; git -c safe.directory='*' -c core.fileMode=false -C "$cwd" status --porcelain --ignored | { grep -vx "!! node_modules/" || true; }
 echo "== units"; for u in "$cwd"/deploy/vps/watchpost-*.service "$cwd"/deploy/vps/watchpost-*.timer; do
   cmp -s "$u" "/etc/systemd/system/${u##*/}" || echo "${u##*/}"; done
 echo "== end"
@@ -53,7 +54,7 @@ echo "release: live is ${LIVE:0:8}, exactly as in git; ${SHA:0:8} may go out"
 
 RUN=${WATCHPOST_RUN_BASE:-/root}/watchpost-release-$(date +%Y%m%d-%H%M%S)-$$-${SHA:0:8}
 "${SSH[@]}" "umask 077 && mkdir $RUN && cat > $RUN/deploy.sh" < deploy/vps/deploy.sh
-"${SSH[@]}" "cd $RUN && setsid nohup sh -c 'bash deploy.sh $SHA > log 2>&1; echo \$? > code.new; mv code.new code' > /dev/null 2>&1 < /dev/null &" < /dev/null
+"${SSH[@]}" "cd $RUN && setsid nohup sh -c 'WATCHPOST_EXPECT_LIVE=$LIVE bash deploy.sh $SHA > log 2>&1; echo \$? > code.new; mv code.new code' > /dev/null 2>&1 < /dev/null &" < /dev/null
 code=""
 for _ in $(seq 1 "${WATCHPOST_WAIT_TRIES:-150}"); do   # 25 minutes; its own steps are bounded, a lost ssh is just asked again
   code=$("${SSH[@]}" "cat $RUN/code 2>/dev/null" < /dev/null || true)
