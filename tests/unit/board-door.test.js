@@ -9,9 +9,12 @@ const require = createRequire(import.meta.url);
 const { mountBoardDoor, Board, addKey, removeKey, readKeys, whoIs, LIMITS } = require('../../modules/board-door.js');
 const { pullOnce, boardOp } = require('../../modules/board-pull.js');
 
+// In memory where there is a memory folder (BUG-1727): the door writes every call to disk before it answers, so on a disk
+// busy with other checks the 133 calls of the limits test took longer than the test may (and than the limits' one minute).
+const TMP = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
 let root, server, base, research, desk, sync;
 beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'board-door-'));
+    root = fs.mkdtempSync(path.join(TMP, 'board-door-'));
     research = addKey(root, { project: 'Research' });
     desk = addKey(root, { project: 'desk' });
     sync = addKey(root, { role: 'sync' });
