@@ -107,24 +107,29 @@ LIVE=${now%% *} FROM=${now#* }
 within() { git cat-file -e "$1^{commit}" 2>/dev/null && git merge-base --is-ancestor "$1" "$SHA"; }
 within "$LIVE" || refuse "the live commit ${LIVE:0:8} is not part of ${SHA:0:8}; put it on main first"
 
-if [ "$FROM" = "$SHARED" ]; then
-  # Moving out of the working folder: whatever only that folder has would stop running. Name it instead.
-  PREVIOUS=shared
-  head=$(git -C "$SHARED" rev-parse HEAD)
-  within "$head" || refuse "the working folder is on ${head:0:8}, which is not part of ${SHA:0:8}; put it on main first"
-  odd=""
+# Code in the folder it runs from ($FROM) that is not in this release: named, never left behind or replaced.
+unsaved() {
+  local f have
+  if [ "$FROM" != "$SHARED" ]; then git -C "$FROM" status --porcelain; return; fi
   while IFS= read -r -d '' f; do
     case "$f" in
       projects.json|MASTER_PLAN.md|.bot-registry/*|backups/*|docs/*|tests/*|skills/*|applications/*|BlenderMCP/*|*.md) continue ;;   # data, or not run by the service
     esac
     if [ -e "$SHARED/$f" ]; then have=$(git hash-object --no-filters "$SHARED/$f"); else have=deleted; fi
-    [ "$have" = "$(git rev-parse -q --verify "$SHA:$f" || echo deleted)" ] || odd+="  $f"$'\n'
+    [ "$have" = "$(git rev-parse -q --verify "$SHA:$f" || echo deleted)" ] || printf '  %s\n' "$f"
   done < <(git -C "$SHARED" diff -z --name-only HEAD; git -C "$SHARED" ls-files -z --others --exclude-standard)
-  if [ -n "$odd" ]; then printf '%s' "$odd" >&2; refuse "the working folder has unsaved code that is not in ${SHA:0:8} (above)"; fi
+}
+if [ "$FROM" = "$SHARED" ]; then
+  # Moving out of the working folder: whatever only that folder has would stop running. Name it instead.
+  PREVIOUS=shared
+  head=$(git -C "$SHARED" rev-parse HEAD)
+  within "$head" || refuse "the working folder is on ${head:0:8}, which is not part of ${SHA:0:8}; put it on main first"
+  odd=$(unsaved)
+  if [ -n "$odd" ]; then printf '%s\n' "$odd" >&2; refuse "the working folder has unsaved code that is not in ${SHA:0:8} (above)"; fi
   [ $FIRST = 1 ] || [ "$MODE" = check ] || refuse "Watchpost still runs from the working folder; the first release needs --first"
 elif [[ "$FROM" == "$BASE"/releases/* ]]; then
   PREVIOUS=$FROM
-  odd=$(git -C "$FROM" status --porcelain)
+  head=$LIVE; odd=$(unsaved)
   if [ -n "$odd" ]; then printf '%s\n' "$odd" >&2; refuse "the live release folder was edited by hand (above)"; fi
 else
   refuse "Watchpost runs from a folder this script does not know: $FROM"
@@ -182,6 +187,11 @@ for line in sys.stdin.read().splitlines():
 print(f"release: {n} databases copied")' "$B/dbs"
 }
 if ! copy_data; then rm -rf "$R"; failed "the data could not be copied; Watchpost was not touched"; exit 1; fi
+
+# Installing and copying took minutes: look again at what runs, its commit and its unsaved code, right before the switch.
+if [ "$(bash "$PROBE" --where || true)" != "$now" ] || [ "$(git -C "$FROM" rev-parse HEAD)" != "$head" ] || [ -n "$(unsaved)" ]; then
+  unsaved >&2; rm -rf "$R"; refuse "what runs now changed since the checks"
+fi
 
 # 3. Switch. From here on any way out that is not success goes back.
 before=$(projects); [ "$before" -gt 0 ] || before=1

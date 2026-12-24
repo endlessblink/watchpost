@@ -53,7 +53,7 @@ case "$*" in *MainPID*) cat ${T}/pid;; *restart*|start) start;; esac
 cwd=$(readlink /proc/$(cat ${T}/pid)/cwd); grep -qxF "$(cat "$cwd/server.js")" ${T}/sick && exit 22
 case "$*" in *api/status*) echo '{"running":true}';; *api/projects*) cat "$cwd/projects.json";; *) echo page;; esac
 `, 0o755);
-    put('bin/npm', `#!/bin/bash\nmkdir node_modules; [ ! -e ${T}/no-npm ]\n`, 0o755);
+    put('bin/npm', `#!/bin/bash\nmkdir node_modules; [ ! -e ${T}/during ] || . ${T}/during; [ ! -e ${T}/no-npm ]\n`, 0o755);
     env = { ...process.env, PATH: `${T}/bin:${process.env.PATH}`, HOME: T, WATCHPOST_PC_DIR: `${T}/pc`, WATCHPOST_PC_SHARED: shared,
         WATCHPOST_PC_DROPIN: `${T}/units/zz.conf`, WATCHPOST_RELEASE_STATE: `${T}/state`, WATCHPOST_PC_NAP: '0' };
     later(); execFileSync(path.join(T, 'bin/systemctl'), ['start'], { env }); put('calls', '');
@@ -140,7 +140,7 @@ describe('PC release through the line', () => {
     }, 60000);
 
     it('refuses while the working folder has commits that are not on main', () => {
-        put('shared/server.js', '// local\n'); gitIn(shared, 'commit', '-qam', 'local');
+        later(); put('shared/server.js', '// local\n'); gitIn(shared, 'commit', '-qam', 'local');
         const r = release(commit('two'), '--first');
         expect(r.code).toBe(1);
         expect(r.out).toContain('put it on main first');
@@ -171,6 +171,37 @@ describe('PC release through the line', () => {
         fs.appendFileSync(path.join(live().split(' ')[1], 'server.js'), 'edited');
         const r = release(commit('three'));
         expect(r.code).toBe(1); expect(r.out).toContain('edited by hand');
+    }, 60000);
+
+    it.each([['an edit', 'shared/server.js'], ['a new file', 'shared/lib/new.js']])('stops before the switch when %s is made while it gets ready', (_what, file) => {
+        const two = commit('two'); fs.mkdirSync(path.join(shared, 'lib')); put('during', `echo BY_HAND >> ${T}/${file}\n`);
+        const r = release(two, '--first');
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('changed since the checks');
+        expect(read(file)).toContain('BY_HAND');
+        untouched();
+        fs.rmSync(path.join(T, 'during')); gitIn(shared, 'checkout', '-q', 'server.js'); fs.rmSync(path.join(shared, 'lib'), { recursive: true });
+        goesOut(release(two, '--first'));   // not counted as a failed version
+    }, 60000);
+
+    it('stops before the switch when the live release folder is edited, or a newer commit is made there, meanwhile', () => {
+        goesOut(release(commit('two'), '--first')); const good = live(); const folder = good.split(' ')[1];
+        const three = commit('three');
+        put('during', `echo BY_HAND >> ${folder}/server.js\n`);
+        expect(release(three).out).toContain('changed since the checks');
+        expect(live()).toBe(good);
+        gitIn(folder, 'checkout', '-q', '.');
+        put('during', `git -C ${folder} -c user.name=t -c user.email=t@t commit -q --allow-empty -m newer\n`);
+        expect(release(three).out).toContain('changed since the checks');
+        expect(live()).toBe(good);
+    }, 60000);
+
+    it('refuses to go back: what runs is not part of the commit', () => {
+        goesOut(release(commit('two'), '--first')); const good = live();
+        gitIn(repo, 'reset', '-q', '--hard', first);
+        const r = release(commit('three'));
+        expect(r.code).toBe(1); expect(r.out).toContain('is not part of');
+        expect(live()).toBe(good);
     }, 60000);
 
     it('waits (75) while another Watchpost release runs', async () => {
