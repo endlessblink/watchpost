@@ -8,7 +8,7 @@ After the merge, the Desk entry becomes (only `checks` and the new `touched` dif
   "repo": "/media/endlessblink/data/my-projects/ai-development/bots+automation/desk",
   "line": "main",
   "checks": [
-    "FACTORY_PY=$HOME/.local/share/desk/venv/bin/python bash /media/endlessblink/data/my-projects/ai-development/devops/watchpost/scripts/factory-release-checks.sh --jobs 2 --swap gate:--gate=--playback --narrow '_check\\.(sh|mjs|cjs)|\\.mjs' --when 'web/* desk/parts/*/web/* desk/server.py desk/store.py tests/*.mjs tests/*_seed.py'"
+    "FACTORY_PY=$HOME/.local/share/desk/venv/bin/python bash /media/endlessblink/data/my-projects/ai-development/devops/watchpost/scripts/factory-release-checks.sh --jobs 2 --narrow '_check\\.(sh|mjs|cjs)|\\.mjs' --when 'web/* desk/parts/*/web/* desk/server.py desk/store.py tests/*.mjs tests/*_seed.py'"
   ],
   "touched": {
     "command": "$HOME/.local/share/desk/venv/bin/python -m tests.replay --changed",
@@ -29,7 +29,10 @@ After the merge, the Desk entry becomes (only `checks` and the new `touched` dif
 - `--narrow`/`--when` (12.12: a replay ran 119 checks one at a time in 69 minutes): the browser checks run only when the
   change touches the screen, the server, the store, a shared test helper or that check's own file; the version before
   runs only the checks that failed on the change. The release itself still runs every check.
-- `--swap gate:--gate=--playback`: the release's gate runs on the saved answers only (no model, no ledger).
+- No `--swap` any more (15.12.2026): `--swap gate:--gate=--playback` played back every case, the listed measurements
+  too (tests/measuring.json), so R18, a count since Noam's 12.12 card, held the Desk for two days though the release
+  itself leaves it out. Since the Desk's 13.12 changes (ff9e376a, 47969137) `--gate` makes no live run and waits for none:
+  it plays back the recorded cases minus the measurements, as the release does. The shadow now runs the release's gate as is.
 - `touched`: `--changed` on the change and on its base (no model); only cases the change newly touches would wait for a
   live run. `budget` and `ledger` are read in the real repo (a private copy's ledger always reads 0 used).
 - Then resume: `systemctl --user enable --now watchpost-factory-shadow.timer`.

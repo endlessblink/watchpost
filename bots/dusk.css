@@ -100,3 +100,15 @@ h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em;color:var(--tex
   .drawer{right:8px;left:8px;top:8px;bottom:8px;width:auto;max-width:none;padding:18px 18px 28px}
   .drawer .kv span:first-child{flex-basis:78px}
 }
+
+/* Approval evidence is separate from runtime health. */
+#registration{margin:12px 24px 24px;padding:14px 16px;border-radius:12px;background:var(--surface);color:var(--text-2);font-size:13px}
+#registration:empty{display:none}
+#registration h2,.catalog-title{margin:0;color:var(--text);font-size:15px;font-weight:600}
+#registration h2 span,.catalog-title span{margin-left:6px;color:var(--text-3);font-size:12px;font-weight:400}
+#registration ul{padding-left:20px;margin:8px 0}
+#registration li{padding:4px 0;overflow-wrap:anywhere}
+#registration li span{margin-left:6px;color:var(--text-3)}
+#registration summary{cursor:pointer}
+.catalog-title{padding:14px 24px 2px}
+@media (max-width:760px){#registration{margin-left:16px;margin-right:16px}.catalog-title{padding-left:16px;padding-right:16px}}
