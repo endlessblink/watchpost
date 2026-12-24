@@ -65,7 +65,8 @@ function usage() {
   key add NAME [--runner]        Make a key for an agent (or a runner); printed once, stored only as a hash
   key list | key remove NAME     The keys there are (names only) / take one away
   send PROJECT "WORDS" [--url U] [--key K]
-                                 Hand in work (key from --key or $WATCHPOST_FACTORY_KEY); prints the request id
+                                 Hand in work (key from --key, $WATCHPOST_FACTORY_KEY or
+                                 ~/.config/watchpost/factory-keys.env); prints the request id
   ask REQ-N [--url U] [--key K]  Where a request stands
   runner --project NAME=DIR [--project ...] [--release NAME=direct] [--on-approve NAME="CMD"] [--url U] [--key K] [--once]
                                  Take requests for these projects from the inbox and put each through the factory;
@@ -78,6 +79,13 @@ const option = name => { const i = rest.indexOf(name); if (i < 0) return null; c
 if (rest.includes('--owner-approved')) {
     console.error('--owner-approved is gone: free text or a message id is never an approval. Pass --approval with the one-time token from Noam\'s card.');
     process.exit(2);
+}
+// 24.12.2026: no session carries the key any more; it is read from the private key file when it is needed.
+function keyFromFile() {
+    try {
+        const text = require('fs').readFileSync(path.join(require('os').homedir(), '.config/watchpost/factory-keys.env'), 'utf8');
+        return (text.match(/^WATCHPOST_FACTORY_KEY_CLAUDE_CODE=(.+)$/m) || [])[1] || '';
+    } catch { return ''; }
 }
 function project(dir) {
     const { settings: s, problems } = settings.load(dir);
@@ -375,8 +383,8 @@ async function main() {
     }
     case 'send': case 'ask': case 'runner': {
         const url = option('--url') || process.env.WATCHPOST_FACTORY_URL || 'http://127.0.0.1:6010';
-        const key = option('--key') || process.env.WATCHPOST_FACTORY_KEY;
-        if (!key) throw new Error('a key is needed: --key K or $WATCHPOST_FACTORY_KEY');
+        const key = option('--key') || process.env.WATCHPOST_FACTORY_KEY || keyFromFile();
+        if (!key) throw new Error('a key is needed: --key K, $WATCHPOST_FACTORY_KEY or ~/.config/watchpost/factory-keys.env');
         const { InboxClient, runLoop } = require('../modules/factory/inbox-runner');
         const client = new InboxClient({ url, key });
         if (cmd === 'send') {
