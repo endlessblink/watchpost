@@ -16,6 +16,12 @@ guard_failures() {
   local n; n="$(cat "$STATE/failed-$1" 2>/dev/null || echo 0)"
   if (( n >= 2 )); then echo "STOP: version ${1:0:10} already failed to release $n times. Do not try a third time: tell Noam in one line what failed and why, and wait." >&2; exit 1; fi
 }
+# Once the PC's Watchpost runs from a release folder (deploy/line/watchpost-pc.sh), a restart no longer ships this folder:
+# a release by hand would say "released" and change nothing. Test runs bring their own restart command.
+RELEASE_FOLDER="${WATCHPOST_PC_DROPIN:-$HOME/.config/systemd/user/watchpost.service.d/zz-release-folder.conf}"
+if [ -z "${WATCHPOST_RELEASE_RESTART:-}${WATCHPOST_LIVE_RESTART:-}" ] && [ "${1:-}" != health ] && [ -e "$RELEASE_FOLDER" ]; then
+  echo "STOP: Watchpost no longer runs from this folder. Open a pull request; Assembly Line releases it" >&2; exit 1
+fi
 # Reliability stage 1 (Noam 09.12.2026): a release made for a request checks, right before its irreversible step, that
 # the request's lease is still valid on the hub (FACTORY_REQUEST + FACTORY_LEASE); a hand release (no request) is
 # allowed outside enforce and goes in the release ledger as "hand". Every release is recorded in the ledger. No retry

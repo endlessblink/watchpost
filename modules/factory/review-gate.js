@@ -5,9 +5,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { watchpostDir } = require('../../lib/paths');
 
 const MANUAL_REVIEW = 'Rough Cut pilot is review-only; the owner must review and merge outside Watchpost.';
-const root = path.resolve(__dirname, '../../../..', 'content-creation');
+const root = path.resolve(watchpostDir(), '../..', 'content-creation');
 const destinations = ['rough-cut-mvp', 'rough-cut', 'rough-cut-release'].map(name => path.join(root, name));
 const roughCutId = /^(?:rough-?cut)(?:-|$)/i;
 
