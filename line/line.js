@@ -180,6 +180,11 @@ async function load() {
         $('lineLoading').hidden = false;
         return;
     }
+    if (data.pcOnly) {   // the server copy: no switches to show, and none that would do nothing
+        $('lineLoading').textContent = 'פס הייצור רץ במחשב. המצב והמתגים שלו נמצאים רק ב-Watchpost שבמחשב, לא בעותק הזה שבשרת.';
+        $('lineLoading').hidden = false;
+        return;
+    }
     ui.items = data.projects;
     ui.suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
     ui.reviver = data.reviver || null;

@@ -10,7 +10,7 @@ TermFleet bots run those same CLIs and read those files, so they have it too. Ph
 
 Before you build or release in one of Noam's projects, read the factory mode for that project (one call, your key):
 
-    curl -sS "$WATCHPOST_FACTORY_URL/api/factory/inbox/mode?project=<project>" -H "Authorization: Bearer $WATCHPOST_FACTORY_KEY"
+    curl -sS "$WATCHPOST_FACTORY_URL/api/factory/inbox/mode?project=<project>" -H "Authorization: Bearer $(sed -n s/^WATCHPOST_FACTORY_KEY_CLAUDE_CODE=//p ~/.config/watchpost/factory-keys.env)"
 
 - off or shadow: build and release yourself, following the five rules below. In shadow the factory quietly re-runs your task on a private copy to learn; it never touches the repo or the live app.
 - enforce: do not build it yourself. Hand it to the factory (POST /api/factory/inbox with {"project":...,"words":...}) and tell Noam one line: "Handed to the factory as REQ-n."
@@ -32,7 +32,7 @@ Five rules that still apply to every agent, in every repo:
 5. **Register the task (reminder, not a gate).** Send it to Watchpost so it is visible and checked in shadow:
 
     curl -sS -X POST "$WATCHPOST_FACTORY_URL/api/factory/inbox" \
-      -H "Authorization: Bearer $WATCHPOST_FACTORY_KEY" -H 'Content-Type: application/json' \
+      -H "Authorization: Bearer $(sed -n s/^WATCHPOST_FACTORY_KEY_CLAUDE_CODE=//p ~/.config/watchpost/factory-keys.env)" -H 'Content-Type: application/json' \
       -d '{"project":"<project>","words":"<what Noam asked, in his words>","doing":"self","stall_minutes":240}'
 
    Send `/REQ-n/heartbeat {"lease":N,"note":...}` when you act and `/REQ-n/finish {"lease":N,"status":"done","result":...}`

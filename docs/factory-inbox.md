@@ -97,3 +97,23 @@ back with `POST /api/factory/inbox/REQ-n/answer { "value", "label" }` (runner ke
 any other answer puts it back in the queue with his answer, and the runner acts on it: approve runs the project's
 own release step (`--on-approve`), `route:NAME` hands it to that agent (`termfleet-team send`), retry or his own
 words run the factory line again with them added.
+
+## Unregistered work ("doing": "seen", added 09.12.2026)
+
+Work that shows up in git without a Watchpost task is recorded so it appears on the board as "עבודה לא רשומה":
+
+    POST /api/factory/inbox  {"project":"desk","words":"<first line of the commit>","doing":"seen","sha":"<40-char commit>","branch":"main"}
+
+- Status `seen`; never handed to a runner; shown on the floor for 7 days.
+- One row per (project, sha): a second report returns the first one with `"duplicate": true` (PC watcher and VPS watcher share it).
+- A commit whose message names a task (`REQ-12`, `T-142`, any `ABC-123`) is registered already and is not reported. Merges are skipped.
+- VPS side: `modules/factory/github-watch.js`, timer `watchpost-github-watch.timer` every 7 minutes, agent `github-watch`.
+  Off until `/var/lib/watchpost/github-watch.json` exists, e.g. `{"owners":["endlessblink"]}` (+ `repos`, `skip`).
+  Private repos need `GITHUB_TOKEN` (fine-grained, Contents: read) in `/etc/watchpost/github.env`; without it public repos only.
+
+## Who is Noam (fixed 11.12.2026)
+
+The factory switch trusts the `Tailscale-User-Login` header only on requests that came in through the unix socket
+`WATCHPOST_SERVE_SOCKET` (`modules/serve-listener.js`), which only Tailscale Serve points at. A program on the
+machine that writes the header itself to port 6011 is refused. Serve on the hub:
+`tailscale serve --bg --https=8443 unix:/run/watchpost-hub/serve.sock`.

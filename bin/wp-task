@@ -161,7 +161,7 @@ async function main() {
     }
     if (cmd === 'whoami') {
         const a = sync.agentIdentity(args.agent);
-        if (!a) { console.error('wp-task: no agent session name; set WP_AGENT_ID=<tool>:<session-id>'); return 2; }
+        if (!a) { console.error(`wp-task: ${sync.noIdentityMessage()}`); return 2; }
         console.log(a);
         return 0;
     }

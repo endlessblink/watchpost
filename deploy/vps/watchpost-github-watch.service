@@ -1,0 +1,17 @@
+# Finds commits on GitHub that nobody registered in Watchpost and shows them on the board as "unregistered work".
+# Read-only on GitHub. Off until /var/lib/watchpost/github-watch.json exists. Token (optional): /etc/watchpost/github.env
+[Unit]
+Description=Watchpost: find unregistered work on GitHub
+After=network-online.target
+ConditionPathExists=/var/lib/watchpost/github-watch.json
+
+[Service]
+Type=oneshot
+User=endlessblink
+Group=endlessblink
+WorkingDirectory=/opt/watchpost/current
+EnvironmentFile=-/etc/watchpost/github.env
+Environment=WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory
+ExecStart=/opt/watchpost/node/bin/node modules/factory/github-watch.js
+Nice=10
+TimeoutStartSec=300
