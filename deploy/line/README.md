@@ -38,6 +38,8 @@ someone starts it.
 - Release folders: `~/.local/share/watchpost-pc/releases/<date>-<commit>`, the live one linked as `current`.
 - Data and settings stay in the working folder and are linked in: `.env`, `local/`, `data/`, `projects.json`,
   `.bot-registry/`. The task databases are in each project's own folder and are not touched.
+- The bot registry is private and in no repository. A release refuses when it is missing or unreadable, copies it with the
+  settings, and goes back when the new version does not show the same bots.
 - Before every switch the settings and all databases are copied to `~/.local/share/watchpost-pc/backups/<date>`. Going back
   restores the code, not the data.
 - Healthy means: the running process is on the commit, the page opens, no fewer projects load than before, and the process

@@ -38,7 +38,9 @@ os.makedirs('${T}/proj/.watchpost')
 for f in ('${T}/proj/.watchpost/db.sqlite','${shared}/data/changelog.db'):
     c=sqlite3.connect(f); c.execute('create table t(a)'); c.execute("insert into t values('kept')"); c.commit()`]);
     put('shared/projects.json', JSON.stringify({ projects: [{ name: 'p', root: path.join(T, 'proj') }] }));
-    put('shared/.env', 'A=1\n'); put('shared/local/config.json', '{}'); put('shared/.bot-registry/r.yaml', 'x');
+    put('shared/.env', 'A=1\n'); put('shared/local/config.json', '{}'); put('shared/.bot-registry/bot-registry.yaml', 'bots');
+    put('shared/.bot-registry/tools/list_registry.py', `import pathlib,sys
+sys.exit(1) if pathlib.Path(__file__).parents[1].joinpath('bot-registry.yaml').read_text() != 'bots' else print('{"entries":[{},{}]}')\n`);
     put('calls', ''); put('sick', '');
     put('bin/systemctl', `#!/bin/bash
 echo "$*" >> ${T}/calls
@@ -51,7 +53,7 @@ case "$*" in *MainPID*) cat ${T}/pid;; *restart*|start) start;; esac
 `, 0o755);
     put('bin/curl', `#!/bin/bash
 cwd=$(readlink /proc/$(cat ${T}/pid)/cwd); grep -qxF "$(cat "$cwd/server.js")" ${T}/sick && exit 22
-case "$*" in *api/status*) echo '{"running":true}';; *api/projects*) cat "$cwd/projects.json";; *) echo page;; esac
+case "$*" in *api/status*) echo '{"running":true}';; *api/projects*) cat "$cwd/projects.json";; *api/bots/registry*) python3 -B "$cwd/.bot-registry/tools/list_registry.py";; *) echo page;; esac
 `, 0o755);
     put('bin/npm', `#!/bin/bash\nmkdir node_modules; [ ! -e ${T}/during ] || . ${T}/during; [ ! -e ${T}/no-npm ]\n`, 0o755);
     env = { ...process.env, PATH: `${T}/bin:${process.env.PATH}`, HOME: T, WATCHPOST_PC_DIR: `${T}/pc`, WATCHPOST_PC_SHARED: shared,
@@ -156,6 +158,25 @@ describe('PC release through the line', () => {
         expect(release(first, '--first').code).toBe(2);
         expect(has('pc')).toBe(false);
         untouched();
+    }, 60000);
+
+    it.each([['is missing', () => fs.rmSync(path.join(shared, '.bot-registry'), { recursive: true })],
+        ['cannot be read', () => put('shared/.bot-registry/bot-registry.yaml', 'broken')]])('refuses when the private bot registry %s', (_what, breakIt) => {
+        const two = commit('two'); breakIt();
+        const r = release(two, '--first');
+        expect(r.code).toBe(1); expect(r.out).toContain('bot registry');
+        untouched();
+    }, 60000);
+
+    it('the bot registry stays where it is and is copied with the data; a version that does not show it goes back', () => {
+        const two = commit('two');
+        put('bin/curl', read('bin/curl').replace('*api/bots/registry*)', `*api/bots/registry*) grep -q two "$cwd/server.js" && exit 22;`), 0o755);
+        const r = release(two, '--first');
+        expect(r.code).toBe(1); expect(r.out).toContain('bot registry');
+        expect(live()).toBe(`${first} ${shared}`);
+        expect(read('shared/.bot-registry/bot-registry.yaml')).toBe('bots');
+        const [backup] = fs.readdirSync(path.join(T, 'pc/backups'));
+        expect(read(`pc/backups/${backup}/.bot-registry/bot-registry.yaml`)).toBe('bots');
     }, 60000);
 
     it('packages that do not install, or a version that does not start, never reach the service', () => {

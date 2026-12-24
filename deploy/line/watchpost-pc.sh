@@ -52,6 +52,9 @@ healthy() {
   done
   [ "$(systemctl --user show -p MainPID --value watchpost.service)" = "$pid" ] || { echo "release: it keeps restarting" >&2; return 1; }
 }
+# How many bots the private registry holds, read from its own place; and how many the running Watchpost shows.
+bots_kept() { python3 -B "$SHARED/.bot-registry/tools/list_registry.py" 2>/dev/null | jq -e '.entries | length' 2>/dev/null || echo 0; }
+bots_shown() { curl -fsS -m 10 "$URL/api/bots/registry" 2>/dev/null | jq -e '.entries | length' 2>/dev/null || echo 0; }
 # Start the service from folder $1 ("shared": the working folder, as before the first release).
 run_from() {
   if [ "$1" = shared ]; then
@@ -135,6 +138,9 @@ else
   refuse "Watchpost runs from a folder this script does not know: $FROM"
 fi
 for f in .env local data projects.json; do [ -e "$SHARED/$f" ] || refuse "$f is missing in the working folder"; done
+# Private, in no repository: it stays in the working folder, and no release goes out without it.
+[ -s "$SHARED/.bot-registry/bot-registry.yaml" ] || refuse "the bot registry is missing in the working folder"
+[ "$(bots_kept)" -gt 0 ] || refuse "the bot registry in the working folder cannot be read"
 say "live is ${LIVE:0:8} from $FROM; ${SHA:0:8} may go out"
 [ "$MODE" = release ] || exit 0
 
@@ -170,7 +176,7 @@ fi
 copy_data() {
   local B=$BASE/backups/$stamp
   mkdir -p "$B/dbs" || return 1
-  cp -aL "$SHARED/.env" "$SHARED/projects.json" "$SHARED/local" "$B/" || return 1
+  cp -aL "$SHARED/.env" "$SHARED/projects.json" "$SHARED/local" "$SHARED/.bot-registry" "$B/" || return 1
   { find "$SHARED/data" -maxdepth 1 -name '*.db'
     jq -r '.projects[].root + "/.watchpost/db.sqlite"' "$SHARED/projects.json"
   } | sort -u | python3 -c '
@@ -206,6 +212,7 @@ echo "$PREVIOUS" > "$BASE/previous"
 sleep 2   # the probe compares the process's start with the folder's history, and start times can be a second early
 run_from "$R" 9>&- || undo "the service did not restart"
 healthy "$SHA" "$before" || undo "${SHA:0:8} is not healthy"
+[ "$(bots_shown)" -ge "$(bots_kept)" ] || undo "${SHA:0:8} does not show the bot registry"
 trap - TERM INT HUP
 rm -f "$FAILED"
 
