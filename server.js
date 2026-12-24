@@ -10,7 +10,7 @@ const tfTaskRoot='/media/endlessblink/data/my-projects/ai-development/devops/ter
 const tfTaskPlan=path.join(tfTaskRoot,'MASTER_PLAN.md');
 const planDbWrite = require('./modules/plan-db-write');
 const taskClaims = require('./modules/task-claims');
-const {createCanonicalTaskWriteGuard}=require('./modules/canonical-task-write-guard');
+const {createCanonicalTaskWriteGuard,isOwnershipWrite}=require('./modules/canonical-task-write-guard');
 const tfTaskDb=path.join(require('os').homedir(),'.local/share/termfleet/plan-tasks.db');
 const {createRuntimeRead}=require('./modules/task-runtime-registry.cjs');
 const readTermFleetTaskRuntime=createRuntimeRead(path.join(require('os').homedir(),'.local/state/watchpost-termfleet-runtime/active-runs.json'));
@@ -579,7 +579,8 @@ app.use(['/api/tasks', '/api/task', '/api/beads'], createCanonicalTaskWriteGuard
 }));
 app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
     if (hasTermFleetPlan(projectForRequest(req)) && isTermFleetPlanPath(resolvePlanForRequest(req))) return next();
-    if (req.method === 'GET' || !projectForRequest(req)?.planDoor) return next();
+    // A lease says who works on a task and never writes the plan (envForRoot below), so it is not a quick edit.
+    if (req.method === 'GET' || !projectForRequest(req)?.planDoor || isOwnershipWrite(req)) return next();
     return res.status(409).json({ error: gateMessage, code: 'PLAN_EVIDENCE_REQUIRED' });
 });
 
@@ -982,9 +983,15 @@ function claimRootFor(req) {
 }
 taskClaims.mountClaimRoutes(app, {
     rootFor: claimRootFor, who: writeGuard.who,
-    envForRoot: root => root === tfTaskRoot ? {
-        ...process.env, PLAN_DB_CANONICAL_ROOT: tfTaskRoot, PLAN_DB_CANONICAL_DB: tfTaskDb,
-    } : process.env,
+    envForRoot: (root, req) => {
+        if (root === tfTaskRoot) return { ...process.env, PLAN_DB_CANONICAL_ROOT: tfTaskRoot, PLAN_DB_CANONICAL_DB: tfTaskDb };
+        // A project whose repo owns its plan: tasks are read through the repo's own tracker, only the lease is written.
+        const project = projectForRequest(req);
+        return project?.planDoor ? {
+            ...process.env, PLAN_DB_CANONICAL_ROOT: root, PLAN_DB_CANONICAL_KIND: 'plan-tracker',
+            PLAN_DB_CANONICAL_DB: path.join(root, 'tools', 'plan_tracker.py'), PLAN_DB_CANONICAL_LANE: project.planCategory || '',
+        } : process.env;
+    },
 });
 
 // GET /api/task/by-key?key=&project= - find a task added with a stable key (database-mode projects)

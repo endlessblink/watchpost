@@ -82,24 +82,24 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
         return r;
     };
     const agentOf = req => String((req.body && req.body.agent) || '').trim();
-    const E = root => envForRoot ? envForRoot(root) : env || process.env;
+    const E = (root, req) => envForRoot ? envForRoot(root, req) : env || process.env;
 
     app.get('/api/task/context', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
         send(res, await planDb(r0, ['context', ...opt('--id', req.query.id), ...opt('--by', req.query.agent),
-            ...opt('--lane', req.query.lane), ...opt('--priority', req.query.priority)], E(r0)));
+            ...opt('--lane', req.query.lane), ...opt('--priority', req.query.priority)], E(r0, req)));
     });
 
     app.post('/api/task/next', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
         const b = req.body || {};
         send(res, await planDb(r0, ['next', `--by=${agentOf(req)}`, ...opt('--display', b.display), ...opt('--lane', b.lane),
-            ...opt('--priority', b.priority), ...opt('--why', b.why)], E(r0)));
+            ...opt('--priority', b.priority), ...opt('--why', b.why)], E(r0, req)));
     });
 
     app.get('/api/task/holders', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
-        send(res, await planDb(r0, ['holders', '--json'], E(r0)));
+        send(res, await planDb(r0, ['holders', '--json'], E(r0, req)));
     });
 
     app.post('/api/task/:id/claim', async (req, res) => {
@@ -108,12 +108,12 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
         // --force takes a live hold: only Noam (his key, phone or page) may ask for it.
         const force = b.force && ['noam', 'page'].includes(who ? who(req) : null);
         send(res, await planDb(r0, ['claim', req.params.id, `--by=${agentOf(req)}`, ...opt('--display', b.display),
-            ...opt('--why', b.why), ...(force ? ['--force'] : [])], E(r0)));
+            ...opt('--why', b.why), ...(force ? ['--force'] : [])], E(r0, req)));
     });
 
     app.get('/api/task/:id/lease', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
-        const r = await planDb(r0, ['show', req.params.id, '--events', '3'], E(r0));
+        const r = await planDb(r0, ['show', req.params.id, '--events', '3'], E(r0, req));
         if (r.code !== 0 || !r.json) return send(res, r);
         res.json({ id: r.json.task?.id || req.params.id, status: r.json.task && r.json.task.status, lease: r.json.lease, last_note: r.json.last_note });
     });
@@ -128,7 +128,7 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
         if (action === 'release') args.push(...opt('--to', b.to));
         if (action === 'handoff') args.push(...opt('--to', b.to), ...opt('--reason', b.reason));
         if (action !== 'touch' && !b.note) args.push('--note=(no note)');
-        send(res, await planDb(r0, args, E(r0)));
+        send(res, await planDb(r0, args, E(r0, req)));
     });
 }
 
