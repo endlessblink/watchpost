@@ -194,11 +194,11 @@ describe('hub release through the line', () => {
         expect(read('calls')).not.toMatch(/restart|start /);
     });
 
-    it('--only refuses every commit but the approved one, before touching the server', () => {
+    it('--only says "not now" (75) to every commit but the approved one, before touching the server', () => {
         const two = commit('two');
         const r = release(two, '--only', first);
-        expect(r.code).toBe(1);
-        expect(r.out).toContain('REFUSED: only');
+        expect(r.code).toBe(75);
+        expect(r.out).toContain('not now: only');
         expect(read('calls')).toBe('');
         expect(release(two, '--only', two).code).toBe(0);
         expect(live()).toBe('two');
