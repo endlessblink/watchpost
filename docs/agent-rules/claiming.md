@@ -26,7 +26,9 @@ work on this repo at once; these rules keep them from colliding.
   evidence: inspect them and preserve existing work before continuing. Missing locations remain unknown.
 - The pull request body must hold the line `next`/`claim` printed: `Watchpost: <project>#<ID> gen <n>`. Without it,
   or after your lease passed to someone else, Assembly Line does not merge.
-- Never merge, and never push to main or master. Assembly Line merges; the task closes when its change is live.
+- When that pull request finishes the task, add a second line, `Closes <ID>`: Assembly Line then closes the task once the
+  change is live. Without it the task stays open after the merge. Leave it out when more work on the task is still to come.
+- Never merge, and never push to main or master. Assembly Line merges.
 - When you stop before the end (stuck, out of tokens, session ending), give it back with where it stands:
   `wp-task release --project <repo> --id <ID> --note "<state of the work>"` (or `wp-task handoff ... --reason stuck`).
   The next agent sees the saved progress before choosing and claiming an explicit task.
