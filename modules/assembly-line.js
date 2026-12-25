@@ -25,6 +25,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { readForUpdate } = require('../lib/read-for-update');
 
 function storeFile(env = process.env) {
     return env.WATCHPOST_ASSEMBLY_LINE_FILE || path.join(env.HOME || os.homedir(), '.local', 'share', 'watchpost', 'assembly-line.json');
@@ -72,6 +73,13 @@ function readStore(file) {
         return { projects: obj(data.projects), changes: Array.isArray(data.changes) ? data.changes : [],
             later: obj(data.later), added: obj(data.added) };
     } catch { return { projects: {}, changes: [], later: {}, added: {} }; }
+}
+
+// For a change: a store that is there but cannot be read stops it. Read as empty, the save after it would turn every
+// other project off.
+function readStoreToChange(file) {
+    readForUpdate(file);
+    return readStore(file);
 }
 
 function readCoverage(file) {
@@ -194,6 +202,10 @@ function setOn(store, project, on, by, at = new Date().toISOString()) {
 function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), coverage = coverageFile(), reviver = reviverFile(), addTask = null,
     repoOf = makeRemoteReader(), now = Date.now, express = require('express') } = {}) {
     const projectsNow = () => readProjects().projects || [];
+    // A change that could not be saved answers with the reason.
+    const answered = fn => async (req, res) => {
+        try { await fn(req, res); } catch (e) { res.status(500).json({ error: String(e.message || e).slice(0, 300) }); }
+    };
     app.get('/api/assembly-line/projects', (_req, res) => {
         const store = readStore(file);
         const projects = projectsNow();
@@ -202,17 +214,18 @@ function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), c
         res.set('Cache-Control', 'no-store').json({ projects: listSelection(projects, store, repoOf, { owner }), changes: store.changes.slice(0, 20),
             suggestions: listSuggestions(cov, store, now()), coverageAt: cov?.at || null, reviver: readReviver(reviver, now()) });
     });
-    app.post('/api/assembly-line/suggestions/:name', express.json(), async (req, res) => {
+    app.post('/api/assembly-line/suggestions/:name', express.json(), answered(async (req, res) => {
         const by = who(req);
         if (!['noam', 'page'].includes(by)) return res.status(403).json({ error: 'only Noam, or a Watchpost page he opened, can act on a suggestion' });
         const action = req.body?.action;
         if (!['add', 'later'].includes(action)) return res.status(400).json({ error: 'send {"action": "add"} or {"action": "later"}' });
         const s = listSuggestions(readCoverage(coverage), readStore(file), now()).find(x => x.project === req.params.name);
         if (!s) return res.status(404).json({ error: `no open suggestion for "${String(req.params.name).slice(0, 200)}"` });
+        readForUpdate(file); // before the task is made, not after
         const at = new Date(now()).toISOString();
         const byName = by === 'page' ? 'noam (Watchpost page)' : 'noam';
         if (action === 'later') {
-            const store = readStore(file);
+            const store = readStoreToChange(file);
             store.later[s.project] = { until: new Date(now() + LATER_MS).toISOString(), at, by: byName };
             writeStore(file, store);
             return res.json({ project: s.project, later: store.later[s.project] });
@@ -223,25 +236,25 @@ function mountAssemblyLineRoutes(app, { readProjects, who, file = storeFile(), c
         } catch (e) {
             return res.status(500).json({ error: `the task was not created: ${String(e.message || e).slice(0, 200)}` });
         }
-        const store = readStore(file);
+        const store = readStoreToChange(file);
         const project = projectsNow().find(p => namesOf(p).includes(s.project) || (s.root && p.root === s.root));
         const on = !!(project && s.repo);
         if (on) setOn(store, project, true, byName, at);
         store.added[s.project] = { at, by: byName, task: task ? { id: task.id, title: task.title } : null, switchedOn: on };
         writeStore(file, store);
         res.json({ project: s.project, on, task: store.added[s.project].task });
-    });
-    app.post('/api/assembly-line/projects/:name', express.json(), (req, res) => {
+    }));
+    app.post('/api/assembly-line/projects/:name', express.json(), answered(async (req, res) => {
         const by = who(req);
         if (!['noam', 'page'].includes(by)) return res.status(403).json({ error: 'only Noam, or a Watchpost page he opened, can turn Assembly Line on or off for a project' });
         if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'send {"on": true} or {"on": false}' });
         const project = projectsNow().find(p => namesOf(p).includes(req.params.name));
         if (!project) return res.status(404).json({ error: `Watchpost does not know the project "${String(req.params.name).slice(0, 200)}"` });
-        const store = readStore(file);
+        const store = readStoreToChange(file);
         const entry = setOn(store, project, req.body.on, by === 'page' ? 'noam (Watchpost page)' : 'noam');
         writeStore(file, store);
         res.json({ project: project.name, on: entry.on, at: entry.at });
-    });
+    }));
 }
 
 module.exports = { mountAssemblyLineRoutes, readReviver, reviverFile, listSelection, listSuggestions, connectTask, readCoverage, coverageFile, ownOwner, setOn, readStore, writeStore, githubRepo, makeRemoteReader, findEntry, storeFile };

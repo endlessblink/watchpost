@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { now } = require('./store');
+const { readForUpdate } = require('../../lib/read-for-update');
 
 const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled', 'seen'];
 const FINISHED = ['done', 'needs-noam', 'failed', 'cancelled'];
@@ -253,20 +254,27 @@ function keysFile(home) { return path.join(home, 'inbox-keys.json'); }
 function readKeys(home) {
     try { return JSON.parse(fs.readFileSync(keysFile(home), 'utf8')).keys || []; } catch { return []; }
 }
+// To change the keys: a file that cannot be read stops the change instead of losing every other key.
+function keysToChange(home) { readForUpdate(keysFile(home)); return readKeys(home); }
+function writeKeys(home, keys) {
+    const tmp = `${keysFile(home)}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ keys }, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, keysFile(home));
+}
 function addKey(home, { name, role = 'agent' }) {
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(name || '')) throw new Error('key name: letters, digits, . _ - (up to 48)');
     if (!['agent', 'runner'].includes(role)) throw new Error('role: agent or runner');
-    const keys = readKeys(home).filter(k => k.name !== name);
+    const keys = keysToChange(home).filter(k => k.name !== name);
     const key = `wpf_${crypto.randomBytes(24).toString('base64url')}`;
     keys.push({ name, role, hash: hash(key), created: now() });
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(keysFile(home), JSON.stringify({ keys }, null, 2), { mode: 0o600 });
+    writeKeys(home, keys);
     return key;
 }
 function removeKey(home, name) {
-    const keys = readKeys(home);
+    const keys = keysToChange(home);
     const left = keys.filter(k => k.name !== name);
-    fs.writeFileSync(keysFile(home), JSON.stringify({ keys: left }, null, 2), { mode: 0o600 });
+    writeKeys(home, left);
     return keys.length - left.length;
 }
 function whoIs(home, key) {
