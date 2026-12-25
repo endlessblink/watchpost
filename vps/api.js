@@ -56,10 +56,10 @@ function sshRun(command, scriptContent, timeoutMs) {
         proc.stdout.on('data', d => stdout += d);
         proc.stderr.on('data', d => stderr += d);
 
-        if (scriptContent) {
-            proc.stdin.write(scriptContent);
-            proc.stdin.end();
-        }
+        // ssh can exit before it reads the script. Without a listener that EPIPE is an uncaught
+        // exception and takes the whole server down; 'close' or 'error' below reports the failure.
+        proc.stdin.on('error', () => {});
+        if (scriptContent) proc.stdin.end(scriptContent);
 
         const timer = setTimeout(() => {
             proc.kill();
@@ -68,6 +68,8 @@ function sshRun(command, scriptContent, timeoutMs) {
 
         proc.on('close', code => {
             clearTimeout(timer);
+            // 255 is ssh's own failure (refused, no key, unknown host): the command never ran.
+            if (code === 255) return reject(new Error(`SSH failed: ${stderr.trim().split('\n').pop() || 'no connection'}`));
             resolve({ stdout, stderr, code });
         });
         proc.on('error', err => {
@@ -476,7 +478,9 @@ printf '{"cpu":%s,"ram":{"used":%s,"total":%s,"pct":%s},"disk":{"pct":%s,"total"
 
         try {
             const result = await sshRun(restartCommand, null, 30000);
-            res.json({ ok: true, service: serviceId, output: (result.stdout + result.stderr).slice(0, 500) });
+            const output = (result.stdout + result.stderr).slice(0, 500);
+            if (result.code !== 0) return res.json({ ok: false, service: serviceId, output, code: result.code, error: output.trim() || `exit code ${result.code}` });
+            res.json({ ok: true, service: serviceId, output });
         } catch (err) {
             res.json({ ok: false, service: serviceId, error: err.message.slice(0, 300) });
         }
