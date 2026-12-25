@@ -390,6 +390,26 @@ def canonical_snapshot(database: str) -> dict:
         raise ValueError(out.stderr.strip()[:400] or 'Canonical plan unavailable')
     return json.loads(out.stdout)
 
+
+TRACKER_STATUS = {'PLANNED': 'planned', 'IN PROGRESS': 'in_progress', 'READY': 'review', 'DONE': 'done', 'DROPPED': 'superseded'}
+
+
+def tracker_snapshot(tracker: str) -> dict:
+    """A plan its own repo owns (`planDoor` in projects.json, 24.12.2026): the repo's plan_tracker.py lists the tasks, the
+    way the board reads them. Its `list` only reads. The tracker has no scope revision per task, and its holder edits the
+    task's text while working, so the scope is the task id: an edit keeps the lease, closing the task ends it."""
+    out = subprocess.run(['python3', tracker, 'list'], capture_output=True, text=True, timeout=15, cwd=Path(tracker).parent.parent)
+    if out.returncode:
+        raise ValueError(out.stderr.strip()[:400] or 'Canonical plan unavailable')
+    return {'tasks': [{'sourceId': tid, 'id': tid, 'title': t['title'], 'status': TRACKER_STATUS[t['status']],
+                       'priority': t['priority'], 'lane': t['category'], 'deps': t['dependencies'],
+                       'scope_sha256': tid, 'scope_revision': 0} for tid, t in json.loads(out.stdout)['tasks'].items()]}
+
+
+def read_canonical(source: str) -> dict:
+    return tracker_snapshot(source) if os.environ.get('PLAN_DB_CANONICAL_KIND') == 'plan-tracker' else canonical_snapshot(source)
+
+
 DONE_STATES = ("done", "dropped")
 PRIO_BUCKET = {"high": 0, "p0": 0, "p1": 0, "critical": 0, "normal": 1, "medium": 1, "p2": 1, "low": 2, "p3": 2, "p4": 2}
 BUCKET_NAME = {0: "high", 1: "normal", 2: "low"}
@@ -431,7 +451,7 @@ class Tasks:
             # time (25 GB of leftovers). The reader opens the store read-only in one transaction, so SQLite's own locks give
             # a consistent view beside a live writer and refuse an unfinished rollback. With no writer connected SQLite may
             # add an empty -wal and a -shm, as the board's own read of this store already does; the store is never written.
-            source = canonical_snapshot(self.canonical)
+            source = read_canonical(self.canonical)
             aliases = {}
             tasks = {}
             for t in source['tasks']:
@@ -500,10 +520,17 @@ class Tasks:
             self._save_cache()
         return self._md
 
+    @staticmethod
+    def _in_lane(t: dict) -> bool:
+        """Two projects can share one plan, each with its own category (`planCategory`)."""
+        lane = os.environ.get('PLAN_DB_CANONICAL_LANE')
+        return not lane or t['lane'] == lane
+
     def get(self, tid: str) -> dict | None:
         if self.canonical:
             tasks, aliases = self._canonical_plan()
-            return tasks.get(aliases.get(tid))
+            t = tasks.get(aliases.get(tid))
+            return t if t and self._in_lane(t) else None
         if not self.db_mode:
             return self._plan().get(tid)
         r = self.conn.execute("select * from tasks where id = ?", (tid,)).fetchone()
@@ -516,14 +543,15 @@ class Tasks:
 
     def all(self) -> list[dict]:
         if self.canonical:
-            return list(self._canonical_plan()[0].values())
+            return [t for t in self._canonical_plan()[0].values() if self._in_lane(t)]
         if not self.db_mode:
             return list(self._plan().values())
         return [self.get(r["id"]) for r in self.conn.execute("select id from tasks where archived_at is null")]
 
     def dep_open(self, t: dict) -> bool:
         for d in t["deps"]:
-            dt = self.get(d)
+            # A dependency may belong to the other project of a shared plan.
+            dt = self._canonical_plan()[0].get(self._canonical_plan()[1].get(d)) if self.canonical else self.get(d)
             if not dt or dt["status"] not in DONE_STATES:
                 return True
         return False
@@ -1539,7 +1567,7 @@ def main() -> int:
             if args.cmd == 'release' and args.to != 'open':
                 return refuse({}, 'Canonical release does not change task status; omit --to', 2)
             if args.cmd != 'context':
-                canonical_snapshot(canonical)  # Fail before creating a lease store on unreadable authority.
+                read_canonical(canonical)  # Fail before creating a lease store on unreadable authority.
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return refuse({}, str(error), 2)
     if args.cmd in WRITE_COMMANDS and plan_file_owns_tasks(root):
