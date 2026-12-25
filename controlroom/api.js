@@ -38,7 +38,11 @@ function readJSON(filePath, fallback) {
 
 function writeJSON(filePath, data) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+    // Moved into place whole: a crash in the middle of a write must not leave half a file.
+    const target = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+    fs.renameSync(tmp, target);
 }
 
 function normalizeTaskId(taskId) {
