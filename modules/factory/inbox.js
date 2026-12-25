@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { now } = require('./store');
+const { readForUpdate } = require('../../lib/read-for-update');
 
 const STATUSES = ['queued', 'working', 'done', 'needs-noam', 'failed', 'cancelled', 'seen'];
 const FINISHED = ['done', 'needs-noam', 'failed', 'cancelled'];
@@ -183,12 +184,13 @@ class Inbox {
         if (r.status !== 'needs-noam') throw new InboxError(409, `${rid(r.n)} is ${r.status}, not waiting for Noam`);
         value = String(value || '').trim();
         if (!/^(approve|reject|retry|drop|own|route:[A-Za-z0-9._-]{1,64})$/.test(value)) throw new InboxError(400, 'value: approve, reject, retry, drop, own, or route:NAME');
+        if (card && json(r.decision)?.used_cards?.includes(String(card).slice(0, 128))) throw new InboxError(409, `${rid(r.n)}: this card's answer was already used; this is a new question`);
         const a = { value, label: String(label || value).slice(0, 2000), by, at: this.at(), ...(card ? { card: String(card).slice(0, 128) } : {}) };
         this.db.prepare('UPDATE requests SET answer=?, reported_at=COALESCE(reported_at, ?) WHERE n=?').run(JSON.stringify(a), this.at(), r.n);
         this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE project=? AND task=? AND kind='request' AND status='open'").run(a.label, this.at(), r.project, rid(r.n));
         this.store.event(r.project, rid(r.n), 'answered', `${by}: ${value}${a.label !== value ? ' — ' + a.label.slice(0, 300) : ''}`);
         if (value === 'reject' || value === 'drop') { this.close(this.row(id), 'cancelled', `Noam: ${a.label}`); return this.get(id); }
-        this.db.prepare("UPDATE requests SET status='queued', runner='', attempts=0, finished_at=NULL, called_back_at=NULL, callback_tries=0, note=? WHERE n=?").run(`Noam answered: ${a.label}`.slice(0, 2000), r.n);
+        this.db.prepare("UPDATE requests SET status='queued', runner='', attempts=0, finished_at=NULL, reported_at=NULL, called_back_at=NULL, callback_tries=0, note=? WHERE n=?").run(`Noam answered: ${a.label}`.slice(0, 2000), r.n);
         return this.get(id);
     }
     cancel(id, why = '') {
@@ -208,6 +210,13 @@ class Inbox {
         return this.get(rid(r.n));
     }
     close(r, status, result, task = '', decision = null) {
+        // Asking Noam again is a new question: his earlier answer (kept in the events) must not stand in for the next one.
+        // The card that carried it is remembered as used, so one approval never releases twice.
+        if (status === 'needs-noam') {
+            const used = [...(json(r.decision)?.used_cards || []), json(r.answer)?.card].filter(Boolean);
+            if (used.length) decision = { ...decision, used_cards: [...new Set(used)] };
+            this.db.prepare("UPDATE requests SET answer='', reported_at=NULL WHERE n=?").run(r.n);
+        }
         this.db.prepare('UPDATE requests SET status=?, result=?, task=?, finished_at=?, decision=? WHERE n=?').run(status, String(result).slice(0, 8000), String(task || r.task).slice(0, 64), this.at(), decision ? JSON.stringify(decision) : '', r.n);
         this.store.event(r.project, rid(r.n), status, String(result).slice(0, 500));
         if (status === 'needs-noam') this.store.ask(r.project, rid(r.n), 'request', `${rid(r.n)} from ${r.agent}: ${String(result).slice(0, 400)}`);
@@ -253,20 +262,27 @@ function keysFile(home) { return path.join(home, 'inbox-keys.json'); }
 function readKeys(home) {
     try { return JSON.parse(fs.readFileSync(keysFile(home), 'utf8')).keys || []; } catch { return []; }
 }
+// To change the keys: a file that cannot be read stops the change instead of losing every other key.
+function keysToChange(home) { readForUpdate(keysFile(home)); return readKeys(home); }
+function writeKeys(home, keys) {
+    const tmp = `${keysFile(home)}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ keys }, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, keysFile(home));
+}
 function addKey(home, { name, role = 'agent' }) {
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(name || '')) throw new Error('key name: letters, digits, . _ - (up to 48)');
     if (!['agent', 'runner'].includes(role)) throw new Error('role: agent or runner');
-    const keys = readKeys(home).filter(k => k.name !== name);
+    const keys = keysToChange(home).filter(k => k.name !== name);
     const key = `wpf_${crypto.randomBytes(24).toString('base64url')}`;
     keys.push({ name, role, hash: hash(key), created: now() });
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(keysFile(home), JSON.stringify({ keys }, null, 2), { mode: 0o600 });
+    writeKeys(home, keys);
     return key;
 }
 function removeKey(home, name) {
-    const keys = readKeys(home);
+    const keys = keysToChange(home);
     const left = keys.filter(k => k.name !== name);
-    fs.writeFileSync(keysFile(home), JSON.stringify({ keys: left }, null, 2), { mode: 0o600 });
+    writeKeys(home, left);
     return keys.length - left.length;
 }
 function whoIs(home, key) {

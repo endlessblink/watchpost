@@ -38,7 +38,11 @@ function readJSON(filePath, fallback) {
 
 function writeJSON(filePath, data) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+    // Moved into place whole: a crash in the middle of a write must not leave half a file.
+    const target = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+    fs.renameSync(tmp, target);
 }
 
 function normalizeTaskId(taskId) {
@@ -535,7 +539,8 @@ function getProjectNameFromCwd(cwd) {
 
     for (const project of projects) {
         const root = project.root || project.path;
-        if (!root || !cwd.startsWith(root)) continue;
+        // The folder itself or something inside it: /work/desk is not the parent of /work/desk-old.
+        if (!root || (cwd !== root && !cwd.startsWith(root.replace(/\/+$/, '') + path.sep))) continue;
         if (!bestMatch || root.length > bestMatch.root.length) {
             bestMatch = { name: project.name, root };
         }
@@ -1003,20 +1008,28 @@ module.exports = function mountControlRoomRoutes(app, { getTaskEngine } = {}) {
         const rendered = [];
         for (const project of projects) {
             if (project.archived) continue;
-            const planEngine = projectEngine(project);
-            const taskStats = projectTaskStats(project, planEngine);
+            // As in /api/projects/enriched: one project that cannot load never takes the others down with it.
+            let taskStats, topInProgress, taskError = null;
+            try {
+                const planEngine = projectEngine(project);
+                taskStats = projectTaskStats(project, planEngine);
+                topInProgress = planEngine
+                    ? planEngine.getTasks({ status: 'in_progress' }).slice(0, 2).map(task =>
+                        `${task.id}: ${task.title.length > 60 ? task.title.slice(0, 57) + '…' : task.title}`)
+                    : extractInProgressTitles(project.masterPlan || '', 2);
+            } catch (err) {
+                taskError = String(err && err.message || err).split('\n')[0];
+                taskStats = { total: 0, done: 0, inProgress: 0, planned: 0, paused: 0, review: 0 };
+                topInProgress = [];
+            }
             const gitInfo = getGitInfo(project.root || '');
-            const topInProgress = planEngine
-                ? planEngine.getTasks({ status: 'in_progress' }).slice(0, 2).map(task =>
-                    `${task.id}: ${task.title.length > 60 ? task.title.slice(0, 57) + '…' : task.title}`)
-                : extractInProgressTitles(project.masterPlan || '', 2);
 
             // Staleness filter
             const lastCommitMs = gitInfo.lastCommitDate
                 ? new Date(gitInfo.lastCommitDate).getTime()
                 : 0;
             const isStale = !gitInfo.commits7d && (!lastCommitMs || (now - lastCommitMs > THIRTY_DAYS_MS));
-            if (isStale && !includeStale && taskStats.inProgress === 0) continue;
+            if (isStale && !includeStale && taskStats.inProgress === 0 && !taskError) continue;
 
             // Active project match: compare master plan path or project root
             const isActive =
@@ -1032,7 +1045,8 @@ module.exports = function mountControlRoomRoutes(app, { getTaskEngine } = {}) {
                     commits7d: gitInfo.commits7d,
                     lastCommitDate: gitInfo.lastCommitDate
                 },
-                topInProgress
+                topInProgress,
+                ...(taskError ? { taskError } : {})
             });
         }
 
@@ -1081,9 +1095,10 @@ module.exports = function mountControlRoomRoutes(app, { getTaskEngine } = {}) {
             const marker = p.name === payload.activeProject ? ' _(active)_' : '';
             const commits = p.git.commits7d || 0;
             lines.push(`## ${p.name}${marker} — ${commits} commits/7d`);
-            lines.push(
-                `- ${p.taskStats.inProgress} in progress, ` +
-                `${p.taskStats.planned} planned, ${p.taskStats.done} done`
+            lines.push(p.taskError
+                ? `- Tasks could not be read: ${p.taskError}`
+                : `- ${p.taskStats.inProgress} in progress, ` +
+                  `${p.taskStats.planned} planned, ${p.taskStats.done} done`
             );
             if (p.topInProgress.length > 0) {
                 lines.push(`- Top: ${p.topInProgress.join(' · ')}`);
@@ -1434,6 +1449,8 @@ Start by reviewing the recent changes and pick up the next task.`;
         // Copy historical cover to current position
         const destPath = path.join(COVERS_DIR, `${projectName}.${ext}`);
         fs.copyFileSync(histPath, destPath);
+        // A cover in another format would still be the one shown (findCoverFile takes png first). It is in history now.
+        if (currentCover && currentCover.filePath !== destPath) fs.unlinkSync(currentCover.filePath);
 
         res.json({
             success: true,
@@ -1798,13 +1815,19 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 15. GET /api/settings ──────────────────────────────────────────────
 
+    // Reads need no key, so the image service's secret never leaves in an answer: only whether one is saved.
+    function withoutSecret(settings) {
+        const { apiKey, ...coverApi } = settings.coverApi || {};
+        return { ...settings, coverApi: apiKey ? { ...coverApi, apiKeySet: true } : { ...coverApi, apiKey: null } };
+    }
+
     app.get('/api/settings', (req, res) => {
         const defaults = {
             coverApi: { provider: null, apiKey: null, endpoint: null }
         };
         const settings = readJSON(SETTINGS_FILE, defaults);
         // Merge so defaults are always present
-        res.json(Object.assign({}, defaults, settings));
+        res.json(withoutSecret(Object.assign({}, defaults, settings)));
     });
 
     // ── 16. PUT /api/settings ──────────────────────────────────────────────
@@ -1814,8 +1837,16 @@ Start by reviewing the recent changes and pick up the next task.`;
             return res.status(400).json({ error: 'JSON body required' });
         }
         fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-        writeJSON(SETTINGS_FILE, req.body);
-        res.json(req.body);
+        // Settings read above and sent back carry no key: that means "keep the saved one". apiKey: null removes it.
+        const settings = { ...req.body };
+        if (settings.coverApi && typeof settings.coverApi === 'object') {
+            const { apiKeySet, ...coverApi } = settings.coverApi;
+            const saved = readJSON(SETTINGS_FILE, {}).coverApi?.apiKey;
+            if (apiKeySet && coverApi.apiKey === undefined && saved) coverApi.apiKey = saved;
+            settings.coverApi = coverApi;
+        }
+        writeJSON(SETTINGS_FILE, settings);
+        res.json(withoutSecret(settings));
     });
 
     // ── Changelog helpers ──────────────────────────────────────────────────

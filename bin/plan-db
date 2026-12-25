@@ -689,14 +689,25 @@ def render_markdown(conn: sqlite3.Connection, root: Path) -> Path:
     return plan_path
 
 
+TAG_PRIO = {"P0": "high", "P1": "high", "P2": "normal", "P3": "low", "P4": "low"}
+
+
+def table_cells(line: str) -> list[str]:
+    """The cells of one table row; a pipe inside a title is written as \\| by render_markdown."""
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+
+
 def parse_markdown_tasks(md_path: Path) -> list[dict]:
-    """Parse tasks from either table-style MASTER_PLAN.md (like desk) or checklist-style markdown."""
+    """Parse tasks from a plan rendered by plan-db, a table-style MASTER_PLAN.md (like desk) or checklist-style markdown."""
     text = md_path.read_text(encoding="utf-8", errors="replace")
     sec = "general"
     status_for_sec = "open"
+    rendered = None  # column name -> position, inside a table that render_markdown wrote (ID, Status, Task, ...)
     items = []
     for raw in text.splitlines():
         line = raw.strip()
+        if not line.startswith("|"):
+            rendered = None
         if line.startswith("## "):
             sec = line[3:].strip()
             low = sec.lower()
@@ -710,6 +721,17 @@ def parse_markdown_tasks(md_path: Path) -> list[dict]:
                 status_for_sec = "dropped"
             else:
                 status_for_sec = "open"
+            continue
+        if re.match(r"^\|\s*ID\s*\|\s*Status\s*\|\s*Task\s*\|", line, re.I):
+            rendered = {name.lower(): i for i, name in enumerate(table_cells(line))}
+            continue
+        if rendered and line.startswith("| "):
+            cells = table_cells(line)
+            row = {name: cells[i] for name, i in rendered.items() if i < len(cells)}
+            if row.get("id") and row.get("task"):
+                items.append({"id": row["id"], "title": row["task"], "lane": row.get("lane") or "general", "detail": "", "rendered": True,
+                              "status": row["status"] if row["status"] in VALID_STATUSES else status_for_sec,
+                              "priority": TAG_PRIO.get(row.get("priority", ""), "normal")})
             continue
         if line.startswith("| ") and not line.startswith("|---") and not re.match(r"^\|\s*(What|ID)\s*\|", line, re.I):
             cols = [c.strip() for c in line.split("|")[1:-1]]
@@ -746,7 +768,8 @@ def import_markdown(conn: sqlite3.Connection, md_path: Path, agent: str = "plan-
         for it in parsed:
             if it["id"] and it["id"] in existing_ids:
                 continue
-            if it["title"].strip().casefold() in existing_titles:
+            # A rendered row carries its task's own id, so two tasks may share a title.
+            if not it.get("rendered") and it["title"].strip().casefold() in existing_titles:
                 continue
             tid = it["id"] or next_id(conn)
             existing_ids.add(tid)

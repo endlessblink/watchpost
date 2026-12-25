@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 require('dotenv').config();
 const taskEngine = require('./modules/task-engine');
 const { setPlanStatus: writePlanStatus } = require('./modules/plan-status-write');
@@ -531,6 +531,7 @@ app.get('/api/master-plan', (req, res) => {
 app.use(express.json());
 
 // The adapter is sandbox-only; no Desk restart or production release route exists.
+const { setPlanField } = require('./modules/plan-field-write');
 const { BuildManager } = require('./modules/build-manager');
 const { mountBuildManagerRoutes } = require('./modules/build-manager-api');
 const buildManager = new BuildManager();
@@ -590,7 +591,17 @@ app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
 
 // Helper: Write projects.json
 const writeProjects = (data) => {
-    fs.writeFileSync(projectsJsonPath, JSON.stringify(data, null, 2) + '\n');
+    // readProjects shows an unreadable registry as empty; saving over it would delete every project (25.12.2026).
+    if (fs.existsSync(projectsJsonPath)) {
+        try { JSON.parse(fs.readFileSync(projectsJsonPath, 'utf8')); } catch (e) {
+            throw Object.assign(new Error(`projects.json cannot be read, so nothing was saved: ${e.message}`), { status: 500 });
+        }
+    }
+    // Written beside it and moved into place, so a crash in the middle never leaves half a file.
+    const target = fs.existsSync(projectsJsonPath) ? fs.realpathSync(projectsJsonPath) : projectsJsonPath;
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+    fs.renameSync(tmp, target);
 };
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
@@ -736,7 +747,7 @@ app.post('/api/projects/reorder', (req, res) => {
     // Reorder: projects in the given order first, then any remaining at the end
     const orderMap = new Map(order.map((name, i) => [name, i]));
     const reordered = [
-        ...order
+        ...[...new Set(order)]
             .map(name => data.projects.find(p => p.name === name))
             .filter(Boolean),
         ...data.projects.filter(p => !orderMap.has(p.name))
@@ -1028,168 +1039,48 @@ app.post('/api/task/:id/status', (req, res) => {
     }
     console.log(`[API] Updating task ${id} status to ${status}`);
 
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-        let result;
-        try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
-        if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
-        // Never say it worked when the board would still show the old status (nothing is written then).
-        if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
-        if (!result.changed) return res.json({ success: true, message: 'Status already set' });
-        fs.writeFile(masterPlanPath, result.text, 'utf8', (err) => {
-            if (err) return res.status(500).json({ error: 'Failed to write file' });
-            res.json({ success: true, message: 'Status updated' });
-        });
-    });
+    // Read and write in one step: with a pause between them, another change to the same plan was lost (25.12.2026).
+    let data;
+    try { data = fs.readFileSync(masterPlanPath, 'utf8'); } catch { return res.status(500).json({ error: 'Failed to read file' }); }
+    let result;
+    try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
+    if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
+    // Never say it worked when the board would still show the old status (nothing is written then).
+    if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+    if (!result.changed) return res.json({ success: true, message: 'Status already set' });
+    try { fs.writeFileSync(masterPlanPath, result.text, 'utf8'); } catch { return res.status(500).json({ error: 'Failed to write file' }); }
+    res.json({ success: true, message: 'Status updated' });
 });
 
 // API Endpoint to update task complexity
-app.post('/api/task/:id/complexity', (req, res) => {
-    const { id } = req.params;
-    const { complexity } = req.body;
+app.post('/api/task/:id/complexity', (req, res) => writeTaskField(req, res, 'Complexity', req.body?.complexity));
+
+// One field of one task, in the project's plan file. Read and write in one step, so two changes at once both stay.
+function writeTaskField(req, res, field, value) {
+    const text = String(value ?? '').trim();
+    if (!text || text.length > 40 || /[\r\n|]/.test(text)) return res.status(400).json({ error: `${field}: one short value is needed` });
     const masterPlanPath = resolvePlanForRequest(req);
-    console.log(`[API] Updating task ${id} complexity to ${complexity}`);
-
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        const lines = data.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-        let foundComplexityLine = false;
-        let headerLineIdx = -1;
-
-        // Regex to match the target task header
-        const taskHeaderRegex = new RegExp(`^###\\s+(?:~~)?${id}(?:~~)?:`);
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            // Find task header
-            if (line.match(taskHeaderRegex)) {
-                headerLineIdx = i;
-                updated = true;
-                inTargetTask = true;
-                continue;
-            }
-
-            // Detect next task start (stop processing scope)
-            if (inTargetTask && line.startsWith('### ')) {
-                inTargetTask = false;
-            }
-
-            // Update Complexity line if exists
-            if (inTargetTask && line.trim().startsWith('**Complexity**:')) {
-                lines[i] = `**Complexity**: ${complexity}`;
-                foundComplexityLine = true;
-            }
-        }
-
-        // If we found header but not complexity line, insert it after Priority or after header
-        if (updated && !foundComplexityLine && headerLineIdx >= 0) {
-            let insertIdx = headerLineIdx + 1;
-            // Skip empty lines, Priority line, and Status line to find proper insertion point
-            while (insertIdx < lines.length &&
-                   (lines[insertIdx].trim() === '' ||
-                    lines[insertIdx].trim().startsWith('**Priority**:') ||
-                    lines[insertIdx].trim().startsWith('**Status**:'))) {
-                insertIdx++;
-            }
-            // Insert before the next content line, but after Priority if it exists
-            // Actually, let's insert right after Priority line if found, otherwise after header
-            let priorityIdx = -1;
-            for (let j = headerLineIdx + 1; j < lines.length && j < headerLineIdx + 10; j++) {
-                if (lines[j].trim().startsWith('**Priority**:')) {
-                    priorityIdx = j;
-                    break;
-                }
-                if (lines[j].startsWith('### ')) break;
-            }
-            insertIdx = priorityIdx >= 0 ? priorityIdx + 1 : headerLineIdx + 1;
-            lines.splice(insertIdx, 0, `**Complexity**: ${complexity}`);
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true, message: 'Complexity updated' });
-            });
-        } else {
-            res.status(404).json({ error: 'Task not found' });
-        }
-    });
-});
+    if (dbFirstRoot(masterPlanPath)) return res.status(409).json({ error: `This project keeps its tasks in its database; ${field.toLowerCase()} cannot be changed from here` });
+    try {
+        const result = setPlanField(fs.readFileSync(masterPlanPath, 'utf8'), req.params.id, field, text);
+        if (!result.found) return res.status(404).json({ error: 'Task not found' });
+        fs.writeFileSync(masterPlanPath, result.text, 'utf8');
+        return res.json({ success: true, message: `${field} updated` });
+    } catch (err) {
+        console.error(`[API] ${field} of ${req.params.id}: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to change the plan file' });
+    }
+}
 
 // API Endpoint to update task properties (priority, etc)
 // NOTE: This must come AFTER /api/task/add in route order, or use next() for 'add'
 app.post('/api/task/:id', (req, res, next) => {
-    const { id } = req.params;
-
-    // Skip to next route if this is the /add endpoint
-    if (id === 'add') {
-        return next();
-    }
-
+    if (req.params.id === 'add') return next();
     const { property, value } = req.body;
-    const masterPlanPath = resolvePlanForRequest(req);
-    console.log(`[API] Updating task ${id} property ${property} to ${value}`);
-
     if (property !== 'priority') {
         return res.status(400).json({ error: 'Only priority updates supported currently' });
     }
-
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        let content = data;
-        const lines = content.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-
-        // streaming-like line processing
-        for (let i = 0; i < lines.length; i++) {
-            constline = lines[i];
-
-            // Detect task start
-            if (lines[i].match(new RegExp(`^###\\s+(?:~~)?${id}`))) {
-                console.log(`[API] Found task header at line ${i}: ${lines[i]}`);
-                inTargetTask = true;
-                continue;
-            }
-            // Detect next task start (stop processing)
-            if (inTargetTask && lines[i].startsWith('### ')) {
-                console.log(`[API] End of task scope at line ${i}: ${lines[i]}`);
-                inTargetTask = false;
-                break;
-            }
-
-            if (inTargetTask) {
-                // Look for **Priority**: line
-                if (lines[i].trim().startsWith('**Priority**:')) {
-                    console.log(`[API] Found priority line at ${i}: ${lines[i]}`);
-                    const oldLine = lines[i];
-                    lines[i] = `**Priority**: ${value}`;
-                    console.log(`[API] Updated priority line to: ${lines[i]}`);
-                    updated = true;
-                    break;
-                }
-            }
-        }
-
-        if (!updated && inTargetTask) {
-            console.log(`[API] logic finished task scope but didnt find Priority line to update.`);
-            // Optional: Insert priority line if missing?
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true });
-            });
-        } else {
-            res.status(404).json({ error: 'Task or Priority field not found' });
-        }
-    });
+    return writeTaskField(req, res, 'Priority', value);
 });
 
 // ============================================================================
@@ -1319,18 +1210,19 @@ app.post('/api/task/add', (req, res) => {
 
     console.log(`[API] Adding new ${taskType}: ${title}`);
 
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) {
-            console.error(`[API] Error reading MASTER_PLAN.md: ${err.message}`);
-            return res.status(500).json({ error: 'Failed to read MASTER_PLAN.md' });
-        }
+    // Read, pick the id and write in one step: twelve agents adding at once got the same ids and lost ten tasks (25.12.2026).
+    let data;
+    try { data = fs.readFileSync(masterPlanPath, 'utf8'); } catch (err) {
+        console.error(`[API] Error reading MASTER_PLAN.md: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to read MASTER_PLAN.md' });
+    }
 
-        // Get next ID
-        const nextId = getNextId(data, taskType);
-        console.log(`[API] Generated ID: ${nextId}`);
+    // Get next ID
+    const nextId = getNextId(data, taskType);
+    console.log(`[API] Generated ID: ${nextId}`);
 
-        // Build task block
-        const taskBlock = `
+    // Build task block
+    const taskBlock = `
 ### ${nextId}: ${title}
 
 **Priority**: ${priority}
@@ -1338,58 +1230,55 @@ app.post('/api/task/add', (req, res) => {
 ${lane ? `**Lane**: ${String(lane).replace(/[\r\n]+/g, ' ').trim()}\n` : ''}${description ? `\n${description}\n` : ''}
 `;
 
-        // Find where to insert (look for "## Active Tasks" or "## Backlog" section)
-        let insertPoint = -1;
-        const lines = data.split('\n');
+    // Find where to insert (look for "## Active Tasks" or "## Backlog" section)
+    let insertPoint = -1;
+    const lines = data.split('\n');
 
-        // Try to find appropriate section
-        const sectionMarkers = ['## Active Tasks', '## Backlog', '## Tasks', '## Roadmap'];
-        for (const marker of sectionMarkers) {
-            const idx = lines.findIndex(line => line.trim().startsWith(marker));
-            if (idx !== -1) {
-                // Find the next ### or ## after this section header
-                for (let i = idx + 1; i < lines.length; i++) {
-                    if (lines[i].startsWith('### ') || (lines[i].startsWith('## ') && i > idx)) {
-                        insertPoint = i;
-                        break;
-                    }
+    // Try to find appropriate section
+    const sectionMarkers = ['## Active Tasks', '## Backlog', '## Tasks', '## Roadmap'];
+    for (const marker of sectionMarkers) {
+        const idx = lines.findIndex(line => line.trim().startsWith(marker));
+        if (idx !== -1) {
+            // Find the next ### or ## after this section header
+            for (let i = idx + 1; i < lines.length; i++) {
+                if (lines[i].startsWith('### ') || (lines[i].startsWith('## ') && i > idx)) {
+                    insertPoint = i;
+                    break;
                 }
-                if (insertPoint === -1) {
-                    // Section exists but no tasks yet, insert after header
-                    insertPoint = idx + 1;
-                }
-                break;
             }
-        }
-
-        let newContent;
-        if (insertPoint !== -1) {
-            // Insert at found position
-            lines.splice(insertPoint, 0, taskBlock);
-            newContent = lines.join('\n');
-        } else {
-            // Append to end of file
-            newContent = data + '\n' + taskBlock;
-        }
-
-        fs.writeFile(masterPlanPath, newContent, 'utf8', (err) => {
-            if (err) {
-                console.error(`[API] Error writing MASTER_PLAN.md: ${err.message}`);
-                return res.status(500).json({ error: 'Failed to write MASTER_PLAN.md' });
+            if (insertPoint === -1) {
+                // Section exists but no tasks yet, insert after header
+                insertPoint = idx + 1;
             }
+            break;
+        }
+    }
 
-            console.log(`[API] Successfully added ${nextId}`);
-            res.json({
-                success: true,
-                task: {
-                    id: nextId,
-                    title,
-                    type: taskType,
-                    priority,
-                    status: 'Backlog'
-                }
-            });
-        });
+    let newContent;
+    if (insertPoint !== -1) {
+        // Insert at found position
+        lines.splice(insertPoint, 0, taskBlock);
+        newContent = lines.join('\n');
+    } else {
+        // Append to end of file
+        newContent = data + '\n' + taskBlock;
+    }
+
+    try { fs.writeFileSync(masterPlanPath, newContent, 'utf8'); } catch (err) {
+        console.error(`[API] Error writing MASTER_PLAN.md: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to write MASTER_PLAN.md' });
+    }
+
+    console.log(`[API] Successfully added ${nextId}`);
+    res.json({
+        success: true,
+        task: {
+            id: nextId,
+            title,
+            type: taskType,
+            priority,
+            status: 'Backlog'
+        }
     });
 });
 
@@ -1933,7 +1822,8 @@ app.get('/api/docs/content', (req, res) => {
         }
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    // The same project the list (/api/docs) came from, not the one that happens to be active.
+    const masterPlanPath = selected?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const docsDir = path.join(projectRoot, 'docs');
     const fullPath = path.join(docsDir, relPath);
@@ -1966,7 +1856,7 @@ app.get('/api/skills/content', (req, res) => {
         return res.status(400).json({ error: 'Invalid skill name' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const skillPath = path.join(projectRoot, '.claude/skills', skillName, 'SKILL.md');
 
@@ -1995,7 +1885,7 @@ app.get('/api/skills/analytics', (req, res) => {
         return res.status(400).json({ error: 'Invalid skill name' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const homeDir = process.env.HOME || '/home/endlessblink';
 
@@ -2172,7 +2062,7 @@ app.get('/api/docs/analytics', (req, res) => {
         return res.status(400).json({ error: 'Invalid path' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const homeDir = process.env.HOME || '/home/endlessblink';
 
@@ -2447,62 +2337,6 @@ app.get('/api/beads/graph', (req, res) => {
 // Helper: Load supervisor template
 const SUPERVISORS_DIR = path.join(__dirname, 'supervisors');
 
-function loadSupervisorTemplate(supervisorType) {
-    const templatePath = path.join(SUPERVISORS_DIR, `${supervisorType}-supervisor.md`);
-    try {
-        if (fs.existsSync(templatePath)) {
-            return fs.readFileSync(templatePath, 'utf8');
-        }
-    } catch (err) {
-        console.error(`[Agent] Error loading supervisor template: ${err.message}`);
-    }
-    return null;
-}
-
-// Helper: Create git worktree for agent isolation
-function createAgentWorktree(taskId) {
-    const projectRoot = path.join(__dirname, '..');
-    const worktreePath = path.join(projectRoot, '.agent-worktrees', taskId);
-    const branchName = `bd-${taskId}`;
-
-    try {
-        // Create worktrees directory if needed
-        const worktreesDir = path.join(projectRoot, '.agent-worktrees');
-        if (!fs.existsSync(worktreesDir)) {
-            fs.mkdirSync(worktreesDir, { recursive: true });
-        }
-
-        // Check if worktree already exists
-        if (fs.existsSync(worktreePath)) {
-            console.log(`[Agent] Worktree already exists at ${worktreePath}`);
-            return { worktreePath, branchName, created: false };
-        }
-
-        // Create branch if not exists
-        try {
-            execSync(`git branch ${branchName}`, { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-            console.log(`[Agent] Created branch ${branchName}`);
-        } catch (e) {
-            // Branch may already exist
-            console.log(`[Agent] Branch ${branchName} already exists or error: ${e.message}`);
-        }
-
-        // Create worktree
-        execSync(`git worktree add "${worktreePath}" ${branchName}`, {
-            cwd: projectRoot,
-            encoding: 'utf8',
-            stdio: 'pipe'
-        });
-
-        console.log(`[Agent] Created worktree at ${worktreePath}`);
-        return { worktreePath, branchName, created: true };
-    } catch (err) {
-        console.error(`[Agent] Error creating worktree: ${err.message}`);
-        // Fallback to main project directory
-        return { worktreePath: projectRoot, branchName: null, created: false };
-    }
-}
-
 // Helper: Clean up worktree after agent completes
 function cleanupWorktree(taskId) {
     const projectRoot = path.join(__dirname, '..');
@@ -2510,7 +2344,7 @@ function cleanupWorktree(taskId) {
 
     try {
         if (fs.existsSync(worktreePath)) {
-            execSync(`git worktree remove "${worktreePath}" --force`, {
+            execFileSync('git', ['worktree', 'remove', worktreePath], { // no --force: unsaved work keeps it
                 cwd: projectRoot,
                 encoding: 'utf8',
                 stdio: 'pipe'
@@ -2659,151 +2493,37 @@ function handleAgentClose(taskId, agentData, code) {
     }
 }
 
-// Helper: Clean up ALL stale worktrees (older than maxAgeHours)
-// BUG-1113: Prevents context bloat in Claude Code
-function cleanupStaleWorktrees(maxAgeHours = 24, customProjectRoot = null) {
-    // Use provided projectRoot, or derive from MASTER_PLAN_PATH, or fallback to parent dir
+// Old agent worktrees (.agent-worktrees), removed when they are older than maxAgeHours (BUG-1113: less context bloat).
+// Runs by itself every hour, so it never deletes work (25.12.2026; it used --force, then rm, then `branch -D`): a
+// worktree with changes or new files not committed is kept and listed, and a branch goes only once it is merged.
+const { cleanupStaleWorktrees: cleanWorktreesOf } = require('./modules/worktree-cleanup');
+function cleanupStaleWorktrees(maxAgeHours = 24, customProjectRoot = null, options = {}) {
     const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
     const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-    const worktreesDir = path.join(projectRoot, '.agent-worktrees');
-    const results = { cleaned: [], failed: [], skipped: [] };
-
-    try {
-        if (!fs.existsSync(worktreesDir)) {
-            console.log('[Cleanup] No .agent-worktrees directory found');
-            return results;
-        }
-
-        const entries = fs.readdirSync(worktreesDir, { withFileTypes: true });
-        const now = Date.now();
-        const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
-
-        for (const entry of entries) {
-            if (!entry.isDirectory()) continue;
-
-            const worktreePath = path.join(worktreesDir, entry.name);
-
-            try {
-                const stats = fs.statSync(worktreePath);
-                const ageMs = now - stats.mtimeMs;
-                const ageHours = Math.round(ageMs / (60 * 60 * 1000));
-
-                if (ageMs > maxAgeMs) {
-                    // Remove the worktree via git
-                    try {
-                        execSync(`git worktree remove "${worktreePath}" --force`, {
-                            cwd: projectRoot,
-                            encoding: 'utf8',
-                            stdio: 'pipe'
-                        });
-                        results.cleaned.push({ name: entry.name, ageHours });
-                        console.log(`[Cleanup] Removed stale worktree: ${entry.name} (${ageHours}h old)`);
-                    } catch (gitErr) {
-                        // If git worktree remove fails, try direct removal
-                        try {
-                            fs.rmSync(worktreePath, { recursive: true, force: true });
-                            results.cleaned.push({ name: entry.name, ageHours, method: 'direct' });
-                            console.log(`[Cleanup] Force-removed stale worktree: ${entry.name}`);
-                        } catch (rmErr) {
-                            results.failed.push({ name: entry.name, error: rmErr.message });
-                            console.error(`[Cleanup] Failed to remove ${entry.name}: ${rmErr.message}`);
-                        }
-                    }
-                } else {
-                    results.skipped.push({ name: entry.name, ageHours });
-                }
-            } catch (statErr) {
-                results.failed.push({ name: entry.name, error: statErr.message });
-            }
-        }
-
-        // Prune git's worktree list to remove stale entries
-        try {
-            execSync('git worktree prune', { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-            console.log('[Cleanup] Pruned git worktree list');
-        } catch (pruneErr) {
-            console.warn('[Cleanup] Could not prune worktree list:', pruneErr.message);
-        }
-
-        // Also clean up orphaned branches (bd-* branches without worktrees)
-        try {
-            const branches = execSync('git branch', { cwd: projectRoot, encoding: 'utf8' })
-                .split('\n')
-                .map(b => b.trim().replace('* ', ''))
-                .filter(b => b.startsWith('bd-'));
-
-            for (const branch of branches) {
-                // Check if corresponding worktree exists
-                const taskId = branch.replace('bd-', '');
-                const worktreePath = path.join(worktreesDir, taskId);
-                const orchWorktreePath = path.join(worktreesDir, `orch-${taskId}`);
-
-                if (!fs.existsSync(worktreePath) && !fs.existsSync(orchWorktreePath)) {
-                    try {
-                        execSync(`git branch -D ${branch}`, { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-                        console.log(`[Cleanup] Deleted orphaned branch: ${branch}`);
-                    } catch (branchErr) {
-                        // Ignore branch deletion errors
-                    }
-                }
-            }
-        } catch (branchListErr) {
-            // Ignore branch listing errors
-        }
-
-        console.log(`[Cleanup] Summary: ${results.cleaned.length} cleaned, ${results.skipped.length} skipped, ${results.failed.length} failed`);
-        return results;
-    } catch (err) {
-        console.error('[Cleanup] Error during stale worktree cleanup:', err.message);
-        return results;
-    }
+    return cleanWorktreesOf(projectRoot, maxAgeHours, options);
 }
 
-// GET /api/cleanup-worktrees - Manual worktree cleanup endpoint
-// BUG-1113: Allows manual trigger of stale worktree cleanup
-app.get('/api/cleanup-worktrees', (req, res) => {
-    const maxAgeHours = parseInt(req.query.maxAgeHours) || 24;
-    const customProjectRoot = req.query.projectRoot || null;
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-    const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-
-    const results = cleanupStaleWorktrees(maxAgeHours, customProjectRoot);
-    res.json({
-        success: true,
-        maxAgeHours,
-        projectRoot,
-        worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-        ...results
-    });
-});
-
-// POST /api/cleanup-worktrees - Force cleanup all worktrees (maxAge=0)
-app.post('/api/cleanup-worktrees', (req, res) => {
-    const { maxAgeHours = 0, force = false, projectRoot: customProjectRoot = null } = req.body;
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-    const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-
-    if (force) {
-        // Force cleanup: remove ALL worktrees regardless of age
-        const results = cleanupStaleWorktrees(0, customProjectRoot);
-        res.json({
-            success: true,
-            forced: true,
-            projectRoot,
-            worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-            ...results
-        });
-    } else {
-        const results = cleanupStaleWorktrees(maxAgeHours, customProjectRoot);
-        res.json({
-            success: true,
-            maxAgeHours,
-            projectRoot,
-            worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-            ...results
-        });
-    }
-});
+// GET /api/cleanup-worktrees - what a cleanup would remove; changes nothing (a GET passes the write guard)
+// POST /api/cleanup-worktrees - clean up; without maxAgeHours: every worktree with nothing unsaved in it
+// projectRoot: only the folder of a registered project.
+function worktreeCleanupRoute(dryRun) {
+    return (req, res) => {
+        const from = (dryRun ? req.query : req.body) || {};
+        const asked = from.projectRoot ? path.resolve(String(from.projectRoot)) : null;
+        if (asked && !(readProjects().projects || []).some(p => p.root && path.resolve(p.root) === asked)) {
+            return res.status(400).json({ error: 'projectRoot is not a registered project' });
+        }
+        const hours = Number(from.maxAgeHours ?? (dryRun ? 24 : 0));
+        if (!Number.isFinite(hours) || hours < 0) return res.status(400).json({ error: 'maxAgeHours: a number of hours' });
+        const maxAgeHours = !dryRun && from.force ? 0 : hours;
+        const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+        const projectRoot = asked || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
+        const results = cleanupStaleWorktrees(maxAgeHours, projectRoot, { dryRun });
+        res.json({ success: true, dryRun, maxAgeHours, projectRoot, worktreesDir: path.join(projectRoot, '.agent-worktrees'), ...results });
+    };
+}
+app.get('/api/cleanup-worktrees', worktreeCleanupRoute(true));
+app.post('/api/cleanup-worktrees', worktreeCleanupRoute(false));
 
 // GET /api/beads/supervisors - List available supervisors
 app.get('/api/beads/supervisors', (req, res) => {
@@ -2824,242 +2544,17 @@ app.get('/api/beads/supervisors', (req, res) => {
     }
 });
 
-// POST /api/beads/claim/:id - Claim a task AND spawn an agent with supervisor
+// POST /api/beads/claim/:id - Claim a task (sets IN PROGRESS)
+// It used to start an agent as well, but its task lookup went away with the old store (11.11.2026): since then it set the
+// task in progress and answered "Task not found". Asked to start an agent, it now says so and changes nothing.
 app.post('/api/beads/claim/:id', (req, res) => {
-    const taskId = req.params.id;
-    const { supervisorType = 'worker', autoStart = true } = req.body;
-
+    const id = req.params.id;
+    if (req.body?.autoStart === true) return res.status(501).json({ error: 'Watchpost does not start agents from here; the task was not changed' });
     try {
-        // First update status in beads
-        setPlanStatus(taskId, 'in_progress', req);
-
-        // Get task details (bd show returns an array)
-        const taskResult = runBd(`show ${taskId}`);
-        const taskDetails = Array.isArray(taskResult) ? taskResult[0] : taskResult;
-        if (!taskDetails) {
-            return res.status(404).json({ error: 'Task not found' });
-        }
-
-        // If autoStart, spawn a Claude agent
-        if (autoStart) {
-            // Check if already running
-            if (runningAgents.has(taskId)) {
-                return res.json({
-                    success: true,
-                    claimed_by: 'agent',
-                    agent_status: 'already_running',
-                    message: 'Agent already working on this task'
-                });
-            }
-
-            // Create isolated worktree for agent
-            const { worktreePath, branchName, created: worktreeCreated } = createAgentWorktree(taskId);
-
-            // Load supervisor template
-            const supervisorTemplate = loadSupervisorTemplate(supervisorType);
-
-            // Build the prompt for Claude
-            let prompt;
-            if (supervisorTemplate) {
-                // Use supervisor template with placeholders replaced
-                prompt = supervisorTemplate
-                    .replace(/\{\{BEAD_ID\}\}/g, taskId)
-                    .replace(/---[\s\S]*?---/, '') // Remove YAML frontmatter
-                    + `\n\n## Current Task\n\nBEAD_ID: ${taskId}
-Title: ${taskDetails.title || 'No title'}
-Description: ${taskDetails.description || 'No description'}
-Priority: ${taskDetails.priority || 'P3'}
-Type: ${taskDetails.issue_type || 'task'}
-
-${branchName ? `You are working on branch: ${branchName}` : ''}
-
-Start working now. Follow the beads workflow.`;
-            } else {
-                // Fallback to basic prompt
-                prompt = `You are working on Beads task: ${taskId}
-
-Title: ${taskDetails.title || 'No title'}
-Description: ${taskDetails.description || 'No description'}
-Priority: ${taskDetails.priority || 'P3'}
-Type: ${taskDetails.issue_type || 'task'}
-
-${branchName ? `Working on branch: ${branchName}` : ''}
-
-Instructions:
-1. Read the task requirements carefully
-2. Implement the requested changes
-3. Test your changes
-4. When complete: bd update ${taskId} --status inreview
-
-Start working now. Be thorough and complete the task.`;
-            }
-
-            console.log(`[Agent] Spawning ${supervisorType}-supervisor for task ${taskId}...`);
-            console.log(`[Agent] Working directory: ${worktreePath}`);
-
-            // Spawn claude process with FIXED configuration
-            // Critical: inherit stdin and set ANTHROPIC_API_KEY to empty string
-            // Note: --verbose is required when using --print with --output-format stream-json
-            const agentProcess = spawn(CLAUDE_BINARY, [
-                '--print',
-                '--verbose',
-                '--output-format', 'stream-json',
-                '--dangerously-skip-permissions',
-                '--max-turns', '50',
-                '-p', prompt
-            ], {
-                cwd: worktreePath,
-                stdio: ['pipe', 'pipe', 'pipe'],
-                env: { ...process.env }  // Inherit API key from environment
-            });
-
-            const agentData = {
-                process: agentProcess,
-                task: {
-                    ...taskDetails,
-                    title: taskDetails?.title || `Task ${taskId}`
-                },
-                taskId: taskId,
-                supervisorType: supervisorType,
-                worktreePath: worktreePath,
-                branchName: branchName,
-                startTime: Date.now(),
-                outputBuffer: [],
-                status: 'running',
-                retryCount: 0,
-                maxRetries: 3,
-                lastError: null
-            };
-
-            runningAgents.set(taskId, agentData);
-
-            // Handle stdout - parse stream-json events into conversational format
-            let jsonBuffer = '';
-
-            // Helper to format tool calls conversationally
-            function formatToolCall(name, input) {
-                switch (name) {
-                    case 'Read':
-                        return `📖 Reading file: ${input?.file_path || 'unknown'}`;
-                    case 'Write':
-                        return `📝 Writing file: ${input?.file_path || 'unknown'}`;
-                    case 'Edit':
-                        return `✏️ Editing file: ${input?.file_path || 'unknown'}`;
-                    case 'Bash':
-                        const cmd = input?.command || '';
-                        return `💻 Running: ${cmd.length > 80 ? cmd.slice(0, 80) + '...' : cmd}`;
-                    case 'Grep':
-                        return `🔍 Searching for: "${input?.pattern || ''}" in ${input?.path || 'codebase'}`;
-                    case 'Glob':
-                        return `📁 Finding files: ${input?.pattern || ''}`;
-                    case 'Task':
-                        return `🤖 Spawning sub-agent: ${input?.description || 'task'}`;
-                    case 'TodoWrite':
-                        return `📋 Updating task list`;
-                    case 'WebSearch':
-                        return `🌐 Searching web: ${input?.query || ''}`;
-                    case 'WebFetch':
-                        return `🌐 Fetching: ${input?.url || ''}`;
-                    default:
-                        return `🔧 Using ${name}`;
-                }
-            }
-
-            agentProcess.stdout.on('data', (data) => {
-                jsonBuffer += data.toString();
-
-                // Process complete JSON lines
-                const lines = jsonBuffer.split('\n');
-                jsonBuffer = lines.pop(); // Keep incomplete line in buffer
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-
-                    try {
-                        const event = JSON.parse(line);
-
-                        // Parse different event types from stream-json format
-                        if (event.type === 'assistant' && event.message?.content) {
-                            // Process each content block
-                            for (const block of event.message.content) {
-                                if (block.type === 'text' && block.text?.trim()) {
-                                    // Claude's thinking/response text
-                                    const text = block.text.trim();
-                                    agentData.outputBuffer.push({ type: 'assistant', text, time: Date.now() });
-                                    broadcastAgentOutput(taskId, { type: 'assistant', text });
-                                } else if (block.type === 'tool_use') {
-                                    // Tool being called
-                                    const toolText = formatToolCall(block.name, block.input);
-                                    agentData.outputBuffer.push({ type: 'tool', text: toolText, tool: block.name, time: Date.now() });
-                                    broadcastAgentOutput(taskId, { type: 'tool', text: toolText, tool: block.name });
-                                    broadcastLog(`[Agent ${taskId}] ${toolText}`);
-                                }
-                            }
-                        } else if (event.type === 'content_block_delta' && event.delta?.text) {
-                            // Streaming text delta (append to current)
-                            const text = event.delta.text;
-                            if (text.trim()) {
-                                agentData.outputBuffer.push({ type: 'assistant', text, time: Date.now() });
-                                broadcastAgentOutput(taskId, { type: 'assistant', text });
-                            }
-                        } else if (event.type === 'result') {
-                            // Final result
-                            const text = event.subtype === 'success'
-                                ? '✅ Task completed successfully!'
-                                : `⚠️ Task ended: ${event.subtype}`;
-                            agentData.outputBuffer.push({ type: 'result', text, time: Date.now() });
-                            broadcastAgentOutput(taskId, { type: 'result', text });
-                        } else if (event.type === 'system') {
-                            // Skip noisy system messages (init, hooks, internal stuff)
-                            const skipSubtypes = ['init', 'hook_response', 'config'];
-                            if (skipSubtypes.includes(event.subtype)) continue;
-                            // Only show meaningful system messages
-                            if (event.message && typeof event.message === 'string') {
-                                agentData.outputBuffer.push({ type: 'system', text: `ℹ️ ${event.message}`, time: Date.now() });
-                                broadcastAgentOutput(taskId, { type: 'system', text: `ℹ️ ${event.message}` });
-                            }
-                        }
-                        // Skip other event types (like raw init data)
-                    } catch (e) {
-                        // Not JSON - only show if it looks meaningful
-                        const trimmed = line.trim();
-                        if (trimmed && !trimmed.startsWith('{') && trimmed.length < 500) {
-                            agentData.outputBuffer.push({ type: 'stdout', text: trimmed, time: Date.now() });
-                            broadcastAgentOutput(taskId, { type: 'stdout', text: trimmed });
-                        }
-                    }
-                }
-            });
-
-            // Handle stderr
-            agentProcess.stderr.on('data', (data) => {
-                const output = data.toString();
-                agentData.outputBuffer.push({ type: 'stderr', text: output, time: Date.now() });
-                broadcastAgentOutput(taskId, { type: 'stderr', text: output });
-            });
-
-            // Handle exit — delegates to handleAgentClose for retry logic (TASK-322)
-            agentProcess.on('close', (code) => {
-                handleAgentClose(taskId, agentData, code);
-            });
-
-            // Handle error
-            agentProcess.on('error', (err) => {
-                console.error(`[Agent] Error spawning agent for ${taskId}:`, err.message);
-                agentData.status = 'error';
-                agentData.error = err.message;
-                broadcastAgentOutput(taskId, { type: 'error', message: err.message });
-            });
-
-            res.json({
-                success: true,
-                claimed_by: 'agent',
-                agent_status: 'started',
-                message: `Agent spawned and working on task ${taskId}`
-            });
-        } else {
-            res.json({ success: true, claimed_by: agent || 'manual' });
-        }
+        const entry = getEngineForPlan(resolvePlanForRequest(req), projectForRequest(req));
+        if (!entry?.engine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        if (!setPlanStatus(id, 'in_progress', req)) return res.status(409).json({ error: 'The task was not changed: someone else holds it, or the plan words it in a way that cannot be changed safely' });
+        res.json({ success: true, id, status: 'in_progress', claimed_by: String(req.body?.agent || 'manual') });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -3196,6 +2691,8 @@ app.get('/api/beads/agents', (req, res) => {
 // POST /api/beads/merge/:id - Merge agent's branch to main
 app.post('/api/beads/merge/:id', (req, res) => {
     const taskId = req.params.id;
+    // The id becomes a branch and a folder name.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(taskId) || taskId.includes('..')) return res.status(400).json({ error: 'not a task id' });
     const projectRoot = path.join(__dirname, '..');
     const branchName = `bd-${taskId}`;
 
@@ -3216,7 +2713,7 @@ app.post('/api/beads/merge/:id', (req, res) => {
         }
 
         // Merge the branch
-        execSync(`git merge ${branchName} --no-ff -m "Merge ${branchName}: Task completed"`, {
+        execFileSync('git', ['merge', branchName, '--no-ff', '-m', `Merge ${branchName}: Task completed`], {
             cwd: projectRoot,
             encoding: 'utf8'
         });
@@ -3226,7 +2723,7 @@ app.post('/api/beads/merge/:id', (req, res) => {
 
         // Delete the branch
         try {
-            execSync(`git branch -d ${branchName}`, {
+            execFileSync('git', ['branch', '-d', branchName], {
                 cwd: projectRoot,
                 encoding: 'utf8'
             });
@@ -4024,6 +3521,9 @@ app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+
+// A refused save of the registry answers in JSON, as the pages expect.
+app.use('/api/projects', (err, _req, res, next) => (res.headersSent ? next(err) : res.status(err.status || 500).json({ error: err.message })));
 
 // Tailscale Serve reaches us on a unix socket when WATCHPOST_SERVE_SOCKET is set; only there is its login header trusted.
 require('./modules/serve-listener').listenServe(app);
