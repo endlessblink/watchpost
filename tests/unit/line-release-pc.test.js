@@ -141,6 +141,22 @@ describe('PC release through the line', () => {
         expect(release(gitIn(repo, 'rev-parse', 'HEAD'), '--check').code).toBe(0);
     }, 60000);
 
+    it('a timer that systemd runs from the working folder may differ there; one it does not run from there may not', () => {
+        const unit = 'health/systemd/watchpost-x.service'; const link = path.join(T, '.config/systemd/user/watchpost-x.service');
+        put(`shared/${unit}`, 'with a private address');
+        put(`repo/${unit}`, 'address from a settings file');
+        const two = commit('two');
+        const r = release(two, '--check');
+        expect(r.code).toBe(1);
+        expect(r.out).toContain(unit);
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        fs.writeFileSync(link, 'a copy');
+        expect(release(two, '--check').code).toBe(1);
+        fs.unlinkSync(link); fs.symlinkSync(path.join(shared, unit), link);
+        goesOut(release(two, '--first'));
+        expect(fs.readFileSync(link, 'utf8')).toBe('with a private address');
+    }, 60000);
+
     it('refuses while the working folder has commits that are not on main', () => {
         later(); put('shared/server.js', '// local\n'); gitIn(shared, 'commit', '-qam', 'local');
         const r = release(commit('two'), '--first');

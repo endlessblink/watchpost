@@ -28,6 +28,7 @@ PROBE=$HERE/watchpost-pc-live.sh; [ -f "$PROBE" ] || PROBE=$HERE/../live/watchpo
 BASE=${WATCHPOST_PC_DIR:-$HOME/.local/share/watchpost-pc}
 SHARED=$(readlink -f "${WATCHPOST_PC_SHARED:-$HOME/.watchpost}")   # the working folder, which holds data and settings
 DROPIN=${WATCHPOST_PC_DROPIN:-$HOME/.config/systemd/user/watchpost.service.d/zz-release-folder.conf}
+UNITS=${WATCHPOST_PC_UNITS:-$HOME/.config/systemd/user}
 STATE=${WATCHPOST_RELEASE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/watchpost-release}
 URL=http://127.0.0.1:${WATCHPOST_PC_PORT:-6010}
 NAP=${WATCHPOST_PC_NAP:-1}
@@ -118,6 +119,8 @@ unsaved() {
     case "$f" in
       projects.json|MASTER_PLAN.md|.bot-registry/*|backups/*|docs/*|tests/*|skills/*|applications/*|BlenderMCP/*|*.md) continue ;;   # data, or not run by the service
     esac
+    # A timer or service that systemd runs straight from the working folder: it stays there and goes on as it is.
+    case "$f" in health/systemd/*) [ "$(readlink -f "$UNITS/${f##*/}")" != "$SHARED/$f" ] || continue ;; esac
     if [ -e "$SHARED/$f" ]; then have=$(git hash-object --no-filters "$SHARED/$f"); else have=deleted; fi
     [ "$have" = "$(git rev-parse -q --verify "$SHA:$f" || echo deleted)" ] || printf '  %s\n' "$f"
   done < <(git -C "$SHARED" diff -z --name-only HEAD; git -C "$SHARED" ls-files -z --others --exclude-standard)

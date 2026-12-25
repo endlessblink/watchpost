@@ -76,6 +76,11 @@ someone starts it.
 Undo: `bash deploy/line/watchpost-pc.sh --rollback`. By hand: delete that file, then `systemctl --user daemon-reload` and
 `systemctl --user restart watchpost.service`. Watchpost then runs from the working folder again, as that folder is now.
 
+Timers and services that systemd links straight to a file in the working folder's `health/systemd/` may differ from the
+release: they stay as they are, and a release does not touch them. `watchpost-paperbot-collection.service` is one. The
+version in this repository reads `PAPERBOT_HOST` and `BRAINIAC_DIR` from `~/.config/watchpost/paperbot.env`, so that file has
+to exist before the working folder's copy is replaced by it.
+
 Stays in the working folder: `~/.watchpost`, the command-line tools (`wp-task`, `plan-db`, `wp-agent`), the timers and the
 skills. They change when that folder is updated, not with a release. The build worker is a process of its own and keeps the
 code it started with until it is started again. `scripts/release-watchpost.sh` refuses to run after the move.
