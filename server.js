@@ -531,6 +531,7 @@ app.get('/api/master-plan', (req, res) => {
 app.use(express.json());
 
 // The adapter is sandbox-only; no Desk restart or production release route exists.
+const { setPlanField } = require('./modules/plan-field-write');
 const { BuildManager } = require('./modules/build-manager');
 const { mountBuildManagerRoutes } = require('./modules/build-manager-api');
 const buildManager = new BuildManager();
@@ -1052,152 +1053,34 @@ app.post('/api/task/:id/status', (req, res) => {
 });
 
 // API Endpoint to update task complexity
-app.post('/api/task/:id/complexity', (req, res) => {
-    const { id } = req.params;
-    const { complexity } = req.body;
+app.post('/api/task/:id/complexity', (req, res) => writeTaskField(req, res, 'Complexity', req.body?.complexity));
+
+// One field of one task, in the project's plan file. Read and write in one step, so two changes at once both stay.
+function writeTaskField(req, res, field, value) {
+    const text = String(value ?? '').trim();
+    if (!text || text.length > 40 || /[\r\n|]/.test(text)) return res.status(400).json({ error: `${field}: one short value is needed` });
     const masterPlanPath = resolvePlanForRequest(req);
-    console.log(`[API] Updating task ${id} complexity to ${complexity}`);
-
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        const lines = data.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-        let foundComplexityLine = false;
-        let headerLineIdx = -1;
-
-        // Regex to match the target task header
-        const taskHeaderRegex = new RegExp(`^###\\s+(?:~~)?${id}(?:~~)?:`);
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            // Find task header
-            if (line.match(taskHeaderRegex)) {
-                headerLineIdx = i;
-                updated = true;
-                inTargetTask = true;
-                continue;
-            }
-
-            // Detect next task start (stop processing scope)
-            if (inTargetTask && line.startsWith('### ')) {
-                inTargetTask = false;
-            }
-
-            // Update Complexity line if exists
-            if (inTargetTask && line.trim().startsWith('**Complexity**:')) {
-                lines[i] = `**Complexity**: ${complexity}`;
-                foundComplexityLine = true;
-            }
-        }
-
-        // If we found header but not complexity line, insert it after Priority or after header
-        if (updated && !foundComplexityLine && headerLineIdx >= 0) {
-            let insertIdx = headerLineIdx + 1;
-            // Skip empty lines, Priority line, and Status line to find proper insertion point
-            while (insertIdx < lines.length &&
-                   (lines[insertIdx].trim() === '' ||
-                    lines[insertIdx].trim().startsWith('**Priority**:') ||
-                    lines[insertIdx].trim().startsWith('**Status**:'))) {
-                insertIdx++;
-            }
-            // Insert before the next content line, but after Priority if it exists
-            // Actually, let's insert right after Priority line if found, otherwise after header
-            let priorityIdx = -1;
-            for (let j = headerLineIdx + 1; j < lines.length && j < headerLineIdx + 10; j++) {
-                if (lines[j].trim().startsWith('**Priority**:')) {
-                    priorityIdx = j;
-                    break;
-                }
-                if (lines[j].startsWith('### ')) break;
-            }
-            insertIdx = priorityIdx >= 0 ? priorityIdx + 1 : headerLineIdx + 1;
-            lines.splice(insertIdx, 0, `**Complexity**: ${complexity}`);
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true, message: 'Complexity updated' });
-            });
-        } else {
-            res.status(404).json({ error: 'Task not found' });
-        }
-    });
-});
+    if (dbFirstRoot(masterPlanPath)) return res.status(409).json({ error: `This project keeps its tasks in its database; ${field.toLowerCase()} cannot be changed from here` });
+    try {
+        const result = setPlanField(fs.readFileSync(masterPlanPath, 'utf8'), req.params.id, field, text);
+        if (!result.found) return res.status(404).json({ error: 'Task not found' });
+        fs.writeFileSync(masterPlanPath, result.text, 'utf8');
+        return res.json({ success: true, message: `${field} updated` });
+    } catch (err) {
+        console.error(`[API] ${field} of ${req.params.id}: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to change the plan file' });
+    }
+}
 
 // API Endpoint to update task properties (priority, etc)
 // NOTE: This must come AFTER /api/task/add in route order, or use next() for 'add'
 app.post('/api/task/:id', (req, res, next) => {
-    const { id } = req.params;
-
-    // Skip to next route if this is the /add endpoint
-    if (id === 'add') {
-        return next();
-    }
-
+    if (req.params.id === 'add') return next();
     const { property, value } = req.body;
-    const masterPlanPath = resolvePlanForRequest(req);
-    console.log(`[API] Updating task ${id} property ${property} to ${value}`);
-
     if (property !== 'priority') {
         return res.status(400).json({ error: 'Only priority updates supported currently' });
     }
-
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-
-        let content = data;
-        const lines = content.split('\n');
-        let updated = false;
-        let inTargetTask = false;
-
-        // streaming-like line processing
-        for (let i = 0; i < lines.length; i++) {
-            constline = lines[i];
-
-            // Detect task start
-            if (lines[i].match(new RegExp(`^###\\s+(?:~~)?${id}`))) {
-                console.log(`[API] Found task header at line ${i}: ${lines[i]}`);
-                inTargetTask = true;
-                continue;
-            }
-            // Detect next task start (stop processing)
-            if (inTargetTask && lines[i].startsWith('### ')) {
-                console.log(`[API] End of task scope at line ${i}: ${lines[i]}`);
-                inTargetTask = false;
-                break;
-            }
-
-            if (inTargetTask) {
-                // Look for **Priority**: line
-                if (lines[i].trim().startsWith('**Priority**:')) {
-                    console.log(`[API] Found priority line at ${i}: ${lines[i]}`);
-                    const oldLine = lines[i];
-                    lines[i] = `**Priority**: ${value}`;
-                    console.log(`[API] Updated priority line to: ${lines[i]}`);
-                    updated = true;
-                    break;
-                }
-            }
-        }
-
-        if (!updated && inTargetTask) {
-            console.log(`[API] logic finished task scope but didnt find Priority line to update.`);
-            // Optional: Insert priority line if missing?
-        }
-
-        if (updated) {
-            fs.writeFile(masterPlanPath, lines.join('\n'), 'utf8', (err) => {
-                if (err) return res.status(500).json({ error: 'Failed to write file' });
-                res.json({ success: true });
-            });
-        } else {
-            res.status(404).json({ error: 'Task or Priority field not found' });
-        }
-    });
+    return writeTaskField(req, res, 'Priority', value);
 });
 
 // ============================================================================
