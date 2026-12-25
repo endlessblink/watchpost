@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 require('dotenv').config();
 const taskEngine = require('./modules/task-engine');
 const { setPlanStatus: writePlanStatus } = require('./modules/plan-status-write');
@@ -2447,62 +2447,6 @@ app.get('/api/beads/graph', (req, res) => {
 // Helper: Load supervisor template
 const SUPERVISORS_DIR = path.join(__dirname, 'supervisors');
 
-function loadSupervisorTemplate(supervisorType) {
-    const templatePath = path.join(SUPERVISORS_DIR, `${supervisorType}-supervisor.md`);
-    try {
-        if (fs.existsSync(templatePath)) {
-            return fs.readFileSync(templatePath, 'utf8');
-        }
-    } catch (err) {
-        console.error(`[Agent] Error loading supervisor template: ${err.message}`);
-    }
-    return null;
-}
-
-// Helper: Create git worktree for agent isolation
-function createAgentWorktree(taskId) {
-    const projectRoot = path.join(__dirname, '..');
-    const worktreePath = path.join(projectRoot, '.agent-worktrees', taskId);
-    const branchName = `bd-${taskId}`;
-
-    try {
-        // Create worktrees directory if needed
-        const worktreesDir = path.join(projectRoot, '.agent-worktrees');
-        if (!fs.existsSync(worktreesDir)) {
-            fs.mkdirSync(worktreesDir, { recursive: true });
-        }
-
-        // Check if worktree already exists
-        if (fs.existsSync(worktreePath)) {
-            console.log(`[Agent] Worktree already exists at ${worktreePath}`);
-            return { worktreePath, branchName, created: false };
-        }
-
-        // Create branch if not exists
-        try {
-            execSync(`git branch ${branchName}`, { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-            console.log(`[Agent] Created branch ${branchName}`);
-        } catch (e) {
-            // Branch may already exist
-            console.log(`[Agent] Branch ${branchName} already exists or error: ${e.message}`);
-        }
-
-        // Create worktree
-        execSync(`git worktree add "${worktreePath}" ${branchName}`, {
-            cwd: projectRoot,
-            encoding: 'utf8',
-            stdio: 'pipe'
-        });
-
-        console.log(`[Agent] Created worktree at ${worktreePath}`);
-        return { worktreePath, branchName, created: true };
-    } catch (err) {
-        console.error(`[Agent] Error creating worktree: ${err.message}`);
-        // Fallback to main project directory
-        return { worktreePath: projectRoot, branchName: null, created: false };
-    }
-}
-
 // Helper: Clean up worktree after agent completes
 function cleanupWorktree(taskId) {
     const projectRoot = path.join(__dirname, '..');
@@ -2510,7 +2454,7 @@ function cleanupWorktree(taskId) {
 
     try {
         if (fs.existsSync(worktreePath)) {
-            execSync(`git worktree remove "${worktreePath}" --force`, {
+            execFileSync('git', ['worktree', 'remove', worktreePath], { // no --force: unsaved work keeps it
                 cwd: projectRoot,
                 encoding: 'utf8',
                 stdio: 'pipe'
@@ -2824,242 +2768,17 @@ app.get('/api/beads/supervisors', (req, res) => {
     }
 });
 
-// POST /api/beads/claim/:id - Claim a task AND spawn an agent with supervisor
+// POST /api/beads/claim/:id - Claim a task (sets IN PROGRESS)
+// It used to start an agent as well, but its task lookup went away with the old store (11.11.2026): since then it set the
+// task in progress and answered "Task not found". Asked to start an agent, it now says so and changes nothing.
 app.post('/api/beads/claim/:id', (req, res) => {
-    const taskId = req.params.id;
-    const { supervisorType = 'worker', autoStart = true } = req.body;
-
+    const id = req.params.id;
+    if (req.body?.autoStart === true) return res.status(501).json({ error: 'Watchpost does not start agents from here; the task was not changed' });
     try {
-        // First update status in beads
-        setPlanStatus(taskId, 'in_progress', req);
-
-        // Get task details (bd show returns an array)
-        const taskResult = runBd(`show ${taskId}`);
-        const taskDetails = Array.isArray(taskResult) ? taskResult[0] : taskResult;
-        if (!taskDetails) {
-            return res.status(404).json({ error: 'Task not found' });
-        }
-
-        // If autoStart, spawn a Claude agent
-        if (autoStart) {
-            // Check if already running
-            if (runningAgents.has(taskId)) {
-                return res.json({
-                    success: true,
-                    claimed_by: 'agent',
-                    agent_status: 'already_running',
-                    message: 'Agent already working on this task'
-                });
-            }
-
-            // Create isolated worktree for agent
-            const { worktreePath, branchName, created: worktreeCreated } = createAgentWorktree(taskId);
-
-            // Load supervisor template
-            const supervisorTemplate = loadSupervisorTemplate(supervisorType);
-
-            // Build the prompt for Claude
-            let prompt;
-            if (supervisorTemplate) {
-                // Use supervisor template with placeholders replaced
-                prompt = supervisorTemplate
-                    .replace(/\{\{BEAD_ID\}\}/g, taskId)
-                    .replace(/---[\s\S]*?---/, '') // Remove YAML frontmatter
-                    + `\n\n## Current Task\n\nBEAD_ID: ${taskId}
-Title: ${taskDetails.title || 'No title'}
-Description: ${taskDetails.description || 'No description'}
-Priority: ${taskDetails.priority || 'P3'}
-Type: ${taskDetails.issue_type || 'task'}
-
-${branchName ? `You are working on branch: ${branchName}` : ''}
-
-Start working now. Follow the beads workflow.`;
-            } else {
-                // Fallback to basic prompt
-                prompt = `You are working on Beads task: ${taskId}
-
-Title: ${taskDetails.title || 'No title'}
-Description: ${taskDetails.description || 'No description'}
-Priority: ${taskDetails.priority || 'P3'}
-Type: ${taskDetails.issue_type || 'task'}
-
-${branchName ? `Working on branch: ${branchName}` : ''}
-
-Instructions:
-1. Read the task requirements carefully
-2. Implement the requested changes
-3. Test your changes
-4. When complete: bd update ${taskId} --status inreview
-
-Start working now. Be thorough and complete the task.`;
-            }
-
-            console.log(`[Agent] Spawning ${supervisorType}-supervisor for task ${taskId}...`);
-            console.log(`[Agent] Working directory: ${worktreePath}`);
-
-            // Spawn claude process with FIXED configuration
-            // Critical: inherit stdin and set ANTHROPIC_API_KEY to empty string
-            // Note: --verbose is required when using --print with --output-format stream-json
-            const agentProcess = spawn(CLAUDE_BINARY, [
-                '--print',
-                '--verbose',
-                '--output-format', 'stream-json',
-                '--dangerously-skip-permissions',
-                '--max-turns', '50',
-                '-p', prompt
-            ], {
-                cwd: worktreePath,
-                stdio: ['pipe', 'pipe', 'pipe'],
-                env: { ...process.env }  // Inherit API key from environment
-            });
-
-            const agentData = {
-                process: agentProcess,
-                task: {
-                    ...taskDetails,
-                    title: taskDetails?.title || `Task ${taskId}`
-                },
-                taskId: taskId,
-                supervisorType: supervisorType,
-                worktreePath: worktreePath,
-                branchName: branchName,
-                startTime: Date.now(),
-                outputBuffer: [],
-                status: 'running',
-                retryCount: 0,
-                maxRetries: 3,
-                lastError: null
-            };
-
-            runningAgents.set(taskId, agentData);
-
-            // Handle stdout - parse stream-json events into conversational format
-            let jsonBuffer = '';
-
-            // Helper to format tool calls conversationally
-            function formatToolCall(name, input) {
-                switch (name) {
-                    case 'Read':
-                        return `📖 Reading file: ${input?.file_path || 'unknown'}`;
-                    case 'Write':
-                        return `📝 Writing file: ${input?.file_path || 'unknown'}`;
-                    case 'Edit':
-                        return `✏️ Editing file: ${input?.file_path || 'unknown'}`;
-                    case 'Bash':
-                        const cmd = input?.command || '';
-                        return `💻 Running: ${cmd.length > 80 ? cmd.slice(0, 80) + '...' : cmd}`;
-                    case 'Grep':
-                        return `🔍 Searching for: "${input?.pattern || ''}" in ${input?.path || 'codebase'}`;
-                    case 'Glob':
-                        return `📁 Finding files: ${input?.pattern || ''}`;
-                    case 'Task':
-                        return `🤖 Spawning sub-agent: ${input?.description || 'task'}`;
-                    case 'TodoWrite':
-                        return `📋 Updating task list`;
-                    case 'WebSearch':
-                        return `🌐 Searching web: ${input?.query || ''}`;
-                    case 'WebFetch':
-                        return `🌐 Fetching: ${input?.url || ''}`;
-                    default:
-                        return `🔧 Using ${name}`;
-                }
-            }
-
-            agentProcess.stdout.on('data', (data) => {
-                jsonBuffer += data.toString();
-
-                // Process complete JSON lines
-                const lines = jsonBuffer.split('\n');
-                jsonBuffer = lines.pop(); // Keep incomplete line in buffer
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-
-                    try {
-                        const event = JSON.parse(line);
-
-                        // Parse different event types from stream-json format
-                        if (event.type === 'assistant' && event.message?.content) {
-                            // Process each content block
-                            for (const block of event.message.content) {
-                                if (block.type === 'text' && block.text?.trim()) {
-                                    // Claude's thinking/response text
-                                    const text = block.text.trim();
-                                    agentData.outputBuffer.push({ type: 'assistant', text, time: Date.now() });
-                                    broadcastAgentOutput(taskId, { type: 'assistant', text });
-                                } else if (block.type === 'tool_use') {
-                                    // Tool being called
-                                    const toolText = formatToolCall(block.name, block.input);
-                                    agentData.outputBuffer.push({ type: 'tool', text: toolText, tool: block.name, time: Date.now() });
-                                    broadcastAgentOutput(taskId, { type: 'tool', text: toolText, tool: block.name });
-                                    broadcastLog(`[Agent ${taskId}] ${toolText}`);
-                                }
-                            }
-                        } else if (event.type === 'content_block_delta' && event.delta?.text) {
-                            // Streaming text delta (append to current)
-                            const text = event.delta.text;
-                            if (text.trim()) {
-                                agentData.outputBuffer.push({ type: 'assistant', text, time: Date.now() });
-                                broadcastAgentOutput(taskId, { type: 'assistant', text });
-                            }
-                        } else if (event.type === 'result') {
-                            // Final result
-                            const text = event.subtype === 'success'
-                                ? '✅ Task completed successfully!'
-                                : `⚠️ Task ended: ${event.subtype}`;
-                            agentData.outputBuffer.push({ type: 'result', text, time: Date.now() });
-                            broadcastAgentOutput(taskId, { type: 'result', text });
-                        } else if (event.type === 'system') {
-                            // Skip noisy system messages (init, hooks, internal stuff)
-                            const skipSubtypes = ['init', 'hook_response', 'config'];
-                            if (skipSubtypes.includes(event.subtype)) continue;
-                            // Only show meaningful system messages
-                            if (event.message && typeof event.message === 'string') {
-                                agentData.outputBuffer.push({ type: 'system', text: `ℹ️ ${event.message}`, time: Date.now() });
-                                broadcastAgentOutput(taskId, { type: 'system', text: `ℹ️ ${event.message}` });
-                            }
-                        }
-                        // Skip other event types (like raw init data)
-                    } catch (e) {
-                        // Not JSON - only show if it looks meaningful
-                        const trimmed = line.trim();
-                        if (trimmed && !trimmed.startsWith('{') && trimmed.length < 500) {
-                            agentData.outputBuffer.push({ type: 'stdout', text: trimmed, time: Date.now() });
-                            broadcastAgentOutput(taskId, { type: 'stdout', text: trimmed });
-                        }
-                    }
-                }
-            });
-
-            // Handle stderr
-            agentProcess.stderr.on('data', (data) => {
-                const output = data.toString();
-                agentData.outputBuffer.push({ type: 'stderr', text: output, time: Date.now() });
-                broadcastAgentOutput(taskId, { type: 'stderr', text: output });
-            });
-
-            // Handle exit — delegates to handleAgentClose for retry logic (TASK-322)
-            agentProcess.on('close', (code) => {
-                handleAgentClose(taskId, agentData, code);
-            });
-
-            // Handle error
-            agentProcess.on('error', (err) => {
-                console.error(`[Agent] Error spawning agent for ${taskId}:`, err.message);
-                agentData.status = 'error';
-                agentData.error = err.message;
-                broadcastAgentOutput(taskId, { type: 'error', message: err.message });
-            });
-
-            res.json({
-                success: true,
-                claimed_by: 'agent',
-                agent_status: 'started',
-                message: `Agent spawned and working on task ${taskId}`
-            });
-        } else {
-            res.json({ success: true, claimed_by: agent || 'manual' });
-        }
+        const entry = getEngineForPlan(resolvePlanForRequest(req), projectForRequest(req));
+        if (!entry?.engine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
+        if (!setPlanStatus(id, 'in_progress', req)) return res.status(409).json({ error: 'The task was not changed: someone else holds it, or the plan words it in a way that cannot be changed safely' });
+        res.json({ success: true, id, status: 'in_progress', claimed_by: String(req.body?.agent || 'manual') });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -3196,6 +2915,8 @@ app.get('/api/beads/agents', (req, res) => {
 // POST /api/beads/merge/:id - Merge agent's branch to main
 app.post('/api/beads/merge/:id', (req, res) => {
     const taskId = req.params.id;
+    // The id becomes a branch and a folder name.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(taskId) || taskId.includes('..')) return res.status(400).json({ error: 'not a task id' });
     const projectRoot = path.join(__dirname, '..');
     const branchName = `bd-${taskId}`;
 
@@ -3216,7 +2937,7 @@ app.post('/api/beads/merge/:id', (req, res) => {
         }
 
         // Merge the branch
-        execSync(`git merge ${branchName} --no-ff -m "Merge ${branchName}: Task completed"`, {
+        execFileSync('git', ['merge', branchName, '--no-ff', '-m', `Merge ${branchName}: Task completed`], {
             cwd: projectRoot,
             encoding: 'utf8'
         });
@@ -3226,7 +2947,7 @@ app.post('/api/beads/merge/:id', (req, res) => {
 
         // Delete the branch
         try {
-            execSync(`git branch -d ${branchName}`, {
+            execFileSync('git', ['branch', '-d', branchName], {
                 cwd: projectRoot,
                 encoding: 'utf8'
             });
