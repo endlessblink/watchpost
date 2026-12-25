@@ -69,6 +69,30 @@ describe('github watch', () => {
         expect(new Inbox(store).list({ status: 'seen' }).map(r => r.sha).sort()).toEqual([sha('b'), sha('d'), sha('e')]);
     });
 
+    it('comes back for the branches it did not reach when GitHub cut it off', async () => {
+        const world = {
+            repos: [],
+            branches: { 'endlessblink/w': [{ name: 'main', commit: { sha: sha('a') } }, { name: 'feat', commit: { sha: sha('b') } }] },
+            commits: { 'endlessblink/w#main': [commit(sha('a'), 'One')], 'endlessblink/w#feat': [commit(sha('b'), 'Two')] },
+        };
+        const state = {}, config = { repos: [{ repo: 'endlessblink/w' }] };
+        const github = fakeGitHub(world);
+        const cutOff = async (url, o) => (url.includes('sha=feat')
+            ? { status: 403, ok: false, headers: new Map([['x-ratelimit-remaining', '0']]), json: async () => ({}) } : github(url, o));
+        const first = await watchOnce({ store, config, state, fetchImpl: cutOff });
+        expect(first.errors[0]).toMatch(/allowance used up/);
+        expect(first.seen).toBe(1);
+
+        const next = await watchOnce({ store, config, state, fetchImpl: github });
+        expect(next.seen).toBe(1);
+        expect(new Inbox(store).list({ status: 'seen' }).map(r => r.sha).sort()).toEqual([sha('a'), sha('b')]);
+
+        // Everything was reached now, so the next look is the cheap "unchanged" one again.
+        const quiet = fakeGitHub(world);
+        await watchOnce({ store, config, state, fetchImpl: quiet });
+        expect(quiet.seen).toHaveLength(1);
+    });
+
     it('looks only at the last week the first time it meets a branch', async () => {
         const world = { repos: [], branches: { 'endlessblink/w': [{ name: 'main', commit: { sha: sha('a') } }] }, commits: {} };
         const fetchImpl = fakeGitHub(world);
