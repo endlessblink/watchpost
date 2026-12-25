@@ -369,7 +369,11 @@ function syncDiscoveredProjects(scanPaths, projectsJsonPath, options = {}) {
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
-      fs.writeFileSync(projectsJsonPath, JSON.stringify(projectsData, null, 2) + '\n', 'utf8');
+      // Moved into place whole: a crash in the middle of a write must not leave half a registry.
+      const target = fs.existsSync(projectsJsonPath) ? fs.realpathSync(projectsJsonPath) : projectsJsonPath;
+      const tmp = `${target}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(projectsData, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, target);
     } catch (err) {
       throw new Error(`Failed to write ${projectsJsonPath}: ${err.message}`);
     }

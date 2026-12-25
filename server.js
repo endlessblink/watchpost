@@ -590,7 +590,17 @@ app.use(['/api/tasks', '/api/task', '/api/beads'], (req, res, next) => {
 
 // Helper: Write projects.json
 const writeProjects = (data) => {
-    fs.writeFileSync(projectsJsonPath, JSON.stringify(data, null, 2) + '\n');
+    // readProjects shows an unreadable registry as empty; saving over it would delete every project (25.12.2026).
+    if (fs.existsSync(projectsJsonPath)) {
+        try { JSON.parse(fs.readFileSync(projectsJsonPath, 'utf8')); } catch (e) {
+            throw Object.assign(new Error(`projects.json cannot be read, so nothing was saved: ${e.message}`), { status: 500 });
+        }
+    }
+    // Written beside it and moved into place, so a crash in the middle never leaves half a file.
+    const target = fs.existsSync(projectsJsonPath) ? fs.realpathSync(projectsJsonPath) : projectsJsonPath;
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+    fs.renameSync(tmp, target);
 };
 
 require('./modules/project-archive-api').mountProjectArchiveRoutes(app, readProjects, writeProjects);
@@ -736,7 +746,7 @@ app.post('/api/projects/reorder', (req, res) => {
     // Reorder: projects in the given order first, then any remaining at the end
     const orderMap = new Map(order.map((name, i) => [name, i]));
     const reordered = [
-        ...order
+        ...[...new Set(order)]
             .map(name => data.projects.find(p => p.name === name))
             .filter(Boolean),
         ...data.projects.filter(p => !orderMap.has(p.name))
@@ -4024,6 +4034,9 @@ app.post('/api/tasks/sync', requireTaskEngine, (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+
+// A refused save of the registry answers in JSON, as the pages expect.
+app.use('/api/projects', (err, _req, res, next) => (res.headersSent ? next(err) : res.status(err.status || 500).json({ error: err.message })));
 
 // Tailscale Serve reaches us on a unix socket when WATCHPOST_SERVE_SOCKET is set; only there is its login header trusted.
 require('./modules/serve-listener').listenServe(app);
