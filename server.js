@@ -1822,7 +1822,8 @@ app.get('/api/docs/content', (req, res) => {
         }
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    // The same project the list (/api/docs) came from, not the one that happens to be active.
+    const masterPlanPath = selected?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const docsDir = path.join(projectRoot, 'docs');
     const fullPath = path.join(docsDir, relPath);
@@ -1855,7 +1856,7 @@ app.get('/api/skills/content', (req, res) => {
         return res.status(400).json({ error: 'Invalid skill name' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const skillPath = path.join(projectRoot, '.claude/skills', skillName, 'SKILL.md');
 
@@ -1884,7 +1885,7 @@ app.get('/api/skills/analytics', (req, res) => {
         return res.status(400).json({ error: 'Invalid skill name' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const homeDir = process.env.HOME || '/home/endlessblink';
 
@@ -2061,7 +2062,7 @@ app.get('/api/docs/analytics', (req, res) => {
         return res.status(400).json({ error: 'Invalid path' });
     }
 
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+    const masterPlanPath = projectForRequest(req)?.masterPlan || process.env.MASTER_PLAN_PATH || '';
     const projectRoot = masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..');
     const homeDir = process.env.HOME || '/home/endlessblink';
 
