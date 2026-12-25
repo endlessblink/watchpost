@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { readForUpdate } = require('../../lib/read-for-update');
 
 const CODE_TTL_MS = 10 * 60000;
 const LOCK_AFTER = 5;
@@ -19,6 +20,8 @@ class Devices {
         try { const d = JSON.parse(fs.readFileSync(this.file, 'utf8')); return { devices: d.devices || [], codes: d.codes || [], fails: d.fails || [] }; }
         catch { return { devices: [], codes: [], fails: [] }; }
     }
+    // To change the list: a file that cannot be read stops the change instead of dropping every paired phone.
+    readToChange() { readForUpdate(this.file); return this.read(); }
     write(d) {
         fs.mkdirSync(path.dirname(this.file), { recursive: true });
         const tmp = this.file + '.tmp';
@@ -26,7 +29,7 @@ class Devices {
         fs.renameSync(tmp, this.file);
     }
     newCode() {
-        const d = this.read();
+        const d = this.readToChange();
         const code = String(crypto.randomInt(0, 100000000)).padStart(8, '0');
         d.codes = d.codes.filter(c => c.expiresAt > this.now());
         d.codes.push({ hash: hash(code), expiresAt: this.now() + CODE_TTL_MS });
@@ -34,7 +37,7 @@ class Devices {
         return { code, expiresAt: new Date(this.now() + CODE_TTL_MS).toISOString() };
     }
     pair(code, name) {
-        const d = this.read();
+        const d = this.readToChange();
         const now = this.now();
         d.fails = d.fails.filter(t => now - t < LOCK_MS);
         if (d.fails.length >= LOCK_AFTER) { this.write(d); return { error: 'locked', status: 429 }; }
@@ -61,7 +64,7 @@ class Devices {
     }
     list() { return this.read().devices.map(Devices.public); }
     revoke(id) {
-        const d = this.read();
+        const d = this.readToChange();
         const before = d.devices.length;
         d.devices = d.devices.filter(x => x.id !== id);
         this.write(d);

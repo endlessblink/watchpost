@@ -86,6 +86,10 @@ async function watchOnce({ store, config, state, token = '', fetchImpl, now = Da
                 if (b.status === 304) continue;     // nothing pushed anywhere in this repo
                 branches = b.data || [];
             } catch (e) { if (e.rateLimited) throw e; if (e.status !== 409) sum.errors.push(`${repo}: ${e.message}`); continue; } // 409 = empty repo
+            // The saved etag means "all branches of this version were looked at". Until that is true it is withheld, or a run
+            // that stops halfway would get "unchanged" (304) next time and never see the commits it did not reach.
+            const etagKey = `branches:${repo}`, etag = state.etags[etagKey];
+            delete state.etags[etagKey];
             for (const br of branches) {
                 const key = `${repo}#${br.name}`, head = br.commit?.sha;
                 sum.branches++;
@@ -101,6 +105,7 @@ async function watchOnce({ store, config, state, token = '', fetchImpl, now = Da
                 }
                 state.heads[key] = head;
             }
+            if (etag) state.etags[etagKey] = etag;
         }
     } catch (e) {
         if (!e.rateLimited) throw e;

@@ -36,8 +36,8 @@ function findByKey(root, key) {
     return readOnly(root, db => {
         const row = db.prepare(
             "select t.id, t.title, t.status from plan_events e join tasks t on t.id = e.task_id " +
-            "where e.action = 'add' and (e.reason = ? or e.reason like ?) order by e.id limit 1"
-        ).get(KEY_PREFIX + key, KEY_PREFIX + key + ' %');
+            "where e.action = 'add' and (e.reason = ? or substr(e.reason, 1, length(?)) = ?) order by e.id limit 1"
+        ).get(KEY_PREFIX + key, KEY_PREFIX + key + ' ', KEY_PREFIX + key + ' '); // not LIKE: "_" in a key would match any letter
         return row ? { id: row.id, title: row.title, status: TO_BOARD[row.status] || row.status } : null;
     });
 }

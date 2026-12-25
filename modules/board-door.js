@@ -18,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
+const { readForUpdate } = require('../lib/read-for-update');
 
 const STATUSES = ['todo', 'in-progress', 'review', 'paused', 'blocked', 'done', 'cancelled'];
 const OPEN = ['todo', 'in-progress', 'review', 'paused', 'blocked'];
@@ -54,6 +55,7 @@ function addKey(home, { project, role = 'project', name } = {}) {
     const proj = role === 'project' ? normProject(project) : null;
     name = name || (role === 'sync' ? 'pc-sync' : proj);
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(name)) throw new Error('key name: letters, digits, . _ - (up to 48)');
+    readForUpdate(keysFile(home)); // unreadable: stop, or every other key would be lost
     const old = readKeys(home).find(k => k.name === name);
     if (old && (old.role !== role || old.project !== proj)) throw new Error(`a key named "${name}" already exists for ${old.project || 'the PC sync'}; pick another name or revoke it first`);
     const key = `wpb_${crypto.randomBytes(32).toString('base64url')}`;
@@ -63,6 +65,7 @@ function addKey(home, { project, role = 'project', name } = {}) {
     return key;
 }
 function removeKey(home, name) {
+    readForUpdate(keysFile(home));
     const keys = readKeys(home);
     const left = keys.filter(k => k.name !== name);
     writeKeys(home, left);

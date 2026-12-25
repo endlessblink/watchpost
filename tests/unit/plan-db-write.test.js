@@ -84,3 +84,23 @@ describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () 
         expect(w.agentName('Dot')).toBe('Dot');
     });
 });
+
+// "_" and "%" in a key were read as "any letter": a task keyed fix_login was answered with fix-login's task and never
+// added, and the caller was told it already existed (found 25.12.2026).
+describe('plan-db-write: a key is matched exactly', () => {
+    it('adds fix_login beside fix-login, and finds each by its own key', () => {
+        const env = { ...process.env, PLAN_DB_PATH: path.join(__dirname, '../../bin/plan-db') };
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pdbw-key-'));
+        try {
+            fs.writeFileSync(path.join(root, 'MASTER_PLAN.md'), '# MASTER PLAN\n');
+            execFileSync('python3', [env.PLAN_DB_PATH, '--cwd', root, 'init'], { encoding: 'utf8' });
+            const dash = w.add(root, { title: 'With a dash', key: 'fix-login', why: 'a reason' }, env);
+            const under = w.add(root, { title: 'With an underscore', key: 'fix_login', why: 'a reason' }, env);
+            expect(under).toMatchObject({ existed: false, title: 'With an underscore' });
+            expect(w.findByKey(root, 'fix-login').id).toBe(dash.id);
+            expect(w.findByKey(root, 'fix_login').id).toBe(under.id);
+            expect(w.findByKey(root, 'fix%')).toBeNull();
+            expect(w.add(root, { title: 'Again', key: 'fix_login' }, env)).toMatchObject({ existed: true, id: under.id });
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+});
