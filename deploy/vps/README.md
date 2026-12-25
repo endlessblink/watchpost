@@ -8,7 +8,7 @@ mirror (port 6010) on **127.0.0.1:6011** as user `endlessblink`; nothing listens
 | Code (one folder per release) | `/opt/watchpost/releases/<sha>`, live = `/opt/watchpost/current` |
 | Factory state: queue, runs, agent keys | `/var/lib/watchpost/factory` (never touched by a release or rollback) |
 | Settings (notify command, ...) | `/etc/watchpost/hub.env` |
-| Backups, 14 days | `/var/backups/watchpost/<date>` (daily 03:30 and before every release): factory state, the cloud agents' board (`board/`), their keys |
+| Backups, 14 days | `/var/backups/watchpost/<date>-<time>` (daily 03:30 and before every release, each in a folder of its own): factory state, the cloud agents' board (`board/`), their keys, the GitHub watcher's files, and in `version` the release that ran then. Every copy is opened before it counts; a release without a good one stops. The newest backup and the newest one of the version before are kept however old they are |
 | Health check | `watchpost-hub-check.timer`, every 2 min, restarts the hub if the inbox stops answering |
 
     sudo bash deploy/vps/deploy.sh BRANCH                         # put a version live; goes back by itself if unhealthy
