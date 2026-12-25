@@ -1028,19 +1028,17 @@ app.post('/api/task/:id/status', (req, res) => {
     }
     console.log(`[API] Updating task ${id} status to ${status}`);
 
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) return res.status(500).json({ error: 'Failed to read file' });
-        let result;
-        try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
-        if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
-        // Never say it worked when the board would still show the old status (nothing is written then).
-        if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
-        if (!result.changed) return res.json({ success: true, message: 'Status already set' });
-        fs.writeFile(masterPlanPath, result.text, 'utf8', (err) => {
-            if (err) return res.status(500).json({ error: 'Failed to write file' });
-            res.json({ success: true, message: 'Status updated' });
-        });
-    });
+    // Read and write in one step: with a pause between them, another change to the same plan was lost (25.12.2026).
+    let data;
+    try { data = fs.readFileSync(masterPlanPath, 'utf8'); } catch { return res.status(500).json({ error: 'Failed to read file' }); }
+    let result;
+    try { result = writePlanStatus(data, id, status); } catch (e) { return res.status(400).json({ error: e.message }); }
+    if (!result.found) return res.status(404).json({ error: 'Task not found in the plan' });
+    // Never say it worked when the board would still show the old status (nothing is written then).
+    if (!result.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
+    if (!result.changed) return res.json({ success: true, message: 'Status already set' });
+    try { fs.writeFileSync(masterPlanPath, result.text, 'utf8'); } catch { return res.status(500).json({ error: 'Failed to write file' }); }
+    res.json({ success: true, message: 'Status updated' });
 });
 
 // API Endpoint to update task complexity
@@ -1319,18 +1317,19 @@ app.post('/api/task/add', (req, res) => {
 
     console.log(`[API] Adding new ${taskType}: ${title}`);
 
-    fs.readFile(masterPlanPath, 'utf8', (err, data) => {
-        if (err) {
-            console.error(`[API] Error reading MASTER_PLAN.md: ${err.message}`);
-            return res.status(500).json({ error: 'Failed to read MASTER_PLAN.md' });
-        }
+    // Read, pick the id and write in one step: twelve agents adding at once got the same ids and lost ten tasks (25.12.2026).
+    let data;
+    try { data = fs.readFileSync(masterPlanPath, 'utf8'); } catch (err) {
+        console.error(`[API] Error reading MASTER_PLAN.md: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to read MASTER_PLAN.md' });
+    }
 
-        // Get next ID
-        const nextId = getNextId(data, taskType);
-        console.log(`[API] Generated ID: ${nextId}`);
+    // Get next ID
+    const nextId = getNextId(data, taskType);
+    console.log(`[API] Generated ID: ${nextId}`);
 
-        // Build task block
-        const taskBlock = `
+    // Build task block
+    const taskBlock = `
 ### ${nextId}: ${title}
 
 **Priority**: ${priority}
@@ -1338,58 +1337,55 @@ app.post('/api/task/add', (req, res) => {
 ${lane ? `**Lane**: ${String(lane).replace(/[\r\n]+/g, ' ').trim()}\n` : ''}${description ? `\n${description}\n` : ''}
 `;
 
-        // Find where to insert (look for "## Active Tasks" or "## Backlog" section)
-        let insertPoint = -1;
-        const lines = data.split('\n');
+    // Find where to insert (look for "## Active Tasks" or "## Backlog" section)
+    let insertPoint = -1;
+    const lines = data.split('\n');
 
-        // Try to find appropriate section
-        const sectionMarkers = ['## Active Tasks', '## Backlog', '## Tasks', '## Roadmap'];
-        for (const marker of sectionMarkers) {
-            const idx = lines.findIndex(line => line.trim().startsWith(marker));
-            if (idx !== -1) {
-                // Find the next ### or ## after this section header
-                for (let i = idx + 1; i < lines.length; i++) {
-                    if (lines[i].startsWith('### ') || (lines[i].startsWith('## ') && i > idx)) {
-                        insertPoint = i;
-                        break;
-                    }
+    // Try to find appropriate section
+    const sectionMarkers = ['## Active Tasks', '## Backlog', '## Tasks', '## Roadmap'];
+    for (const marker of sectionMarkers) {
+        const idx = lines.findIndex(line => line.trim().startsWith(marker));
+        if (idx !== -1) {
+            // Find the next ### or ## after this section header
+            for (let i = idx + 1; i < lines.length; i++) {
+                if (lines[i].startsWith('### ') || (lines[i].startsWith('## ') && i > idx)) {
+                    insertPoint = i;
+                    break;
                 }
-                if (insertPoint === -1) {
-                    // Section exists but no tasks yet, insert after header
-                    insertPoint = idx + 1;
-                }
-                break;
             }
-        }
-
-        let newContent;
-        if (insertPoint !== -1) {
-            // Insert at found position
-            lines.splice(insertPoint, 0, taskBlock);
-            newContent = lines.join('\n');
-        } else {
-            // Append to end of file
-            newContent = data + '\n' + taskBlock;
-        }
-
-        fs.writeFile(masterPlanPath, newContent, 'utf8', (err) => {
-            if (err) {
-                console.error(`[API] Error writing MASTER_PLAN.md: ${err.message}`);
-                return res.status(500).json({ error: 'Failed to write MASTER_PLAN.md' });
+            if (insertPoint === -1) {
+                // Section exists but no tasks yet, insert after header
+                insertPoint = idx + 1;
             }
+            break;
+        }
+    }
 
-            console.log(`[API] Successfully added ${nextId}`);
-            res.json({
-                success: true,
-                task: {
-                    id: nextId,
-                    title,
-                    type: taskType,
-                    priority,
-                    status: 'Backlog'
-                }
-            });
-        });
+    let newContent;
+    if (insertPoint !== -1) {
+        // Insert at found position
+        lines.splice(insertPoint, 0, taskBlock);
+        newContent = lines.join('\n');
+    } else {
+        // Append to end of file
+        newContent = data + '\n' + taskBlock;
+    }
+
+    try { fs.writeFileSync(masterPlanPath, newContent, 'utf8'); } catch (err) {
+        console.error(`[API] Error writing MASTER_PLAN.md: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to write MASTER_PLAN.md' });
+    }
+
+    console.log(`[API] Successfully added ${nextId}`);
+    res.json({
+        success: true,
+        task: {
+            id: nextId,
+            title,
+            type: taskType,
+            priority,
+            status: 'Backlog'
+        }
     });
 });
 
