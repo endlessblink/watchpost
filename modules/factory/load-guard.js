@@ -63,6 +63,9 @@ function main(argv = process.argv.slice(2)) {
     ours.add(child.pid);
     let peak = os.loadavg()[0], paused = false, yielded = false, pausedSeconds = 0;
     const signal = s => { try { process.kill(-child.pid, s); } catch { /* gone */ } };
+    // Stops the group for good. Stopped first, then told to end, then woken: the end already waits for every process in it, so none
+    // takes one more step (15.12.2026: "sleep" ended first, and its shell went on to the next command).
+    const end = s => { signal('SIGSTOP'); signal(s); signal('SIGCONT'); };
     const save = () => { if (o.peak) try { fs.writeFileSync(o.peak, String(Math.round(peak * 10) / 10)); } catch { /* best effort */ } };
     const timer = setInterval(() => {
         const load = os.loadavg()[0];
@@ -75,16 +78,15 @@ function main(argv = process.argv.slice(2)) {
             yielded = true;
             clearInterval(timer);
             console.error(`load-guard: giving way (${why})`);
-            signal('SIGCONT'); signal('SIGTERM');
+            end('SIGTERM');
             setTimeout(() => signal('SIGKILL'), 10000).unref();
             return;
         }
         if (!paused && load > o.limit) { paused = true; signal('SIGSTOP'); console.error(`load-guard: paused (load ${load.toFixed(1)} > ${o.limit})`); }
         else if (paused && load < 0.7 * o.limit) { paused = false; signal('SIGCONT'); console.error(`load-guard: resumed (load ${load.toFixed(1)})`); }
     }, o.every * 1000);
-    const stop = s => { signal('SIGCONT'); signal(s); };
-    process.on('SIGTERM', () => stop('SIGTERM'));
-    process.on('SIGINT', () => stop('SIGINT'));
+    process.on('SIGTERM', () => end('SIGTERM'));
+    process.on('SIGINT', () => end('SIGINT'));
     child.on('exit', (code, sig) => {
         clearInterval(timer);
         save();
