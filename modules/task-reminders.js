@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
+const { readForUpdate } = require('../lib/read-for-update');
 
 const defaultFile = (env = process.env) => env.TERMFLEET_TASK_REMINDERS_FILE
     || path.join(os.homedir(), '.local', 'share', 'termfleet', 'task-reminders.json');
@@ -19,7 +20,9 @@ const normalizeTaskId = (id) => String(id).trim().toUpperCase().replace(/\./g, '
 const normalizeProject = (p) => String(p).trim().toLowerCase().split('/').filter(Boolean).pop() || '';
 const reminderKey = (project, taskId) => `${normalizeProject(project)}#${normalizeTaskId(taskId)}`;
 
-function readReminders(file) {
+// forUpdate: stop on a file that cannot be read, instead of reading it as empty and saving over it.
+function readReminders(file, { forUpdate = false } = {}) {
+    if (forUpdate) readForUpdate(file);
     let text = '';
     try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (!text.trim()) return { version: 1, reminders: [] };
@@ -42,7 +45,7 @@ function setReminder({ project, taskId, title = '', remindAt, setBy = 'desktop' 
     const when = new Date(remindAt);
     if (!Number.isFinite(when.getTime())) throw Object.assign(new Error('Invalid reminder time'), { status: 400 });
     if (!normalizeProject(project || '') || !String(taskId || '').trim()) throw Object.assign(new Error('Project and task id are required'), { status: 400 });
-    const data = readReminders(file);
+    const data = readReminders(file, { forUpdate: true });
     const key = reminderKey(project, taskId);
     const entry = { key, project: normalizeProject(project), taskId: normalizeTaskId(taskId), title: String(title).trim().slice(0, 200),
         remindAt: when.toISOString(), setAt: now.toISOString(), setBy, notifiedAt: null };
@@ -52,7 +55,7 @@ function setReminder({ project, taskId, title = '', remindAt, setBy = 'desktop' 
 }
 
 function clearReminder({ project, taskId }, { file }) {
-    const data = readReminders(file);
+    const data = readReminders(file, { forUpdate: true });
     const key = reminderKey(project, taskId);
     const before = data.reminders.length;
     data.reminders = data.reminders.filter((r) => r.key !== key);
