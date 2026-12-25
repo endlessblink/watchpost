@@ -91,7 +91,8 @@ describe('hub backup', () => {
     it.each([
         ['a damaged database', () => {
             const f = path.join(factory, 'factory.sqlite'), db = new Database(f);
-            db.exec('create table big(x)'); const add = db.prepare('insert into big values (?)'); for (let i = 0; i < 200; i++) add.run('x'.repeat(1000)); db.close();
+            db.exec('create table big(x)'); const add = db.prepare('insert into big values (?)');
+            db.transaction(() => { for (let i = 0; i < 200; i++) add.run('x'.repeat(1000)); })(); db.close();   // one save, not 200: on a busy disk they took the test's whole 30 s (25.12)
             const h = fs.openSync(f, 'r+'); fs.writeSync(h, Buffer.alloc(4096, 0xff), 0, 4096, 4096 * 6); fs.closeSync(h);
         }, /no good copy of factory\.sqlite/],
         ['no factory database', () => fs.rmSync(path.join(factory, 'factory.sqlite')), /no good copy of factory\.sqlite/],

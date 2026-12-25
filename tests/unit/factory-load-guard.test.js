@@ -35,6 +35,20 @@ describe('load guard', () => {
         expect(fs.existsSync(out)).toBe(false);
     });
 
+    // 15.12.2026 04:11, main 9a81e604c (and pull requests 8 and 27): the check above had been stopped after 1.5 s, and the step after
+    // its "sleep 5" was written all the same. The guard woke the whole group first and stopped it a moment later, one process after
+    // the other. The moment is made long here, so that it happens every time.
+    it('a check it stops never takes one more step', () => {
+        const out = path.join(root, 'out'), slow = path.join(root, 'slow.js');
+        fs.writeFileSync(slow, `const kill = process.kill.bind(process);
+process.kill = (...a) => { const r = kill(...a); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return r; };`);
+        const r = run(['--limit', '0', '--every', '0.2', '--max-pause', '0.1', '--', 'bash', '-c',
+            `trap 'echo one more step > ${out}' CONT; for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; done`],
+        { env: { ...process.env, NODE_OPTIONS: `--require ${slow}` } });
+        expect(r.status).toBe(guard.BUSY);
+        expect(fs.existsSync(out)).toBe(false);
+    });
+
     it('gives way at once to someone else holding a release lock', async () => {
         const lock = path.join(root, 'release.lock');
         fs.writeFileSync(lock, '');
