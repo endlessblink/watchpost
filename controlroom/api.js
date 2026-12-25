@@ -1798,13 +1798,19 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 15. GET /api/settings ──────────────────────────────────────────────
 
+    // Reads need no key, so the image service's secret never leaves in an answer: only whether one is saved.
+    function withoutSecret(settings) {
+        const { apiKey, ...coverApi } = settings.coverApi || {};
+        return { ...settings, coverApi: apiKey ? { ...coverApi, apiKeySet: true } : { ...coverApi, apiKey: null } };
+    }
+
     app.get('/api/settings', (req, res) => {
         const defaults = {
             coverApi: { provider: null, apiKey: null, endpoint: null }
         };
         const settings = readJSON(SETTINGS_FILE, defaults);
         // Merge so defaults are always present
-        res.json(Object.assign({}, defaults, settings));
+        res.json(withoutSecret(Object.assign({}, defaults, settings)));
     });
 
     // ── 16. PUT /api/settings ──────────────────────────────────────────────
@@ -1814,8 +1820,16 @@ Start by reviewing the recent changes and pick up the next task.`;
             return res.status(400).json({ error: 'JSON body required' });
         }
         fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-        writeJSON(SETTINGS_FILE, req.body);
-        res.json(req.body);
+        // Settings read above and sent back carry no key: that means "keep the saved one". apiKey: null removes it.
+        const settings = { ...req.body };
+        if (settings.coverApi && typeof settings.coverApi === 'object') {
+            const { apiKeySet, ...coverApi } = settings.coverApi;
+            const saved = readJSON(SETTINGS_FILE, {}).coverApi?.apiKey;
+            if (apiKeySet && coverApi.apiKey === undefined && saved) coverApi.apiKey = saved;
+            settings.coverApi = coverApi;
+        }
+        writeJSON(SETTINGS_FILE, settings);
+        res.json(withoutSecret(settings));
     });
 
     // ── Changelog helpers ──────────────────────────────────────────────────
