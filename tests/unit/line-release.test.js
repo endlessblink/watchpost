@@ -209,3 +209,53 @@ describe('hub release through the line', () => {
         expect(release(first).code).toBe(2);
     });
 });
+
+// deploy/vps/deploy.sh run by hand on the server, as deploy/vps/README.md describes it: it may only add to what is live.
+describe('hub release by hand', () => {
+    const byHand = (...args) => {
+        const r = spawnSync('bash', [path.join(ROOT, 'deploy/vps/deploy.sh'), ...args], { cwd: T, env, encoding: 'utf8' });
+        return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const refused = (r, why) => {
+        expect(r.out).toContain(why); expect(r.out).toContain('Assembly Line');
+        expect(r.code).toBe(1);
+        expect(live()).toBe('one');
+        expect(read('calls')).toBe('');   // no backup, no restart
+        expect(fs.readdirSync(path.join(T, 'srv/releases'))).toEqual([first.slice(0, 12)]);
+    };
+
+    it('goes out when everything live is in it', () => {
+        commit('two');
+        const r = byHand('main');
+        expect(r.code, r.out).toBe(0);
+        expect(live()).toBe('two');
+    });
+
+    it('refuses a version without the live commit', () => {
+        git('checkout', '-q', '--orphan', 'old'); commit('two');
+        refused(byHand('old'), `live ${first.slice(0, 8)} is not part of`);
+    });
+
+    it('refuses when it cannot tell what is live, or the version cannot be fetched', () => {
+        commit('two');
+        refused(byHand('no-such-branch'), 'could not be fetched');
+        fs.rmSync(path.join(T, 'srv/releases', first.slice(0, 12), '.git'), { recursive: true });
+        refused(byHand('main'), 'does not say which commit is live');
+    });
+
+    it('refuses when the live folder or its units were edited by hand, before it installs anything', () => {
+        commit('two');
+        put('units/watchpost-hub.service', 'BY_HAND\n');
+        refused(byHand('main'), 'watchpost-hub.service');
+    });
+
+    it('--rollback and the same version again are never stopped by this', () => {
+        commit('two');
+        expect(byHand('main').code).toBe(0);
+        expect(byHand('main').code).toBe(0);
+        fs.rmSync(path.join(T, 'srv/releases', git('rev-parse', '--short=12', 'HEAD'), '.git'), { recursive: true });
+        const r = byHand('--rollback');
+        expect(r.code, r.out).toBe(0);
+        expect(live()).toBe('one');
+    });
+});
