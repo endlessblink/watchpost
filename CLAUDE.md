@@ -40,9 +40,16 @@ Always pass the current repository path as the `cwd` query parameter to scope co
 | `/api/bots` | GET | Bot catalog — manifests + live runtime + live personas + git + drift. `?refresh=1` bypasses cache |
 | `/api/bots/index.md` | GET | Agent-readable fleet index; also rewrites `~/.claude/knowledge/bot-fleet.md` |
 | `/api/bots/resolve?q=` | GET | Alias lookup — "diet bot" → the bot that serves it, with its live prompt |
+| `/api/bots/registry` | GET | Authoritative registration summary, independent of runtime discovery |
 | `/api/bots/personas` | GET | Live persona map plus personas no manifest claims |
 
 ## Bots catalog
+
+The local [bot registry](.bot-registry/README.md) owns identity claims and
+offline task and deployment gates. The Bots page separates its approved
+registrations from observed runtime; neither a live service nor a repository
+manifest implies approval. The registry projection requires Python 3 + PyYAML
+and returns no raw registry, credential references, or evidence notes.
 
 A bot appears in the Bots tab when its repo has `.watchpost/bot.json` (see the
 `bot-fleet` skill in `skills/bot-fleet/` for the schema). Repos outside the scanned

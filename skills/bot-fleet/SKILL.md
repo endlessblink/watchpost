@@ -14,7 +14,7 @@ different release from the source checkout.
 ## How to answer a question about a bot
 
 1. **Resolve the registry reference first** — read
-   `/media/endlessblink/data/my-projects/ai-development/bots+automation/bots-directory/bot-registry.yaml`.
+   `/media/endlessblink/data/my-projects/ai-development/devops/watchpost/.bot-registry/bot-registry.yaml`.
    Select one `workflow_references.id`, read its identity entry and matching
    `runtime_surfaces`, and confirm the actual path's source/release/runtime role.
    Keep dormant rebuilds and intentionally retired pollers separate. Unknown
@@ -22,7 +22,7 @@ different release from the source checkout.
 
 2. **Run the explicit non-mutating workflow check before edits:**
    ```bash
-   python3 /media/endlessblink/data/my-projects/ai-development/bots+automation/bots-directory/tools/check_bot_workflow.py \
+   python3 /media/endlessblink/data/my-projects/ai-development/devops/watchpost/.bot-registry/tools/check_bot_workflow.py \
      --bot paper-bot \
      --checkout /media/endlessblink/data/my-projects/ai-development/bots+automation/paper-bot
    ```

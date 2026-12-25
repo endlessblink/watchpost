@@ -38,6 +38,8 @@
     </div>
 
     <div id="banners"></div>
+    <section id="registration" aria-live="polite" aria-label="Authoritative bot registry"></section>
+    <h2 class="catalog-title">Observed fleet <span>Runtime and repo discovery, not approval</span></h2>
     <div id="content"><div class="empty"><svg class="ic"><use href="#i-bot"/></svg>Loading the fleet…</div></div>
 
     <div class="overlay" id="overlay">
@@ -64,7 +66,32 @@
         const icon = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
         const platformIcon = key => icon(['telegram', 'discord', 'whatsapp'].includes(key) ? key : 'bot');
 
+        let registryRequest = 0;
+        async function loadRegistration() {
+            const current = ++registryRequest;
+            const target = document.getElementById('registration');
+            try {
+                const res = await fetch('/api/bots/registry', { cache: 'no-store' });
+                if (!res.ok) throw new Error('Registry unavailable');
+                const { entries } = await res.json();
+                if (current !== registryRequest) return;
+                const renderRows = rows => rows.length ? '<ul>' + rows.map(row => `
+                    <li><strong>${escapeHtml(row.name)}</strong> <code>${escapeHtml(row.username)}</code>
+                    <span>${escapeHtml(row.status)} · gate: ${escapeHtml(row.gate)}</span></li>`).join('') + '</ul>'
+                    : '<p>No entries in this group.</p>';
+                const approved = entries.filter(row => row.approved);
+                const remaining = entries.filter(row => !row.approved);
+                const wasOpen = target.querySelector('details')?.open;
+                target.innerHTML = `<h2>Approved registrations <span>${approved.length}</span></h2>${renderRows(approved)}
+                    <details ${wasOpen ? 'open' : ''}><summary>Other registry entries (${remaining.length})</summary>
+                    ${renderRows(remaining)}</details>`;
+            } catch {
+                if (current === registryRequest) target.textContent = 'Registry unavailable; approval status could not be determined.';
+            }
+        }
+
         async function load(force) {
+            void loadRegistration();
             const refreshButton = document.getElementById('refresh');
             document.getElementById('meta').textContent = 'Loading…';
             if (force) refreshButton.classList.add('busy');
