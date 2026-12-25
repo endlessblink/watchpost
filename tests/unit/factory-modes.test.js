@@ -67,3 +67,18 @@ describe('the factory switch per project', () => {
         expect((await req('POST', '/api/factory/inbox/mode', auth, { project: 'watchpost', token })).status).toBe(409);
     });
 });
+
+// On a new store the list answered 500: it read the inbox's table before the inbox had made it (25.12.2026).
+describe('a new store', () => {
+    it('lists no projects, and then the one whose switch was set', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-modes-new-'));
+        const fresh = new Store(dir);
+        try {
+            const { Modes } = require('../../modules/factory/modes.js');
+            const modes = new Modes(fresh);
+            expect(modes.all()).toEqual([]);
+            modes.set('desk', 'off', 'noam');
+            expect(modes.all()).toMatchObject([{ project: 'desk', mode: 'off' }]);
+        } finally { fresh.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+});

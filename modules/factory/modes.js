@@ -19,7 +19,9 @@ class Modes {
     }
     // Known projects: any that has a mode, a request or factory activity.
     all() {
-        const names = this.db.prepare(`SELECT project FROM project_modes UNION SELECT project FROM requests UNION SELECT project FROM events ORDER BY project`).all()
+        // The inbox makes the requests table on its first use; on a new store it is not there yet.
+        const inbox = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='requests'").get();
+        const names = this.db.prepare(`SELECT project FROM project_modes ${inbox ? 'UNION SELECT project FROM requests' : ''} UNION SELECT project FROM events ORDER BY project`).all()
             .map(r => r.project).filter(p => NAME.test(p) && p !== 'factory' && p !== 'selftest');
         return names.map(p => this.get(p));
     }
