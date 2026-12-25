@@ -29,6 +29,7 @@ BASE=${WATCHPOST_PC_DIR:-$HOME/.local/share/watchpost-pc}
 SHARED=$(readlink -f "${WATCHPOST_PC_SHARED:-$HOME/.watchpost}")   # the working folder, which holds data and settings
 DROPIN=${WATCHPOST_PC_DROPIN:-$HOME/.config/systemd/user/watchpost.service.d/zz-release-folder.conf}
 UNITS=${WATCHPOST_PC_UNITS:-$HOME/.config/systemd/user}
+PAPERBOT_ENV=${WATCHPOST_PAPERBOT_ENV:-$HOME/.config/watchpost/paperbot.env}
 STATE=${WATCHPOST_RELEASE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/watchpost-release}
 URL=http://127.0.0.1:${WATCHPOST_PC_PORT:-6010}
 NAP=${WATCHPOST_PC_NAP:-1}
@@ -144,6 +145,14 @@ for f in .env local data projects.json; do [ -e "$SHARED/$f" ] || refuse "$f is 
 # Private, in no repository: it stays in the working folder, and no release goes out without it.
 [ -s "$SHARED/.bot-registry/bot-registry.yaml" ] || refuse "the bot registry is missing in the working folder"
 [ "$(bots_kept)" -gt 0 ] || refuse "the bot registry in the working folder cannot be read"
+# The PaperBot collection timer, where it is installed: this version's service reads its private values from a file. Without them
+# PaperBot's collection view would stop without a word as soon as that service is used.
+if [ -e "$UNITS/watchpost-paperbot-collection.service" ]; then
+  for f in PAPERBOT_HOST BRAINIAC_DIR; do
+    grep -qE "^$f=[^[:space:]]" "$PAPERBOT_ENV" 2>/dev/null ||
+      refuse "$f is missing in $PAPERBOT_ENV, which the PaperBot collection timer needs; how to make it: deploy/line/README.md"
+  done
+fi
 say "live is ${LIVE:0:8} from $FROM; ${SHA:0:8} may go out"
 [ "$MODE" = release ] || exit 0
 

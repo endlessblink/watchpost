@@ -157,6 +157,25 @@ describe('PC release through the line', () => {
         expect(fs.readFileSync(link, 'utf8')).toBe('with a private address');
     }, 60000);
 
+    it('where the PaperBot timer is installed, it refuses without its settings, names the missing one and never prints a value', () => {
+        const two = commit('two'); const settings = '.config/watchpost/paperbot.env';
+        const refused = field => {
+            const r = release(two, '--first');
+            expect(r.code).toBe(1);
+            expect(r.out).toContain(`REFUSED: ${field} is missing in ${path.join(T, settings)}`);
+            expect(r.out).not.toContain('secret-place');
+            untouched();
+        };
+        put('.config/systemd/user/watchpost-paperbot-collection.service', 'x');
+        refused('PAPERBOT_HOST');
+        put(settings, 'PAPERBOT_HOST=secret-place\n');
+        refused('BRAINIAC_DIR');
+        put(settings, 'PAPERBOT_HOST=\nBRAINIAC_DIR=/secret-place\n');
+        refused('PAPERBOT_HOST');
+        put(settings, 'PAPERBOT_HOST=secret-place\nBRAINIAC_DIR=/secret-place\n');
+        goesOut(release(two, '--first'));
+    }, 60000);
+
     it('refuses while the working folder has commits that are not on main', () => {
         later(); put('shared/server.js', '// local\n'); gitIn(shared, 'commit', '-qam', 'local');
         const r = release(commit('two'), '--first');

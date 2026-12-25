@@ -53,8 +53,12 @@ someone starts it.
 2. In the line, a second release for `endlessblink/watchpost`, beside the hub's. Copy `watchpost-pc.sh` to its
    `deploy/release/` and `watchpost-pc-live.sh` to its `deploy/live/` (the release looks for the probe there), then:
 
-       "release": {"name": "release-pc", "cmd": "bash ~/.local/share/merge-guard/app/deploy/release/watchpost-pc.sh --first --only <commit>", "class": "light", "limit_min": 45, "quiet_min": 20}
-       "live": {"cmd": "bash ~/.local/share/merge-guard/app/deploy/live/watchpost-pc-live.sh", "project": "<Watchpost folder>"}
+       "also_release": [{"name": "release-pc",
+         "cmd": "bash ~/.local/share/merge-guard/app/deploy/release/watchpost-pc.sh --first --only <full commit>",
+         "class": "light", "limit_min": 45, "quiet_min": 20, "tries": 1,
+         "live": {"cmd": "bash ~/.local/share/merge-guard/app/deploy/live/watchpost-pc-live.sh", "project": "<Watchpost folder>"}}]
+
+   `also_release` needs a line version that knows it (its change "A repo may have a second release").
 
    It runs on the PC as its owner, with the user's systemd, in a checkout of the commit, with `PC_CI_SHA` set, after
    `never-back.sh` with the live command above (not the hub's). Usually 1 to 2 minutes. 45 covers the slowest failure and
@@ -77,9 +81,28 @@ Undo: `bash deploy/line/watchpost-pc.sh --rollback`. By hand: delete that file, 
 `systemctl --user restart watchpost.service`. Watchpost then runs from the working folder again, as that folder is now.
 
 Timers and services that systemd links straight to a file in the working folder's `health/systemd/` may differ from the
-release: they stay as they are, and a release does not touch them. `watchpost-paperbot-collection.service` is one. The
-version in this repository reads `PAPERBOT_HOST` and `BRAINIAC_DIR` from `~/.config/watchpost/paperbot.env`, so that file has
-to exist before the working folder's copy is replaced by it.
+release: they stay as they are, and a release does not touch them.
+
+### The PaperBot collection timer
+
+`watchpost-paperbot-collection.timer` runs from the working folder, before and after the move. Its service there holds two
+private values; the version in this repository reads them from `~/.config/watchpost/paperbot.env` (`PAPERBOT_HOST`,
+`BRAINIAC_DIR`). The move itself does not need the file, but the timer would stop once the working folder is updated from
+main, so the release refuses until both fields are there. Make it once, from the values in use; nothing is printed:
+
+    S=~/.watchpost/health/systemd/watchpost-paperbot-collection.service; E=~/.config/watchpost/paperbot.env
+    ( umask 077; set -o noclobber; sed -nE -e 's/^ExecStart=.* --host ([^ ]+) .*/PAPERBOT_HOST=\1/p' \
+        -e 's#^ExecStart=.* (/[^ ]+)/scripts/paperbot_health\.py$#BRAINIAC_DIR=\1#p' "$S" > "$E" )
+    cut -d= -f1 "$E"      # must say PAPERBOT_HOST and BRAINIAC_DIR, one line each
+
+After the release, wait for the timer's next run (every 15 minutes), then:
+
+    systemctl --user is-active watchpost-paperbot-collection.timer
+    systemctl --user show watchpost-paperbot-collection.service -p Result -p ExecMainStatus -p ExecMainStartTimestamp
+
+Good: `active`, `Result=success`, and a start later than the release. If not: `bash deploy/line/watchpost-pc.sh --rollback`,
+and `systemctl --user start watchpost-paperbot-collection.timer` if it was stopped. The release changes neither the timer nor
+its service, so nothing else needs undoing; the settings file can stay.
 
 Stays in the working folder: `~/.watchpost`, the command-line tools (`wp-task`, `plan-db`, `wp-agent`), the timers and the
 skills. They change when that folder is updated, not with a release. The build worker is a process of its own and keeps the
