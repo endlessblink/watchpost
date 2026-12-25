@@ -143,7 +143,10 @@ describe('write guard, enforce', () => {
 
     it('wp-task sends the key by itself, and a missing key waits in the queue', async () => {
         const sync = require('../../lib/task-sync');
-        const env = { HOME: s.home, WP_TASK_HOME: path.join(s.home, 'wp-task'), WATCHPOST_URL: `http://127.0.0.1:${s.port}` };
+        // The sender gives an answer 2 s and otherwise tries again later, which is right for real work. This test asks about the key, not
+        // about speed: on a busy machine the answer came after 2 s and the change was still waiting (14.12 and 24.12.2026).
+        const env = { HOME: s.home, WP_TASK_HOME: path.join(s.home, 'wp-task'), WATCHPOST_URL: `http://127.0.0.1:${s.port}`,
+            WP_TASK_REQUEST_TIMEOUT_MS: '20000' };
         expect(writeHeaders(env)).toEqual(s.bearer(s.keys.agent));
         const cfg = sync.config(env), op = { kind: 'add', project: path.dirname(s.plan), key: 'guard-key', title: 'Sent with a key' };
         const was = process.env.WATCHPOST_WRITE_KEY;
