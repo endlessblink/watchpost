@@ -202,6 +202,39 @@ describe('factory inbox over HTTP', () => {
     });
 });
 
+// A request that asked Noam a second time (a release that failed after his yes) was never told to him and could not be
+// answered in TermFleet, and the card of his first yes answered it again: a second release nobody approved (25.12.2026).
+describe('a request that asks Noam again', () => {
+    const { pendingDecisions, answerDecision } = require('../../plugins/mobile/termfleet-api.js');
+    const ask = (inbox, result) => { inbox.claim({ runner: 'vps' }); return inbox.finish('REQ-1', 'vps', { status: 'needs-noam', result, decision: { kind: 'release' } }); };
+
+    it('is told and listed again, and takes a new answer', () => {
+        const inbox = new Inbox(store);
+        inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'ship it' });
+        ask(inbox, 'ready'); inbox.markReported('REQ-1');
+        inbox.answer('REQ-1', { value: 'approve' });
+        ask(inbox, 'release failed');
+        expect(inbox.unreported().map(r => r.id)).toEqual(['REQ-1']);
+        expect(pendingDecisions(store).map(d => d.id)).toEqual(['approval:1']);
+        expect(answerDecision(store, 'approval:1', { value: 'approve' }, 'noam')).toMatchObject({ state: 'answered' });
+        inbox.claim({ runner: 'vps' });
+        inbox.finish('REQ-1', 'vps', { status: 'done', result: 'live' });
+        expect(inbox.unreported().map(r => [r.id, r.status])).toEqual([['REQ-1', 'done']]);
+    });
+    it('one tap on a card releases once', async () => {
+        const inbox = new Inbox(store), runner = new InboxClient({ url: base, key: runnerKey });
+        const cards = { post: async () => {}, get: async id => ({ id, state: 'answered', answer: { value: 'approve', label: 'yes' } }) };
+        const out = path.join(root, 'releases');
+        inbox.submit({ agent: 'phone-chat', project: 'desk', words: 'ship it' });
+        ask(inbox, 'ready');
+        for (let i = 0; i < 4; i++) await runLoop({ client: runner, cards, projects: { desk: root }, onApprove: { desk: `echo x >> ${out}; exit 1` }, once: true, log: () => {} });
+        expect(fs.readFileSync(out, 'utf8')).toBe('x\n');
+        expect(inbox.get('REQ-1').status).toBe('needs-noam');
+        expect(() => inbox.answer('REQ-1', { value: 'approve', card: 'REQ-1' })).toThrow(/already used/);
+        expect(inbox.answer('REQ-1', { value: 'approve', card: 'another-card' }).status).toBe('queued');
+    });
+});
+
 describe('work an agent does itself', () => {
     it('is registered as working with the agent, kept alive by its own key, and taken over by the factory when it goes quiet', async () => {
         let res = await call('POST', '', agentKey, { project: 'desk', words: 'fix the double message', doing: 'self', stall_minutes: 240 });

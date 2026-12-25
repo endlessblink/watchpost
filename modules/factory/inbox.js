@@ -183,12 +183,13 @@ class Inbox {
         if (r.status !== 'needs-noam') throw new InboxError(409, `${rid(r.n)} is ${r.status}, not waiting for Noam`);
         value = String(value || '').trim();
         if (!/^(approve|reject|retry|drop|own|route:[A-Za-z0-9._-]{1,64})$/.test(value)) throw new InboxError(400, 'value: approve, reject, retry, drop, own, or route:NAME');
+        if (card && json(r.decision)?.used_cards?.includes(String(card).slice(0, 128))) throw new InboxError(409, `${rid(r.n)}: this card's answer was already used; this is a new question`);
         const a = { value, label: String(label || value).slice(0, 2000), by, at: this.at(), ...(card ? { card: String(card).slice(0, 128) } : {}) };
         this.db.prepare('UPDATE requests SET answer=?, reported_at=COALESCE(reported_at, ?) WHERE n=?').run(JSON.stringify(a), this.at(), r.n);
         this.db.prepare("UPDATE questions SET status='answered', answer=?, answered_at=? WHERE project=? AND task=? AND kind='request' AND status='open'").run(a.label, this.at(), r.project, rid(r.n));
         this.store.event(r.project, rid(r.n), 'answered', `${by}: ${value}${a.label !== value ? ' — ' + a.label.slice(0, 300) : ''}`);
         if (value === 'reject' || value === 'drop') { this.close(this.row(id), 'cancelled', `Noam: ${a.label}`); return this.get(id); }
-        this.db.prepare("UPDATE requests SET status='queued', runner='', attempts=0, finished_at=NULL, called_back_at=NULL, callback_tries=0, note=? WHERE n=?").run(`Noam answered: ${a.label}`.slice(0, 2000), r.n);
+        this.db.prepare("UPDATE requests SET status='queued', runner='', attempts=0, finished_at=NULL, reported_at=NULL, called_back_at=NULL, callback_tries=0, note=? WHERE n=?").run(`Noam answered: ${a.label}`.slice(0, 2000), r.n);
         return this.get(id);
     }
     cancel(id, why = '') {
@@ -208,6 +209,13 @@ class Inbox {
         return this.get(rid(r.n));
     }
     close(r, status, result, task = '', decision = null) {
+        // Asking Noam again is a new question: his earlier answer (kept in the events) must not stand in for the next one.
+        // The card that carried it is remembered as used, so one approval never releases twice.
+        if (status === 'needs-noam') {
+            const used = [...(json(r.decision)?.used_cards || []), json(r.answer)?.card].filter(Boolean);
+            if (used.length) decision = { ...decision, used_cards: [...new Set(used)] };
+            this.db.prepare("UPDATE requests SET answer='', reported_at=NULL WHERE n=?").run(r.n);
+        }
         this.db.prepare('UPDATE requests SET status=?, result=?, task=?, finished_at=?, decision=? WHERE n=?').run(status, String(result).slice(0, 8000), String(task || r.task).slice(0, 64), this.at(), decision ? JSON.stringify(decision) : '', r.n);
         this.store.event(r.project, rid(r.n), status, String(result).slice(0, 500));
         if (status === 'needs-noam') this.store.ask(r.project, rid(r.n), 'request', `${rid(r.n)} from ${r.agent}: ${String(result).slice(0, 400)}`);
