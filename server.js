@@ -2659,151 +2659,37 @@ function handleAgentClose(taskId, agentData, code) {
     }
 }
 
-// Helper: Clean up ALL stale worktrees (older than maxAgeHours)
-// BUG-1113: Prevents context bloat in Claude Code
-function cleanupStaleWorktrees(maxAgeHours = 24, customProjectRoot = null) {
-    // Use provided projectRoot, or derive from MASTER_PLAN_PATH, or fallback to parent dir
+// Old agent worktrees (.agent-worktrees), removed when they are older than maxAgeHours (BUG-1113: less context bloat).
+// Runs by itself every hour, so it never deletes work (25.12.2026; it used --force, then rm, then `branch -D`): a
+// worktree with changes or new files not committed is kept and listed, and a branch goes only once it is merged.
+const { cleanupStaleWorktrees: cleanWorktreesOf } = require('./modules/worktree-cleanup');
+function cleanupStaleWorktrees(maxAgeHours = 24, customProjectRoot = null, options = {}) {
     const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
     const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-    const worktreesDir = path.join(projectRoot, '.agent-worktrees');
-    const results = { cleaned: [], failed: [], skipped: [] };
-
-    try {
-        if (!fs.existsSync(worktreesDir)) {
-            console.log('[Cleanup] No .agent-worktrees directory found');
-            return results;
-        }
-
-        const entries = fs.readdirSync(worktreesDir, { withFileTypes: true });
-        const now = Date.now();
-        const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
-
-        for (const entry of entries) {
-            if (!entry.isDirectory()) continue;
-
-            const worktreePath = path.join(worktreesDir, entry.name);
-
-            try {
-                const stats = fs.statSync(worktreePath);
-                const ageMs = now - stats.mtimeMs;
-                const ageHours = Math.round(ageMs / (60 * 60 * 1000));
-
-                if (ageMs > maxAgeMs) {
-                    // Remove the worktree via git
-                    try {
-                        execSync(`git worktree remove "${worktreePath}" --force`, {
-                            cwd: projectRoot,
-                            encoding: 'utf8',
-                            stdio: 'pipe'
-                        });
-                        results.cleaned.push({ name: entry.name, ageHours });
-                        console.log(`[Cleanup] Removed stale worktree: ${entry.name} (${ageHours}h old)`);
-                    } catch (gitErr) {
-                        // If git worktree remove fails, try direct removal
-                        try {
-                            fs.rmSync(worktreePath, { recursive: true, force: true });
-                            results.cleaned.push({ name: entry.name, ageHours, method: 'direct' });
-                            console.log(`[Cleanup] Force-removed stale worktree: ${entry.name}`);
-                        } catch (rmErr) {
-                            results.failed.push({ name: entry.name, error: rmErr.message });
-                            console.error(`[Cleanup] Failed to remove ${entry.name}: ${rmErr.message}`);
-                        }
-                    }
-                } else {
-                    results.skipped.push({ name: entry.name, ageHours });
-                }
-            } catch (statErr) {
-                results.failed.push({ name: entry.name, error: statErr.message });
-            }
-        }
-
-        // Prune git's worktree list to remove stale entries
-        try {
-            execSync('git worktree prune', { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-            console.log('[Cleanup] Pruned git worktree list');
-        } catch (pruneErr) {
-            console.warn('[Cleanup] Could not prune worktree list:', pruneErr.message);
-        }
-
-        // Also clean up orphaned branches (bd-* branches without worktrees)
-        try {
-            const branches = execSync('git branch', { cwd: projectRoot, encoding: 'utf8' })
-                .split('\n')
-                .map(b => b.trim().replace('* ', ''))
-                .filter(b => b.startsWith('bd-'));
-
-            for (const branch of branches) {
-                // Check if corresponding worktree exists
-                const taskId = branch.replace('bd-', '');
-                const worktreePath = path.join(worktreesDir, taskId);
-                const orchWorktreePath = path.join(worktreesDir, `orch-${taskId}`);
-
-                if (!fs.existsSync(worktreePath) && !fs.existsSync(orchWorktreePath)) {
-                    try {
-                        execSync(`git branch -D ${branch}`, { cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' });
-                        console.log(`[Cleanup] Deleted orphaned branch: ${branch}`);
-                    } catch (branchErr) {
-                        // Ignore branch deletion errors
-                    }
-                }
-            }
-        } catch (branchListErr) {
-            // Ignore branch listing errors
-        }
-
-        console.log(`[Cleanup] Summary: ${results.cleaned.length} cleaned, ${results.skipped.length} skipped, ${results.failed.length} failed`);
-        return results;
-    } catch (err) {
-        console.error('[Cleanup] Error during stale worktree cleanup:', err.message);
-        return results;
-    }
+    return cleanWorktreesOf(projectRoot, maxAgeHours, options);
 }
 
-// GET /api/cleanup-worktrees - Manual worktree cleanup endpoint
-// BUG-1113: Allows manual trigger of stale worktree cleanup
-app.get('/api/cleanup-worktrees', (req, res) => {
-    const maxAgeHours = parseInt(req.query.maxAgeHours) || 24;
-    const customProjectRoot = req.query.projectRoot || null;
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-    const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-
-    const results = cleanupStaleWorktrees(maxAgeHours, customProjectRoot);
-    res.json({
-        success: true,
-        maxAgeHours,
-        projectRoot,
-        worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-        ...results
-    });
-});
-
-// POST /api/cleanup-worktrees - Force cleanup all worktrees (maxAge=0)
-app.post('/api/cleanup-worktrees', (req, res) => {
-    const { maxAgeHours = 0, force = false, projectRoot: customProjectRoot = null } = req.body;
-    const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
-    const projectRoot = customProjectRoot || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
-
-    if (force) {
-        // Force cleanup: remove ALL worktrees regardless of age
-        const results = cleanupStaleWorktrees(0, customProjectRoot);
-        res.json({
-            success: true,
-            forced: true,
-            projectRoot,
-            worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-            ...results
-        });
-    } else {
-        const results = cleanupStaleWorktrees(maxAgeHours, customProjectRoot);
-        res.json({
-            success: true,
-            maxAgeHours,
-            projectRoot,
-            worktreesDir: path.join(projectRoot, '.agent-worktrees'),
-            ...results
-        });
-    }
-});
+// GET /api/cleanup-worktrees - what a cleanup would remove; changes nothing (a GET passes the write guard)
+// POST /api/cleanup-worktrees - clean up; without maxAgeHours: every worktree with nothing unsaved in it
+// projectRoot: only the folder of a registered project.
+function worktreeCleanupRoute(dryRun) {
+    return (req, res) => {
+        const from = (dryRun ? req.query : req.body) || {};
+        const asked = from.projectRoot ? path.resolve(String(from.projectRoot)) : null;
+        if (asked && !(readProjects().projects || []).some(p => p.root && path.resolve(p.root) === asked)) {
+            return res.status(400).json({ error: 'projectRoot is not a registered project' });
+        }
+        const hours = Number(from.maxAgeHours ?? (dryRun ? 24 : 0));
+        if (!Number.isFinite(hours) || hours < 0) return res.status(400).json({ error: 'maxAgeHours: a number of hours' });
+        const maxAgeHours = !dryRun && from.force ? 0 : hours;
+        const masterPlanPath = process.env.MASTER_PLAN_PATH || '';
+        const projectRoot = asked || (masterPlanPath ? getProjectRoot(masterPlanPath) : path.join(__dirname, '..'));
+        const results = cleanupStaleWorktrees(maxAgeHours, projectRoot, { dryRun });
+        res.json({ success: true, dryRun, maxAgeHours, projectRoot, worktreesDir: path.join(projectRoot, '.agent-worktrees'), ...results });
+    };
+}
+app.get('/api/cleanup-worktrees', worktreeCleanupRoute(true));
+app.post('/api/cleanup-worktrees', worktreeCleanupRoute(false));
 
 // GET /api/beads/supervisors - List available supervisors
 app.get('/api/beads/supervisors', (req, res) => {
