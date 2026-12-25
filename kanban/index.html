@@ -3302,7 +3302,12 @@
       const cards = document.querySelectorAll('.task-card');
       const columns = document.querySelectorAll('.column-content');
 
+      // This runs twice in every render, and the columns outlive the render: listen once per element. Without it one
+      // drop saved the status 2 times after the first render, 4 after the second, and so on.
+      const firstTime = el => !el._dragReady && (el._dragReady = true);
+
       cards.forEach(card => {
+        if (!firstTime(card)) return;
         card.addEventListener('dragstart', (e) => {
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', card.getAttribute('data-id') || '');
@@ -3336,6 +3341,7 @@
 
       columns.forEach(column => {
         column._dragDepth = 0;
+        if (!firstTime(column)) return;
         column.addEventListener('dragenter', (e) => {
           e.preventDefault();
           column._dragDepth++;

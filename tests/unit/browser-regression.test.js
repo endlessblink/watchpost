@@ -181,4 +181,25 @@ describe.skipIf(!playwright)('Watchpost in a real browser', () => {
         await board.evaluate(() => window.freeBead('TASK-1'));
         expect(fs.readFileSync(planFile, 'utf8')).toMatch(/TASK-1 \| Alpha first task \| P1 \| (PLANNED|PENDING|TODO)/);
     });
+
+    it('saves a dropped card once, also after the board was drawn again', async () => {
+        await boardShows('Alpha finished task');
+        await screen('kanban').getByRole('button', { name: 'Refresh' }).click();
+        await page.waitForTimeout(500);
+        await boardShows('Alpha finished task');
+        const saves = [];
+        page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/task/TASK-3/status')) saves.push(r.postDataJSON().status); });
+        await screen('kanban').getByText('Alpha finished task', { exact: true }).first().dragTo(screen('kanban').locator('#column-review'), { force: true });
+        await screen('kanban').locator('#column-review').getByText('Alpha finished task').waitFor();
+        await page.waitForTimeout(1000);
+        expect(saves).toEqual(['review']);
+    });
+
+    it('says a project was not measured instead of giving it a zero', async () => {
+        await page.click('.tab[data-panel="health"]');
+        await screen('health').locator('#scanBtn').click();
+        await screen('health').getByText('Nothing here could be checked').waitFor({ timeout: 30000 });
+        expect(await screen('health').locator('#scoreValue').textContent()).toBe('--');
+        expect(await screen('health').locator('#scoreGrade').textContent()).toBe('Not measured');
+    }, 60000);
 });
