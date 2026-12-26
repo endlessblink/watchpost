@@ -18,7 +18,7 @@ beforeEach(() => {
     delete require.cache[apiPath];
     const routes = {};
     const none = () => {};
-    require(apiPath)({ get: (r, h) => { routes[`GET ${r}`] = h; }, put: (r, h) => { routes[`PUT ${r}`] = h; }, post: none, patch: none, delete: none });
+    require(apiPath)({ get: (r, ...h) => { routes[`GET ${r}`] = h.at(-1); }, put: (r, ...h) => { routes[`PUT ${r}`] = h.at(-1); }, post: none, patch: none, delete: none });
     const call = (route, body) => { let out; routes[route]({ body, query: {} }, { json: o => { out = o; }, status() { return this; } }); return out; };
     get = () => call('GET /api/settings');
     put = body => call('PUT /api/settings', body);

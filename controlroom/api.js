@@ -1342,7 +1342,7 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 7b. POST /api/projects/:name/notes ─────────────────────────────────
 
-    app.post('/api/projects/:name/notes', (req, res) => {
+    app.post('/api/projects/:name/notes', express.json(), (req, res) => {
         const projects = loadProjects();
         const idx = projects.findIndex(p => p.name === req.params.name);
         if (idx === -1) return res.status(404).json({ error: 'Project not found' });
@@ -1499,7 +1499,7 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 10. POST /api/projects/:name/generate-cover ────────────────────────
 
-    app.post('/api/projects/:name/generate-cover', async (req, res) => {
+    app.post('/api/projects/:name/generate-cover', express.json(), async (req, res) => {
         const settings = readJSON(SETTINGS_FILE, {});
         const coverApi = settings.coverApi || {};
 
@@ -1764,7 +1764,7 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 12. POST /api/notes ────────────────────────────────────────────────
 
-    app.post('/api/notes', (req, res) => {
+    app.post('/api/notes', express.json(), (req, res) => {
         const { text, type } = req.body || {};
         if (!text) return res.status(400).json({ error: 'text is required' });
 
@@ -1785,7 +1785,7 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 13. PATCH /api/notes/:id ───────────────────────────────────────────
 
-    app.patch('/api/notes/:id', (req, res) => {
+    app.patch('/api/notes/:id', express.json(), (req, res) => {
         const notes = readJSON(NOTES_FILE, []);
         const idx = notes.findIndex(n => n.id === req.params.id);
         if (idx === -1) return res.status(404).json({ error: 'Note not found' });
@@ -1832,7 +1832,7 @@ Start by reviewing the recent changes and pick up the next task.`;
 
     // ── 16. PUT /api/settings ──────────────────────────────────────────────
 
-    app.put('/api/settings', (req, res) => {
+    app.put('/api/settings', express.json(), (req, res) => {
         if (!req.body || typeof req.body !== 'object') {
             return res.status(400).json({ error: 'JSON body required' });
         }
