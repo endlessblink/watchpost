@@ -89,6 +89,19 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Where a project may keep its plan: its top folder, else a subfolder (as DOCS_SUBDIRS in modules/project-scanner.js).
+PLAN_FOLDERS = ("", "docs", "planning", ".github", "doc")
+
+
+def plan_file(root: Path) -> Path:
+    """The plan file that owns the tasks in markdown mode; the top folder's when there is none anywhere.
+    Database mode does not use this: it renders its own MASTER_PLAN.md in the top folder, never over a written plan."""
+    for folder in PLAN_FOLDERS:
+        if (root / folder / "MASTER_PLAN.md").exists():
+            return root / folder / "MASTER_PLAN.md"
+    return root / "MASTER_PLAN.md"
+
+
 def resolve_root(cwd: str | None = None) -> Path:
     """Resolve the main git repository root even when called inside a worktree."""
     start = Path(cwd or os.getcwd()).resolve()
@@ -107,7 +120,7 @@ def resolve_root(cwd: str | None = None) -> Path:
         pass
     cur = start
     for cand in [cur, *cur.parents]:
-        if (cand / ".watchpost" / "db.sqlite").exists() or (cand / "MASTER_PLAN.md").exists():
+        if (cand / ".watchpost" / "db.sqlite").exists() or plan_file(cand).exists():
             return cand
     return start
 
@@ -482,7 +495,7 @@ class Tasks:
         return self.root / ".watchpost" / "plan-md-cache.json"
 
     def _stamp(self):
-        st = (self.root / "MASTER_PLAN.md").stat()
+        st = plan_file(self.root).stat()
         return [st.st_mtime_ns, st.st_size]
 
     def _save_cache(self):
@@ -509,7 +522,7 @@ class Tasks:
             cmd = plan_md_cmd()
             if not cmd:
                 raise RuntimeError("markdown mode needs Watchpost's plan reader (plan-md) next to plan-db or in ~/.watchpost/bin")
-            out = subprocess.run([*cmd, "tasks", str(self.root / "MASTER_PLAN.md")], capture_output=True, text=True, timeout=60)
+            out = subprocess.run([*cmd, "tasks", str(plan_file(self.root))], capture_output=True, text=True, timeout=60)
             if out.returncode != 0:
                 raise RuntimeError(f"could not read MASTER_PLAN.md: {out.stderr.strip()[:300]}")
             self._md = {}
@@ -574,7 +587,7 @@ class Tasks:
             cmd = plan_md_cmd()
             if not cmd:
                 return "plan-md not found"
-            argv = [*cmd, "set-status", str(self.root / "MASTER_PLAN.md"), tid, board]
+            argv = [*cmd, "set-status", str(plan_file(self.root)), tid, board]
         out = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=str(self.root))
         if out.returncode == 0 and not row:
             # The file now differs from the cache by this one status: keep the cache in step instead of reading it again.
@@ -1611,7 +1624,7 @@ WRITE_COMMANDS = {"add"}
 
 
 def plan_file_owns_tasks(root: Path) -> bool:
-    if not (root / "MASTER_PLAN.md").exists():
+    if not plan_file(root).exists():
         return False
     db_path = root / ".watchpost" / "db.sqlite"
     if not db_path.exists():
