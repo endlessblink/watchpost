@@ -81,11 +81,11 @@ function planStatus(root, id) {
 }
 
 // Watchpost's claim routes and the few routes wp-task reads, for one project named "proj".
-async function startApi(root) {
+async function startApi(root, plan = path.join(root, 'MASTER_PLAN.md')) {
     const app = express();
     app.use(express.json());
-    app.get('/api/projects', (req, res) => res.json({ projects: [{ name: 'proj', root, masterPlan: path.join(root, 'MASTER_PLAN.md') }] }));
-    app.get('/api/master-plan', (req, res) => res.json({ content: fs.readFileSync(path.join(root, 'MASTER_PLAN.md'), 'utf8') }));
+    app.get('/api/projects', (req, res) => res.json({ projects: [{ name: 'proj', root, masterPlan: plan }] }));
+    app.get('/api/master-plan', (req, res) => res.json({ content: fs.readFileSync(plan, 'utf8') }));
     app.get('/api/task/by-key', (req, res) => res.status(404).json({ error: 'not found' }));
     if (taskClaims) taskClaims.mountClaimRoutes(app, { rootFor: () => root, who: () => null, env: baseEnv() });
     app.post('/api/task/:id/status', (req, res) => {
