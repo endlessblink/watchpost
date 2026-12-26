@@ -11,6 +11,12 @@
 # assembly-line|noam lets one through on purpose. An existing pre-push hook keeps running first.
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# A release runs from <base>/releases/<stamp>-<sha>, a folder removed some releases later. The path saved in a repo's
+# guard must outlive it, else every push there is refused: <base>/current, which every release moves (26.12.2026).
+if [ "$(basename "$(dirname "$(dirname "$HERE")")")" = releases ]; then
+  CURRENT="$(dirname "$(dirname "$(dirname "$HERE")")")/current/bin"
+  [ ! -x "$CURRENT/wp-agent" ] || HERE="$CURRENT"
+fi
 RULES="${WP_AGENT_RULES:-$HERE/../docs/agent-rules/claiming.md}"
 MARK="watchpost-claiming"
 die() { echo "wp-agent-setup: $*" >&2; exit 2; }
