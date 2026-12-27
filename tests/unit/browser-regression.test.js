@@ -46,6 +46,7 @@ describe.skipIf(!playwright)('Watchpost in a real browser', () => {
             outside.push(new URL(route.request().url()).host);
             return route.abort();
         });
+        await fetch(`${wp.base}/api/projects/alpha/activate`, { method: 'POST' }); // every test starts on alpha
         await page.goto(wp.base);
     });
     afterEach(() => context?.close());
@@ -81,8 +82,8 @@ describe.skipIf(!playwright)('Watchpost in a real browser', () => {
             await screen(id).getByText(text).first().waitFor();
             expect(await page.locator('.panel:visible').evaluateAll(all => all.map(p => p.id)), id).toEqual([id]);
             expect(await page.locator('.tab.active').getAttribute('data-panel')).toBe(id);
-            // Docs draws with libraries from the internet, which this test blocks.
-            if (id !== 'docs') expect(pageErrors, id).toEqual([]);
+            // Docs draws with a library from the internet, which this test blocks; its error can come when the next screen is open.
+            if (id !== 'docs') expect(pageErrors.filter(e => e !== 'mermaid is not defined'), id).toEqual([]);
         }
         // A screen talks only to the Watchpost it came from. Health asked localhost:6010, so on the hub it was dead.
         expect(outside.filter(host => !CDNS.includes(host))).toEqual([]);
@@ -109,6 +110,56 @@ describe.skipIf(!playwright)('Watchpost in a real browser', () => {
         await screen('projects').getByText('alpha', { exact: true }).first().click();
         await boardShows('Alpha first task');
         expect(await page.textContent('#bar-name')).toBe('alpha');
+    });
+
+    // 27.12.2026: the server's "project changed" event reloaded the board's still empty frame, which cancelled the load
+    // that had just started, and the board stayed empty. Here the event comes exactly then.
+    it('shows the board after a switch from a card, also when the server event comes while it loads', async () => {
+        await boardShows('Alpha first task');
+        await page.click('.tab[data-panel="projects"]');
+        const card = screen('projects').getByText('beta', { exact: true }).first();
+        await card.waitFor();
+        let sent = false;
+        await page.route('**/kanban/index.html*', async route => {
+            if (!sent) {
+                sent = true;
+                await page.evaluate(() => evtSource.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'project-changed', project: { name: 'beta' } }) })));
+                await new Promise(r => setTimeout(r, 300));
+            }
+            await route.continue().catch(() => {}); // a newer load may have replaced this one
+        });
+        await card.click();
+        await boardShows('Beta only task');
+        expect(sent).toBe(true);
+    });
+
+    it('stays on the picked project when a status answer from before the switch comes late', async () => {
+        await boardShows('Alpha first task');
+        await page.waitForFunction(() => activeProjectName === 'alpha');
+        let release;
+        const switched = new Promise(r => { release = r; });
+        let asked;
+        const waiting = new Promise(r => { asked = r; });
+        let held = false;
+        await page.route('**/api/status', async route => {
+            // only the page's own question: the board in its frame asks too
+            if (held || route.request().frame() !== page.mainFrame()) return route.continue();
+            held = true;
+            const old = await route.fetch();
+            asked();
+            await switched;
+            await route.fulfill({ response: old });
+        });
+        const late = page.evaluate(() => syncActiveProject());
+        await waiting;
+        await openPicker();
+        await page.fill('#project-switcher-search', 'bet');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => activeProjectName === 'beta');
+        release();
+        await late;
+        expect(await page.textContent('#bar-name')).toBe('beta');
+        await boardShows('Beta only task');
     });
 
     it('fits a phone: the menu at the bottom, every icon reachable, the picker inside the window', async () => {
