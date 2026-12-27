@@ -6,6 +6,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
+import { createRequire } from 'module';
+
+const Database = createRequire(import.meta.url)('better-sqlite3');
 
 const BIN = path.join(__dirname, '../../bin/plan-db');
 let root;
@@ -118,5 +121,36 @@ describe('plan-db: holding and handing over tasks', () => {
         ok(['claim', 'T-001', '--by', DOT]);
         ok(['status', 'T-001', 'open', '--by', 'noam', '--why', 'not now']);
         expect(ok(['show', 'T-001']).json.events.map(e => e.action)).toContain('override');
+    });
+});
+
+// 28.12.2026: Watchpost was down for an hour, nobody could renew, and a second agent could have taken a task in work.
+describe('plan-db: a hold that could not be renewed', () => {
+    // Held by DOT, last renewed `renewed` minutes ago; the list last heard of its conversation `heard` minutes ago.
+    const ranOut = (renewed, heard) => {
+        ok(['claim', 'T-001', '--by', DOT]);
+        const db = new Database(path.join(root, '.watchpost', 'db.sqlite'));
+        const at = Date.now() / 1000 - renewed * 60;
+        db.prepare('update leases set seen_at = ?, expires_at = ?').run(at, at + 1800);
+        db.prepare('update plan_events set at = ?').run(new Date(Date.now() - heard * 60000).toISOString().slice(0, 19) + 'Z');
+        db.close();
+    };
+
+    it('stays with its holder while that conversation is active, and says so', () => {
+        ranOut(50, 5);
+        const r = run(['claim', 'T-001', '--by', DESK]);
+        expect(r.code).toBe(3);
+        expect(r.out + r.err).toMatch(/held by claude:dot-0001.*still active.*free in 25 min/s);
+        expect(ok(['next', '--by', DESK]).json.id).toBe('T-002');
+    });
+
+    it('is free after half an hour without a sign of that conversation', () => {
+        ranOut(50, 31);
+        expect(ok(['claim', 'T-001', '--by', DESK]).json.took_from).toBe(DOT);
+    });
+
+    it('never lasts more than twelve hours without a renewal', () => {
+        ranOut(12 * 60 + 1, 0);
+        expect(ok(['claim', 'T-001', '--by', DESK]).json.took_from).toBe(DOT);
     });
 });
