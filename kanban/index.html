@@ -4074,11 +4074,13 @@
     async function freeBead(id) {
       try {
         await stopAgent(id);
-        await boardFetch(API_BASE + '/api/beads/close/' + id, {
+        // Back to planned. It used to call /api/beads/close, which marked the task done.
+        const res = await boardFetch(API_BASE + '/api/task/' + id + '/status', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reason: 'Released - returned to queue' })
+          body: JSON.stringify({ status: 'todo' })
         });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
         showToast('Released ' + id + ' back to queue', 'success');
         await loadBeadsData();
         await loadAgents();
