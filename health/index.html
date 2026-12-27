@@ -384,7 +384,7 @@
             box.hidden = false;
             const left = health.explain.filter(r => !r.measured);
             document.getElementById('whySummary').textContent =
-                `Why ${health.score}? Based on ${health.measuredChecks} of ${health.totalChecks} checks`;
+                `${health.measuredChecks === 0 ? 'Why no score?' : `Why ${health.score}?`} Based on ${health.measuredChecks} of ${health.totalChecks} checks`;
             document.getElementById('whyNote').textContent = left.length
                 ? `Not measured, so left out: ${left.map(r => r.label.toLowerCase()).join(', ')}. The score covers only what could be checked.`
                 : 'Every check was measured. Each check scores 0 to 100 and counts by its weight.';
@@ -403,12 +403,15 @@
             const score = data.health?.score || 0;
             const grade = data.health?.grade || '--';
 
-            document.getElementById('scoreValue').textContent = score;
-            document.getElementById('scoreGrade').textContent = `Grade ${grade}`;
+            // Nothing was measured (no TypeScript, no ESLint...): that is not a score of 0 and not a critical issue.
+            const unmeasured = data.health?.measuredChecks === 0;
 
-            const scoreColor = score >= 80 ? 'var(--status-healthy)' :
+            const scoreColor = unmeasured ? 'var(--text-3)' : score >= 80 ? 'var(--status-healthy)' :
                 score >= 60 ? 'var(--status-warning)' :
                     'var(--status-error)';
+
+            document.getElementById('scoreValue').textContent = unmeasured ? '--' : score;
+            document.getElementById('scoreGrade').textContent = unmeasured ? 'Not measured' : `Grade ${grade}`;
 
             const circle = document.getElementById('scoreCircle');
             circle.style.setProperty('--score', score);
@@ -416,10 +419,11 @@
 
             // Dusk: tint the grade text instead of a loud filled badge
             document.getElementById('scoreGrade').style.color = scoreColor;
-            circle.setAttribute('aria-label', `Health score ${score} of 100, grade ${grade}`);
+            circle.setAttribute('aria-label', unmeasured ? 'Health not measured' : `Health score ${score} of 100, grade ${grade}`);
 
             // Update status text
-            const statusText = score >= 80 ? 'System is healthy' :
+            const statusText = unmeasured ? 'Nothing here could be checked' :
+                score >= 80 ? 'System is healthy' :
                 score >= 60 ? 'Some issues detected' :
                     'Critical issues found';
             document.getElementById('statusTitle').textContent = statusText;
