@@ -189,7 +189,8 @@ describe('PC release through the line', () => {
         expect(release(two).out).toContain('needs --first');
         const check = release(two, '--check');
         expect(check.code).toBe(0); expect(check.out).toContain('may go out');
-        expect(release(two, '--first', '--only', first).out).toContain('REFUSED: only');
+        const other = release(two, '--first', '--only', first);
+        expect(other.code).toBe(75); expect(other.out).toContain('not now: only');
         expect(release(first, '--first').code).toBe(2);
         expect(has('pc')).toBe(false);
         untouched();

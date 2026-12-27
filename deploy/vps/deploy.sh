@@ -10,6 +10,27 @@ STATE=${WATCHPOST_STATE_DIR:-/var/lib/watchpost}; ETC=${WATCHPOST_ETC_DIR:-/etc/
 mkdir -p "$ROOT/releases" "$STATE/factory" "$ETC"
 # One deploy at a time (agent rule 2); a second one waits up to 10 minutes, then gives up.
 exec 9>"$ROOT/.deploy.lock"; flock -w 600 9 || { echo "another deploy is running; not starting a second one"; exit 1; }
+# What a switch would put aside: another live commit than the caller checked, code edited in the live folder, or edited units.
+changed_by_hand() {
+  local u; [ -n "$prev" ] || return 0
+  [ -z "${WATCHPOST_EXPECT_LIVE:-}" ] || [ "$(git -c safe.directory='*' -C "$prev" rev-parse HEAD)" = "$WATCHPOST_EXPECT_LIVE" ] || echo "another commit is live: $prev"
+  git -c safe.directory='*' -c core.fileMode=false -C "$prev" status --porcelain --ignored | { grep -vx '!! node_modules/' || true; }
+  for u in "$prev"/deploy/vps/watchpost-*.service "$prev"/deploy/vps/watchpost-*.timer; do
+    [ ! -e "$UNITS/${u##*/}" ] || cmp -s "$u" "$UNITS/${u##*/}" || echo "${u##*/}"; done
+}
+
+# By hand, a new version may only add to what is live. The Assembly Line has checked this itself and says which commit it saw.
+if [ "${1:---rollback}" != --rollback ] && [ -z "${WATCHPOST_EXPECT_LIVE:-}" ] && [ -L "$ROOT/current" ]; then
+  refuse() { echo "Refused, nothing was changed: $*. Open a pull request; the Assembly Line releases it."; exit 1; }
+  prev=$(readlink -f "$ROOT/current"); look=$(mktemp -d); trap 'rm -rf "$look"' EXIT
+  [ -e "$prev/.git" ] && was=$(git -c safe.directory='*' -C "$prev" rev-parse HEAD) || refuse "the server does not say which commit is live"
+  git init -q --bare "$look" && git -C "$look" fetch -q --filter=tree:0 "$REPO" "$1" || refuse "$1 could not be fetched"
+  set -- "$(git -C "$look" rev-parse FETCH_HEAD)"   # from here on exactly this commit, also when the branch moves
+  git -C "$look" merge-base --is-ancestor "$was" "$1" 2>/dev/null || refuse "live ${was:0:8} is not part of ${1:0:8}"
+  odd=$(changed_by_hand) || refuse "the live folder could not be compared"
+  [ -z "$odd" ] || refuse "changed by hand on the server: $(echo $odd)"
+  rm -rf "$look"; trap - EXIT
+fi
 chown -R endlessblink:endlessblink "$STATE"; chmod 700 "$STATE" "$STATE/factory" "$ETC"
 
 # The hub runs on its own Node 24 (LTS) in /opt/watchpost/node; the system Node (20, past support) is left alone.
@@ -76,15 +97,6 @@ if [ "${1:-}" = "--rollback" ]; then
   cur=$(readlink -f "$ROOT/current"); install_units "$prev"; switch_to "$prev"; echo "$cur" > "$ROOT/previous"
   healthy && { echo "rolled back to $prev"; exit 0; } || { echo "rolled back to $prev but it is not healthy"; exit 1; }
 fi
-
-# What a switch would put aside: another live commit than the caller checked, code edited in the live folder, or edited units.
-changed_by_hand() {
-  local u; [ -n "$prev" ] || return 0
-  [ -z "${WATCHPOST_EXPECT_LIVE:-}" ] || [ "$(git -c safe.directory='*' -C "$prev" rev-parse HEAD)" = "$WATCHPOST_EXPECT_LIVE" ] || echo "another commit is live: $prev"
-  git -c safe.directory='*' -c core.fileMode=false -C "$prev" status --porcelain --ignored | { grep -vx '!! node_modules/' || true; }
-  for u in "$prev"/deploy/vps/watchpost-*.service "$prev"/deploy/vps/watchpost-*.timer; do
-    [ ! -e "$UNITS/${u##*/}" ] || cmp -s "$u" "$UNITS/${u##*/}" || echo "${u##*/}"; done
-}
 
 REF=${1:?usage: deploy.sh REF | --rollback}
 tmp=$(mktemp -d "$ROOT/releases/.new-XXXX")
