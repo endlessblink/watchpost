@@ -18,8 +18,8 @@ Switching on (each step is the owner's decision):
 
 The owner approved the first release only (23.12.2026). Automatic releases after it need another yes.
 
-1. After the merge, add `--only <full sha of the merge commit>` to the release command. Any other commit is then refused
-   before the server is even read, so a later merge cannot go out by accident. Add the entry only when that sha is known.
+1. After the merge, add `--only <full sha of the merge commit>` to the release command. Any other commit then gets "not now"
+   (75) before the server is even read, so a later merge cannot go out by accident. Add the entry only when that sha is known.
 2. After that release (or a rollback), take the whole `release` entry out of `repos.json`. Keep `live`: it only reads.
 3. A refused or rolled-back release is not tried again without the owner.
 
@@ -70,9 +70,9 @@ someone starts it.
    | 1 | refused, nothing changed; or failed, and Watchpost is on the old version. The last lines say which | not known: not running, not answering, or no commit found. Prints none |
    | 2 | wrong use: an unknown option, no `PC_CI_SHA`, or another checkout | - |
    | 3 | failed and could not go back: a person is needed now | - |
-   | 75 | another Watchpost release is running; nothing was changed | - |
+   | 75 | not now, nothing was changed: another commit than the one in `--only`, or another Watchpost release is running | - |
 
-   The line counts every exit but 0 as a failure and does not come back by itself after 75. It does run a job again when it
+   The line counts every exit but 0 and 75 as a failure. After 75 it asks again every half hour. It also runs a job again when it
    was stuck or the machine failed; the script refuses a commit that already failed twice.
 3. The release writes one file, `~/.config/systemd/user/watchpost.service.d/zz-release-folder.conf`, and restarts Watchpost
    (a few seconds without it). After it, take `--first` out; take `--only` out only when automatic releases are approved.

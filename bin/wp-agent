@@ -12,21 +12,30 @@ const cfg = sync.config();
 cfg.requestTimeoutMs = Math.min(cfg.requestTimeoutMs, 3000);
 cfg.claimTimeoutMs = cfg.requestTimeoutMs;
 const warn = text => console.error(`wp-agent: ${text}`);
-const rules = path.resolve(process.env.WP_AGENT_RULES || path.join(__dirname, '../docs/agent-rules/claiming.md'));
-const connectSkill = path.resolve(__dirname, '../skills/watchpost-connect/SKILL.md');
+// A release runs from <base>/releases/<stamp>-<sha>, a folder removed some releases later. What is saved in other files
+// (global instructions) or told to agents must name <base>/current, which every release moves (26.12.2026).
+const released = path.basename(path.resolve(__dirname, '../..')) === 'releases' && path.resolve(__dirname, '../../../current');
+const current = released && fs.existsSync(path.join(released, 'bin/wp-agent')) ? released : null;
+const rules = path.resolve(process.env.WP_AGENT_RULES || path.join(current || path.dirname(__dirname), 'docs/agent-rules/claiming.md'));
+const connectSkill = path.join(current || path.dirname(__dirname), 'skills/watchpost-connect/SKILL.md');
 
-function instructions(argv) {
-    const apply = argv.includes('--apply');
-    if (!apply && !argv.includes('--dry-run')) { warn('instructions needs --dry-run or --apply'); return 2; }
-    const home = require('node:os').homedir();
+// The main checkout's rules, also when this runs from one of its worktrees.
+function checkoutRules() {
     const git = spawnSync('git', ['-C', __dirname, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
     if (git.status !== 0) throw Error('Cannot locate released canonical rule');
     const commonDir = git.stdout.trim();
     const bare = spawnSync('git', ['--git-dir', commonDir, 'rev-parse', '--is-bare-repository'], { encoding: 'utf8' });
     if (bare.status !== 0) throw Error('Cannot identify canonical repository');
-    const bareRepository = bare.stdout.trim() === 'true';
-    const canonicalRules = process.env.WP_AGENT_RULES ? rules : path.join(bareRepository ? path.resolve(__dirname, '..') : path.dirname(commonDir), 'docs/agent-rules/claiming.md');
-    if (bareRepository && !process.env.WP_AGENT_RULES) warn('Bare repository has no main checkout; instruction pointer uses this checkout. Set WP_AGENT_RULES to a durable released rule before installing from a temporary checkout.');
+    if (bare.stdout.trim() !== 'true') return path.join(path.dirname(commonDir), 'docs/agent-rules/claiming.md');
+    warn('Bare repository has no main checkout; instruction pointer uses this checkout. Set WP_AGENT_RULES to a durable released rule before installing from a temporary checkout.');
+    return rules;
+}
+
+function instructions(argv) {
+    const apply = argv.includes('--apply');
+    if (!apply && !argv.includes('--dry-run')) { warn('instructions needs --dry-run or --apply'); return 2; }
+    const home = require('node:os').homedir();
+    const canonicalRules = process.env.WP_AGENT_RULES || current ? rules : checkoutRules();
     fs.accessSync(canonicalRules, fs.constants.R_OK);
     const targets = ['.codex/AGENTS.md', '.claude/CLAUDE.md', '.config/opencode/AGENTS.md', '.gemini/GEMINI.md'];
     const planned = [];
