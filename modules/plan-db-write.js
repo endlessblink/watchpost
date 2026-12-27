@@ -89,4 +89,4 @@ function setStatus(root, id, boardStatus, why, env, agent, token, evidence) {
     return { id: r.id, status: TO_BOARD[r.status] || boardStatus, ...(r.token ? { token: r.token, generation: r.generation } : {}) };
 }
 
-module.exports = { isDbFirst, findByKey, add, setStatus, agentName, TO_DB, TO_BOARD };
+module.exports = { dbPath, readOnly, isDbFirst, findByKey, add, setStatus, agentName, TO_DB, TO_BOARD };

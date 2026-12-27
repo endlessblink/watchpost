@@ -9,7 +9,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { toArgv } = require('./settings');
 const { loadContract, tampering, ownerStops, runDone, changedFiles, tightenContract } = require('./contract');
-const { Plan } = require('./plan');
+const { openPlan } = require('./plan');
 const { now } = require('./store');
 
 // The checker is a different agent from the builder (plan decision): by default Codex checks Claude's work.
@@ -99,7 +99,7 @@ class Checker {
         // The main line: named in the settings, else the line the project folder is on.
         branch = branch || git(path.resolve(repo), 'rev-parse', '--abbrev-ref', 'HEAD');
         Object.assign(this, { store, project, repo: path.resolve(repo), settings, checker, branch, onJoined });
-        this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+        this.plan = openPlan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'), project);
     }
     db() { return this.store.db; }
     verdict(run, result, reasons) {
@@ -302,7 +302,7 @@ class Checker {
                 else git(this.repo, 'update-ref', `refs/heads/${this.branch}`, joined, tip);
                 this.db().prepare("UPDATE runs SET status='joined', head=? WHERE id=?").run(joined, run.id);
                 this.store.event(this.project, run.task, 'joined', joined);
-                this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done');
+                this.plan.setStatus(run.task, this.settings.release ? 'review' : 'done', `every check of its contract passed on ${joined}, and it is joined to ${this.branch}`);
                 if (!this.settings.release) this.store.event(this.project, run.task, 'finished', joined);
                 require('./tidy').tidyAttempts(this.store, { project: this.project, repo: this.repo, task: run.task });
                 if (this.onJoined) this.onJoined({ run, sha: joined });

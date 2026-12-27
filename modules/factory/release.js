@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { toArgv } = require('./settings');
-const { Plan } = require('./plan');
+const { openPlan } = require('./plan');
 const { now } = require('./store');
 
 const FACTORY_BIN = path.join(__dirname, '../../bin/watchpost-factory');
@@ -67,7 +67,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
         store.event(project, '', `release:${result}`, `${sha.slice(0, 10)} ${detail}`);
         return { result, detail };
     };
-    const plan = new Plan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+    const plan = openPlan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'), project);
     try {
         const env = { FACTORY_SHA: sha, WATCHPOST_BUILD_SHA: sha, FACTORY_PROJECT: project, FACTORY_SOURCE_REPO: repo };
         const previous = store.db.prepare("SELECT sha FROM releases WHERE project=? AND result='live' ORDER BY id DESC LIMIT 1").get(project)?.sha || null;
@@ -104,9 +104,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
             bad = h.ok ? 0 : bad + 1;
             if (bad >= unhealthyAfter) {
                 // The plan file is the task list, not released code: an undo must never rewind it.
-                const planBefore = fs.readFileSync(plan.file, 'utf8');
-                const back = run(settings.rollback, repo, env);
-                if (fs.readFileSync(plan.file, 'utf8') !== planBefore) { fs.writeFileSync(plan.file, planBefore); plan.mtime = null; }
+                const back = plan.keeping(() => run(settings.rollback, repo, env));
                 for (const t of tasks) { try { plan.setStatus(t, 'planned'); } catch { /* not in this plan */ } store.event(project, t, 'undone', sha); }
                 // Learn: a failure that reached release becomes a new permanent check.
                 const learn = plan.addTask(`Add a check that catches what broke release ${sha.slice(0, 8)}`,
@@ -116,7 +114,7 @@ async function releaseAndWatch({ store, project, repo, settings, sha, unhealthyA
                 return record(back.ok ? 'undone' : 'failed', `unhealthy ${bad}x after ${polls} health checks (${last}); undo ${back.ok ? 'ok' : 'FAILED: ' + back.out.slice(-200)}; reopened ${tasks.join(', ') || '-'}; learn task ${learn}`);
             }
         }
-        for (const t of tasks) { try { plan.setStatus(t, 'done'); } catch { /* not in this plan */ } store.event(project, t, 'live', sha); }
+        for (const t of tasks) { try { plan.setStatus(t, 'done', `released as ${sha} and healthy: ${last || 'its health check passed'}`); } catch (e) { if (plan.task(t)) store.event(project, t, 'not-closed', e.message); } store.event(project, t, 'live', sha); }
         try { require('./ledger').record(store, { project, sha, who: 'factory', how: 'factory release', req: request, lease: lease ? Number(lease) : null }); } catch { /* the ledger never blocks a release that is live */ }
         return record('live', `healthy for ${watch.minutes || 10} min (${polls} checks); done: ${tasks.join(', ') || '-'}`);
     } finally {

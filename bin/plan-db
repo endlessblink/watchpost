@@ -902,14 +902,45 @@ def cmd_list(args, root: Path) -> int:
     return 0
 
 
+# The same table Master Plan keeps; a list that Master Plan never touched does not have it yet.
+DETAILS_TABLE = ("create table if not exists task_details (task_id text primary key, parent text, details text not null default '', "
+                 "done_when text not null default '', due text, priority_raw text)")
+
+
+def cmd_depend(args, root: Path) -> int:
+    """This task waits for others: it is done when they are."""
+    ts = now_iso()
+    with open_db(root) as conn:
+        waits = [d.strip() for d in args.on.split(",") if d.strip()]
+        unknown = [d for d in [args.id, *waits] if not conn.execute("select 1 from tasks where id = ?", (d,)).fetchone()]
+        if unknown or args.id in waits:
+            return refuse({}, f"refused: no such task: {', '.join(unknown)}" if unknown else "refused: a task cannot wait for itself", 1)
+        status = conn.execute("select status from tasks where id = ?", (args.id,)).fetchone()[0]
+        with conn:
+            conn.executemany("insert or ignore into deps (task_id, depends_on) values (?, ?)", [(args.id, d) for d in waits])
+            log_event(conn, args.id, "depend", status, status, args.by, f"waits for {', '.join(waits)}", ts)
+        if is_db_first(conn):
+            render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": args.id, "waits_for": waits}, ensure_ascii=False))
+    return 0
+
+
 def cmd_add(args, root: Path) -> int:
     if args.status not in VALID_STATUSES:
         print(f"invalid status: {args.status}", file=sys.stderr)
         return 2
     ts = now_iso()
     with open_db(root) as conn:
+        waits = [d.strip() for d in (args.depends_on or "").split(",") if d.strip()]
+        unknown = [d for d in waits if not conn.execute("select 1 from tasks where id = ?", (d,)).fetchone()]
+        if unknown:
+            return refuse({}, f"refused: no such task to wait for: {', '.join(unknown)}", 1)
         tid = next_id(conn)
         with conn:
+            conn.executemany("insert or ignore into deps (task_id, depends_on) values (?, ?)", [(tid, d) for d in waits])
+            if (args.details or "").strip():
+                conn.execute(DETAILS_TABLE)
+                conn.execute("insert into task_details (task_id, details) values (?, ?)", (tid, args.details.strip()))
             conn.execute(
                 "insert into tasks (id, title, status, priority, lane, created_at, updated_at, closed_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
                 (tid, args.title.strip(), args.status, args.priority, args.lane, ts, ts, ts if args.status in ("done", "dropped") else None),
@@ -1604,7 +1635,15 @@ def main() -> int:
     p.add_argument("--why", default="added")
     p.add_argument("--opener", help="the agent session that opened it, kept beside the task; it does not hold it")
     p.add_argument("--opened-in", help="the folder that session worked in")
+    p.add_argument("--details", default="", help="what to do, in full")
+    p.add_argument("--depends-on", default="", help="ids of tasks it waits for, separated by commas")
     p.set_defaults(fn=cmd_add)
+
+    p = sub.add_parser("depend", help="This task waits for other tasks")
+    p.add_argument("id")
+    p.add_argument("--on", required=True, help="ids, separated by commas")
+    p.add_argument("--by", required=True)
+    p.set_defaults(fn=cmd_depend)
 
     p = sub.add_parser("claim", help="Claim a task: a lease and a token (exit 3: someone else holds it)")
     p.add_argument("id")
@@ -1751,7 +1790,7 @@ def main() -> int:
 # ---------- a list that is shared with cloud conversations (Noam 28.12.2026: one list) ----------
 # Master Plan keeps such a list on a server and a copy of it in .watchpost/db.sqlite. A write into the copy would be lost, so it is handed
 # to Master Plan's own command, which writes on the server, or keeps it in line while the server does not answer. Reading stays here.
-HANDED_OVER = {'add', 'claim', 'next', 'touch', 'release', 'handoff', 'status', 'done', 'undo'}
+HANDED_OVER = {'add', 'claim', 'next', 'touch', 'release', 'handoff', 'status', 'done', 'undo', 'depend'}
 NOT_FOR_SHARED = {'init', 'leave-db-mode', 'import', 'lease-seconds', 'stale-hours', 'status-cmd'}
 
 
@@ -1769,6 +1808,8 @@ def hand_over(entry: str, args, root: Path) -> int:
     if not entry or not Path(entry).is_file():
         return refuse({}, f"refused: this project's list is on the task server and Master Plan's command is not found here ({entry or 'not named'}). Nothing was changed.", 4)
     argv = ['status', args.id, 'done'] if args.cmd == 'done' else [args.cmd]
+    if args.cmd == 'depend':  # Master Plan says it with its own command
+        argv, args.on = ['edit', '--why=what it waits for', *(f'--after={d.strip()}' for d in args.on.split(',') if d.strip())], None
     for name, value in vars(args).items():
         if name in ('cwd', 'cmd', 'fn') or args.cmd == 'done' and name == 'id' or value in (None, '', False):
             continue
@@ -1794,7 +1835,7 @@ def hand_over(entry: str, args, root: Path) -> int:
 # Writes that a project whose plan file is the source would undo on Watchpost's next sync (14.12.2026: two tasks lost).
 # Since 15.12.2026 claims, leases and statuses work in markdown mode too (the lease in the database, the status in the
 # plan file); only adding a task must go through the plan file.
-WRITE_COMMANDS = {"add"}
+WRITE_COMMANDS = {"add", "depend"}
 
 
 def plan_file_owns_tasks(root: Path) -> bool:

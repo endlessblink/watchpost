@@ -130,11 +130,11 @@ async function factoryWork(req, { dir, release = 'none', home, cli = CLI, note =
 function ideaState({ dir, home, ideaId, tasks }) {
     const { Store } = require('./store');
     const settings = require('./settings');
-    const { Plan } = require('./plan');
+    const { openPlan } = require('./plan');
     const { settings: s } = settings.load(dir);
     const store = new Store(home);
     try {
-        const plan = new Plan(path.join(dir, s.plan), path.join(store.projectDir(s.name), 'plan-view.sqlite'));
+        const plan = openPlan(path.join(dir, s.plan), path.join(store.projectDir(s.name), 'plan-view.sqlite'), s.name);
         try {
             const statuses = tasks.map(t => plan.task(t)?.status);
             const mine = new Set([ideaId, ...tasks]);
