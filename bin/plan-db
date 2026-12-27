@@ -1121,7 +1121,31 @@ def cmd_handoff(args, root: Path) -> int:
     return holder_write(args, root, "hand over", fn)
 
 
-def change_status(conn, tasks: Tasks, tid: str, new: str, by: str, token: str | None, why: str, force: bool = False):
+def wants_proof(conn) -> bool:
+    """A list kept by Master Plan with its "proof" rule on: a task closes only with something that shows it (Noam 27.12.2026)."""
+    m = {r["key"]: r["value"] for r in conn.execute("select key, value from plan_meta where key in ('mode', 'rules', 'rule.proof')")}
+    return m.get("mode") == "db_first" and m.get("rules") == "on" and m.get("rule.proof") != "off"
+
+
+def no_proof(root: Path, why: str, evidence: str) -> str:
+    """What is missing for a close, or ''. Evidence is something another person can open or read, not the words again."""
+    e = " ".join((evidence or "").split())
+    if not " ".join((why or "").split()):
+        return "say what was checked and what came out"
+    if re.match(r"https?://\S+$", e):
+        return ""
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", e):
+        found = subprocess.run(["git", "-C", str(root), "cat-file", "-e", e + "^{commit}"], capture_output=True, timeout=20).returncode == 0
+        return "" if found else f"commit {e} is not in this project"
+    if e and " " not in e and re.search(r"[/\\]|\.\w{1,5}$", e):
+        return "" if (root / Path(e).expanduser()).exists() else f"there is no file {e}"
+    if len(e) < 12 or e.casefold() == " ".join(why.split()).casefold():
+        return "add what shows it: a link, a commit, a file, or the lines the check printed, copied"
+    return ""
+
+
+def change_status(conn, tasks: Tasks, tid: str, new: str, by: str, token: str | None, why: str, force: bool = False,
+                  evidence: str = "", unexplained: bool = False):
     """Every status change goes through here (plan-db status/done, Watchpost's status routes, the board).
     Returns (code, result, plan_file_status)."""
     t = tasks.get(tid)
@@ -1165,6 +1189,17 @@ def change_status(conn, tasks: Tasks, tid: str, new: str, by: str, token: str | 
         else:
             return refused(f"refused: {tid} is held by {l['holder']} (generation {l['generation']}); only its holder (with its "
                            "token), Assembly Line's close-on-live or Noam may " + ("close" if new in DONE_STATES else "move") + " it")
+    # Noam's own tap needs no proof; Assembly Line's close names the live version, so it must only not be empty.
+    if new == "done" and t["status"] != "done" and wants_proof(conn) and (unexplained or not is_closer(by)) and by.strip().casefold() != "noam":
+        problem = no_proof(tasks.root, "" if unexplained else why, evidence)
+        if problem:
+            problem = (f"refused: {tid} closes only with evidence: {problem}. Send it again with both: "
+                       "wp-task done --project <repo> --id <ID> --note \"what was checked and what came out\" --evidence \"what shows it\"")
+            with conn:
+                log_event(conn, tid, "refused", t["status"], new, by, problem, ts)
+            return 2, {"refused": "no_evidence", "id": tid, "message": problem}, None
+    if evidence and new == "done":
+        why = f"{why} | evidence: {' '.join(evidence.split())}"
     with conn:
         tasks.set_status_db(tid, new, ts)
         if l:
@@ -1184,7 +1219,8 @@ def cmd_status(args, root: Path) -> int:
         return refuse({}, f"invalid status: {new_st}", 2)
     with open_db(root) as conn:
         tasks = Tasks(conn, root)
-        code, res, file_status = change_status(conn, tasks, args.id, new_st, args.by, args.token, args.why, getattr(args, "force", False))
+        code, res, file_status = change_status(conn, tasks, args.id, new_st, args.by, args.token, args.why, getattr(args, "force", False),
+                                               getattr(args, "evidence", "") or "", getattr(args, "unexplained", False))
         if code == 0 and file_status and getattr(args, "write_plan", True):
             problem = tasks.write_plan_file(args.id, file_status)
             if problem:
@@ -1568,6 +1604,8 @@ def main() -> int:
         p.add_argument("--by", required=True)
         p.add_argument("--why", required=True)
         p.add_argument("--token", default=os.environ.get("PLAN_DB_TOKEN"))
+        p.add_argument("--evidence", default="", help="what shows it is done: a link, a commit, a file, or the lines a check printed")
+        p.add_argument("--unexplained", action="store_true", help="the caller gave no reason of its own (Watchpost says so)")
         p.add_argument("--no-plan-write", dest="write_plan", action="store_false",
                        help="markdown mode: check and update the lease only; the caller writes the plan file")
 

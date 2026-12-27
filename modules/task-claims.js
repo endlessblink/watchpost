@@ -58,9 +58,11 @@ function checkStatus(root, id, boardStatus, req, who, { writePlan = false, env }
     if (!to) return { ok: false, status: 400, body: { error: `unknown status ${boardStatus}` } };
     const by = writerFor(req, who);
     const body = (req && req.body) || {};
-    const why = String(body.why || body.reason || `status ${boardStatus} via Watchpost`);
+    const said = String(body.why || body.reason || body.note || '').trim();
+    const why = said || `status ${boardStatus} via Watchpost`;
     const e = env || process.env;
     const r = spawnSync('python3', [planDbBin(e), '--cwd', root, 'status', id, to, `--by=${by}`, `--why=${why}`,
+        ...opt('--evidence', body.evidence), ...(said ? [] : ['--unexplained']),
         ...opt('--token', body.token), ...(writePlan ? [] : ['--no-plan-write'])], { encoding: 'utf8', timeout: 60000, env: e });
     const json = parse(r.stdout);
     if (r.status === 0) return { ok: true, result: json || {} };

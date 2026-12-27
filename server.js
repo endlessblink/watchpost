@@ -2183,6 +2183,7 @@ function setPlanStatus(taskId, status, req = null) {
         // The claim check (a held task moves only by its holder's token, close-on-live or Noam).
         const c = taskClaims.checkStatus(getProjectRoot(planPath), taskId, status, req || { body: {} }, writeGuard.who);
         if (!c.ok && c.status !== 404) { console.error(`[Plan] ${taskId}: ${c.body.error}`); return false; }
+        if (c.ok && dbFirstRoot(planPath)) return true; // plan-db wrote the list and rendered the file: never write the file here
         // The plan is the source: change the board only when the plan took the change (BUG-1718).
         const written = entry.engine.writeBackStatus(planPath, taskId, status);
         if (written.found && !written.ok) { console.error(`[Plan] ${taskId}: the plan's wording could not be changed to ${status}`); return false; }
@@ -3481,6 +3482,7 @@ app.post('/api/tasks/:id/claim', requireTaskEngine, (req, res) => {
         if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
         const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'in_progress', req, writeGuard.who);
         if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
+        if (check.ok && dbFirstRoot(req.masterPlanPath)) return res.json({ success: true, id, status: 'in_progress' }); // plan-db wrote it
         // The plan first: never say claimed when the plan (and so the board, after its next sync) keeps the old status.
         const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'in_progress');
         if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
@@ -3498,6 +3500,7 @@ app.post('/api/tasks/:id/close', requireTaskEngine, (req, res) => {
         if (!req.taskEngine.getTask(id)) return res.status(404).json({ error: 'Task not found' });
         const check = taskClaims.checkStatus(getProjectRoot(req.masterPlanPath), id, 'done', req, writeGuard.who);
         if (!check.ok && check.status !== 404) return res.status(check.status).json(check.body);
+        if (check.ok && dbFirstRoot(req.masterPlanPath)) return res.json({ success: true, id, status: 'done' }); // plan-db wrote it
         // The plan first: never say closed when the plan (and so the board, after its next sync) keeps it open.
         const written = req.taskEngine.writeBackStatus(req.masterPlanPath, id, 'done');
         if (written.found && !written.ok) return res.status(409).json({ error: 'The plan words this task in a way that cannot be changed safely; edit it in the plan' });
