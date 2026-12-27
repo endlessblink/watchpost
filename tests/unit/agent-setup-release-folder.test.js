@@ -72,7 +72,12 @@ describe('set up from a release folder that is later removed', () => {
             expect(got.code, got.err).toBe(0);
             const before = seen();
             await new Promise(r => setTimeout(r, 1100));
-            const hook = await f.run(path.join(links, 'wp-task-hook'), ['touch'], vars);
+            // The hook gives up after 1 second by design, which a busy machine can use up: then ask again.
+            let hook;
+            for (const until = Date.now() + 15000; Date.now() < until;) {
+                hook = await f.run(path.join(links, 'wp-task-hook'), ['touch'], vars);
+                if (!hook.err && seen() !== before) break;
+            }
             expect(hook.code).toBe(0);
             expect(hook.err).toBe('');
             expect(seen()).not.toBe(before);

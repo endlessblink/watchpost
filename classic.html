@@ -307,8 +307,10 @@
 
         function refreshKanban() {
             const kanbanIframe = document.querySelector('#kanban iframe');
-            if (kanbanIframe && kanbanIframe.contentWindow) {
-                kanbanIframe.contentWindow.location.reload();
+            // Set the address again instead of reload(): while the board is still loading its frame is empty, and a
+            // reload() then cancels that load and leaves the board blank. An unloaded board loads fresh when opened.
+            if (kanbanIframe && kanbanIframe.getAttribute('src') && !kanbanIframe.dataset.unloaded) {
+                kanbanIframe.src = kanbanIframe.getAttribute('src');
             }
         }
 
@@ -364,10 +366,12 @@
         // Keep the menu in step with the server: whoever picked the project (this page,
         // another tab, an agent), the tile, the board and the pages follow within seconds.
         async function syncActiveProject() {
+            const before = activeProjectName;
             try {
                 const res = await fetch('/api/status', { signal: AbortSignal.timeout(8000) });
                 if (!res.ok) return;
                 const st = await res.json();
+                if (before !== activeProjectName) return; // switched while waiting: this answer is about the old project
                 if (window.__wpPlanExists !== st.masterPlanExists) { window.__wpPlanExists = st.masterPlanExists; renderProjectBar(); }
                 refreshBarStats();
                 if (st.projectName && st.projectName !== activeProjectName) {

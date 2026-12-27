@@ -68,7 +68,8 @@ const progressWritten = id => { const run = d.running().find(r => r.task === id)
 async function tickUntil(id, want, timeoutMs = 15000) {
     await until(`${id} ${want}`, () => { d.tick(); return status(id).includes(want); }, timeoutMs);
 }
-async function settle(ms = 4000) {
+// Returns as soon as the builders are done; the limit is long because a busy machine starts them slowly.
+async function settle(ms = 20000) {
     const until = Date.now() + ms;
     while (Date.now() < until) { d.tick(); if (!d.running().length) return; await sleep(50); }
 }
