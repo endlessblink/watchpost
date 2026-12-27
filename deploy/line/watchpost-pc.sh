@@ -102,7 +102,7 @@ fi
 SHA=${PC_CI_SHA:-}
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "release: PC_CI_SHA is not a full commit sha" >&2; exit 2; }
 [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "release: the checkout is not $SHA" >&2; exit 2; }
-[ -z "$ONLY" ] || [ "$ONLY" = "$SHA" ] || refuse "only ${ONLY:0:12} is approved to go out, this is ${SHA:0:12}"
+[ -z "$ONLY" ] || [ "$ONLY" = "$SHA" ] || { echo "release: not now: only ${ONLY:0:12} is approved to go out, this is ${SHA:0:12}; nothing was changed" >&2; exit 75; }   # not a failure: asked again (AL-84)
 FAILED=$STATE/failed-pc-$SHA
 [ "$(cat "$FAILED" 2>/dev/null || echo 0)" -lt 2 ] || refuse "${SHA:0:8} already failed twice; the owner decides"
 

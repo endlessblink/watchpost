@@ -73,8 +73,10 @@ Only Assembly Line merges, and only a pull request whose `Watchpost: <project>#<
   and release yourself; enforce, hand it to the factory. Full rule: `docs/factory-agent-rule.md`.
 - Bugs: before fixing, write back to Noam in one line what you understand he sees, in his words, and wait for his yes.
   Prove the fix with a check that fails before it and passes after.
-- Release only with `scripts/release-watchpost.sh`: one release at a time, and after 2 failed releases of the same
-  version it stops; then tell Noam in one line what failed and why, and wait.
+- Never release by hand. Open a pull request; the Assembly Line merges it and releases it to the server and the PC
+  (`deploy/line/README.md`), and goes back by itself when the new version is not healthy. By hand only: restart the version
+  that is live (`systemctl restart watchpost-hub` on the server, `systemctl --user restart watchpost` on the PC), or take the
+  server back one version (`sudo /opt/watchpost/current/deploy/vps/deploy.sh --rollback`).
 - Heavy checks (full test or browser suites) one at a time, at low priority (`nice -n 10 ionice -c3`), under the
   machine's heavy lock (`~/.local/share/watchpost-factory/heavy.lock`); the release script does this for you.
 - Register the task in Watchpost (warn-only): POST `$WATCHPOST_FACTORY_URL/api/factory/inbox` with
