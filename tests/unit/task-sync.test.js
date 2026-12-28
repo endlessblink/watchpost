@@ -95,6 +95,14 @@ describe('wp-task sync', () => {
         expect(sync.queueFiles(cfg)).toHaveLength(0);
     });
 
+    it('the command sends which session opened the task and where, not as its name', async () => {
+        const wp = await up();
+        await sync.submit(cfgFor(wp.url), add('opened', 'Opened by a run', { opener: 'codex:run-0001', openedIn: '/tmp/r1' }));
+        const sent = wp.state.bodies.find(b => b.url === '/api/task/add');
+        expect(sent).toMatchObject({ opener: 'codex:run-0001', openedIn: '/tmp/r1' });
+        expect(sent.agent).toBeUndefined();
+    });
+
     it('a named agent writes under its own name, and saying in-progress again is its sign of life', async () => {
         const wp = await up();
         const cfg = cfgFor(wp.url);

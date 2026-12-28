@@ -61,7 +61,14 @@ function agentName(agent) {
     return a;
 }
 
-function add(root, { title, key, lane, priority, why, agent }, env) {
+// Which session opened the task and in which folder. It is a fact beside the task, not a name on it, so one that is not usable is left out.
+function openedBy(opener, folder) {
+    if (typeof opener !== 'string' || !/^[a-z]+:[A-Za-z0-9._-]{4,80}$/.test(opener)) return [];
+    const where = typeof folder === 'string' && folder.length < 1000 && !/[\u0000-\u001f]/.test(folder) ? folder : '';
+    return [`--opener=${opener}`, ...(where ? [`--opened-in=${where}`] : [])];
+}
+
+function add(root, { title, key, lane, priority, why, agent, opener, openedIn }, env) {
     if (key) {
         const found = findByKey(root, key);
         if (found) return { ...found, existed: true };
@@ -69,7 +76,7 @@ function add(root, { title, key, lane, priority, why, agent }, env) {
     const reason = (key ? `${KEY_PREFIX}${key} ` : '') + (why || 'added via Watchpost API');
     const r = planDb(root, ['add', title, '--lane', lane || 'general',
         '--priority', TO_PRIORITY[String(priority || '').toLowerCase()] || 'normal',
-        `--by=${agentName(agent)}`, `--why=${reason.trim()}`], env);
+        `--by=${agentName(agent)}`, `--why=${reason.trim()}`, ...openedBy(opener, openedIn)], env);
     return { id: r.id, title, status: TO_BOARD[r.status] || 'todo', existed: false };
 }
 

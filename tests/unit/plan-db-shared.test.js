@@ -42,6 +42,12 @@ describe('plan-db in a project whose list is shared with cloud conversations', (
         expect(JSON.parse(run('list', '--json').stdout)).toEqual([]);
     });
 
+    it('says who opened the task by the environment only, so a Master Plan that does not know it still adds the task', () => {
+        share(path.join(home, 'entry.py'));
+        expect(run('add', 'Opened', `--by=${ME}`, '--opener=codex:run-0001', '--opened-in=/tmp/r1').status).toBe(0);
+        expect(heard()[0][0].join(' ')).not.toMatch(/opener|opened/);
+    });
+
     it('refuses plainly when Master Plan is not there, and what would only change the copy', () => {
         share(path.join(home, 'gone.py'));
         const r = run('add', 'Lost', `--by=${ME}`);

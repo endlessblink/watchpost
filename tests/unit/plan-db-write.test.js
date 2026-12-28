@@ -72,6 +72,21 @@ describe('plan-db-write: each agent writes under its own name (Noam 13.12)', () 
         expect(w.setStatus(root, id, 'done', 'live', env, 'claude:named-0001', token).status).toBe('done');
     });
 
+    // 28.12.2026: Master Plan has to know which run opened a task to keep a program's repeated attempts in one.
+    it('the session that opened a task is kept beside it, and neither holds it nor names it', () => {
+        const a = w.add(root, { title: 'Opened', key: 'opened-one', opener: 'codex:run-0001', openedIn: '/tmp/a folder/r1' }, env);
+        w.setStatus(root, a.id, 'in-progress', 'start', env);
+        const b = w.add(root, { title: 'Odd', key: 'odd-one', opener: 'x y; rm', openedIn: '/tmp/x' }, env);
+        const c = w.add(root, { title: 'Plain', key: 'plain-one' }, env);
+        const db = new (require('better-sqlite3'))(path.join(root, '.watchpost', 'db.sqlite'), { readonly: true });
+        const kept = db.prepare('select task_id, opener, folder from openers').all();
+        const agents = db.prepare("select agent from plan_events where task_id in (?, ?, ?) and action = 'add'").all(a.id, b.id, c.id).map(r => r.agent);
+        db.close();
+        expect(kept).toEqual([{ task_id: a.id, opener: 'codex:run-0001', folder: '/tmp/a folder/r1' }]);
+        expect(agents).toEqual(['watchpost-api', 'watchpost-api', 'watchpost-api']);
+        expect(holders().find(h => h.id === a.id && h.holder)).toBeUndefined();
+    });
+
     it('a reason that starts with a dash is still taken (not read as a flag)', () => {
         const a = w.add(root, { title: 'Dash', key: 'dash-one', why: '--not a flag' }, env);
         expect(w.setStatus(root, a.id, 'in-progress', '-x also not a flag', env, 'Dot').status).toBe('in-progress');
