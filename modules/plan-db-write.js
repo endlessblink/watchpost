@@ -81,11 +81,11 @@ function add(root, { title, key, lane, priority, why, agent, opener, openedIn },
 }
 
 // A held task moves only with its holder's token (Noam 15.12.2026); a claim (in progress by an agent session) returns it.
-function setStatus(root, id, boardStatus, why, env, agent, token) {
+function setStatus(root, id, boardStatus, why, env, agent, token, evidence) {
     const to = TO_DB[boardStatus];
     if (!to) throw new Error(`unknown status ${boardStatus}`);
     const r = planDb(root, ['status', id, to, `--by=${agentName(agent)}`, `--why=${why || `status ${boardStatus} via Watchpost API`}`,
-        ...(token ? [`--token=${token}`] : [])], env);
+        ...(token ? [`--token=${token}`] : []), ...(evidence ? [`--evidence=${evidence}`] : [])], env);
     return { id: r.id, status: TO_BOARD[r.status] || boardStatus, ...(r.token ? { token: r.token, generation: r.generation } : {}) };
 }
 

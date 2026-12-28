@@ -77,7 +77,7 @@ describe('canonical ownership', () => {
         const f = fixture(), first = await run(f, ['claim', 'REC.1', '--by=codex:first-session']);
         expect(first.code).toBe(0);
         const leases = new Database(path.join(f.root, '.watchpost/db.sqlite'));
-        leases.prepare('UPDATE leases SET expires_at=0').run(); leases.close();
+        leases.prepare('UPDATE leases SET expires_at=0, seen_at=0').run(); leases.close();
         const second = await run(f, ['claim', 'REC-1', '--by=claude:second-session']);
         expect(second.code).toBe(0); expect(second.json.generation).toBeGreaterThan(first.json.generation);
         for (const action of ['touch', 'release']) expect((await run(f, [action, 'REC.1', '--by=codex:first-session', `--token=${first.json.token}`, '--note=stale'])).code).toBe(3);

@@ -26,6 +26,8 @@ work on this repo at once; these rules keep them from colliding.
   evidence: inspect them and preserve existing work before continuing. Missing locations remain unknown.
 - The pull request body must hold the line `next`/`claim` printed: `Watchpost: <project>#<ID> gen <n>`. Without it,
   or after your lease passed to someone else, Assembly Line does not merge.
+- Where the project's list asks for proof, `wp-task done` needs `--evidence "<what was checked, and what it showed>"`; without it the
+  close is refused and says so. A task closed by its merged pull request brings the merge as its evidence by itself.
 - When that pull request finishes the task, add a second line, `Closes <ID>`: Assembly Line then closes the task once the
   change is live. Without it the task stays open after the merge. Leave it out when more work on the task is still to come.
 - Never merge, and never push to main or master. Assembly Line merges.
