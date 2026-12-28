@@ -103,7 +103,8 @@ async function main() {
     if (cmd === 'add' || cmd === 'status') {
         const op = cmd === 'add'
             ? { kind: 'add', project: projectPath(args.project), key: args.key, title: args.title, status: args.status,
-                priority: args.priority, lane: args.lane, type: args.type, why: args.why, agent: args.agent }
+                priority: args.priority, lane: args.lane, type: args.type, why: args.why, agent: args.agent,
+                opener: sync.agentIdentity() || undefined, openedIn: process.cwd() }
             : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to, agent: args.agent, why: args.why };
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
         let r;

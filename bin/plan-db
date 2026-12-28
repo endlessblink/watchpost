@@ -222,6 +222,12 @@ create table if not exists plan_meta (
   key text primary key,
   value text not null
 );
+create table if not exists openers (
+  task_id text primary key,
+  opener text not null,
+  folder text not null default '',
+  at text not null
+);
 """
 
 
@@ -882,6 +888,8 @@ def cmd_add(args, root: Path) -> int:
                 "insert into plan_events (task_id, action, old_status, new_status, agent, reason, at) values (?, 'add', null, ?, ?, ?, ?)",
                 (tid, args.status, args.by, args.why, ts),
             )
+            if args.opener:
+                conn.execute("insert or replace into openers (task_id, opener, folder, at) values (?, ?, ?, ?)", (tid, args.opener, args.opened_in or "", ts))
             if args.status == "in_progress":
                 if identity_problem(args.by) is None:
                     issue_lease(conn, tid, args.by, "", now_s())
@@ -1486,6 +1494,8 @@ def main() -> int:
     p.add_argument("--status", default="open", choices=VALID_STATUSES)
     p.add_argument("--by", required=True)
     p.add_argument("--why", default="added")
+    p.add_argument("--opener", help="the agent session that opened it, kept beside the task; it does not hold it")
+    p.add_argument("--opened-in", help="the folder that session worked in")
     p.set_defaults(fn=cmd_add)
 
     p = sub.add_parser("claim", help="Claim a task: a lease and a token (exit 3: someone else holds it)")
@@ -1648,13 +1658,16 @@ def hand_over(entry: str, args, root: Path) -> int:
             continue
         if name in ('id', 'title', 'new_status'):
             argv.append(value)
+        elif name in ('opener', 'opened_in'):  # by the environment, below: a Master Plan that does not know them yet still adds the task
+            continue
         elif name == 'write_plan':  # there is no plan file to write: the list is the source
             continue
         elif value is True:
             argv.append('--' + name.replace('_', '-'))
         else:
             argv.append(f"--{name.replace('_', '-')}={value}")
-    env = {**os.environ, 'PLAN_DB_HOST': '1', 'PLAN_DB_CLOSERS': ','.join(sorted(CLOSERS))}
+    env = {**os.environ, 'PLAN_DB_HOST': '1', 'PLAN_DB_CLOSERS': ','.join(sorted(CLOSERS)),
+           **{k: v for k, v in (('MASTER_PLAN_OPENER', getattr(args, 'opener', None)), ('MASTER_PLAN_OPENED_IN', getattr(args, 'opened_in', None))) if v}}
     return subprocess.run([sys.executable, entry, '--cwd', str(root), *argv], env=env).returncode
 
 

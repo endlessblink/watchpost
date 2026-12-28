@@ -1192,7 +1192,8 @@ app.post('/api/task/add', (req, res) => {
     const dbRoot = dbFirstRoot(masterPlanPath);
     if (dbRoot) {
         try {
-            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why, agent: req.body.agent });
+            const task = planDbWrite.add(dbRoot, { title, key: req.body.key, lane, priority, why: req.body.why, agent: req.body.agent,
+                opener: req.body.opener, openedIn: req.body.openedIn });
             return res.json({ success: true, mode: 'db_first', existed: task.existed, task });
         } catch (e) {
             return res.status(500).json({ error: `plan-db add failed: ${String(e.stderr || e.message).trim().slice(0, 300)}` });
