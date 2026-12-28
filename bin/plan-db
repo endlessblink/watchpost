@@ -1606,6 +1606,11 @@ def main() -> int:
                 read_canonical(canonical)  # Fail before creating a lease store on unreadable authority.
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return refuse({}, str(error), 2)
+    entry = None if canonical else shared_command(root)
+    if entry is not None and args.cmd in HANDED_OVER:
+        return hand_over(entry, args, root)
+    if entry is not None and args.cmd in NOT_FOR_SHARED and not (args.cmd == 'status-cmd' and not args.argv):
+        return refuse({}, f"refused: this project's list is on the task server, so `{args.cmd}` does not change it here", 2)
     if args.cmd in WRITE_COMMANDS and plan_file_owns_tasks(root):
         print(
             f"refused: {root} keeps its tasks in MASTER_PLAN.md (not in database mode). Watchpost refills "
@@ -1615,6 +1620,42 @@ def main() -> int:
         )
         return 2
     return args.fn(args, root)
+
+
+# ---------- a list that is shared with cloud conversations (Noam 28.12.2026: one list) ----------
+# Master Plan keeps such a list on a server and a copy of it in .watchpost/db.sqlite. A write into the copy would be lost, so it is handed
+# to Master Plan's own command, which writes on the server, or keeps it in line while the server does not answer. Reading stays here.
+HANDED_OVER = {'add', 'claim', 'next', 'touch', 'release', 'handoff', 'status', 'done'}
+NOT_FOR_SHARED = {'init', 'leave-db-mode', 'import', 'lease-seconds', 'stale-hours', 'status-cmd'}
+
+
+def shared_command(root: Path) -> str | None:
+    """Master Plan's command for a project it shares; None for every other project, '' when it is shared and the command is not named."""
+    home = os.environ.get('MASTER_PLAN_HOME') or os.path.join(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share', 'master-plan')
+    try:
+        shared = (json.loads((Path(home) / 'config.json').read_text(encoding='utf-8')).get('shared') or {}).get(str(root))
+    except FileNotFoundError:
+        return None
+    return None if shared is None else str(shared.get('command') or '')
+
+
+def hand_over(entry: str, args, root: Path) -> int:
+    if not entry or not Path(entry).is_file():
+        return refuse({}, f"refused: this project's list is on the task server and Master Plan's command is not found here ({entry or 'not named'}). Nothing was changed.", 4)
+    argv = ['status', args.id, 'done'] if args.cmd == 'done' else [args.cmd]
+    for name, value in vars(args).items():
+        if name in ('cwd', 'cmd', 'fn') or args.cmd == 'done' and name == 'id' or value in (None, '', False):
+            continue
+        if name in ('id', 'title', 'new_status'):
+            argv.append(value)
+        elif name == 'write_plan':  # there is no plan file to write: the list is the source
+            continue
+        elif value is True:
+            argv.append('--' + name.replace('_', '-'))
+        else:
+            argv.append(f"--{name.replace('_', '-')}={value}")
+    env = {**os.environ, 'PLAN_DB_HOST': '1', 'PLAN_DB_CLOSERS': ','.join(sorted(CLOSERS))}
+    return subprocess.run([sys.executable, entry, '--cwd', str(root), *argv], env=env).returncode
 
 
 # Writes that a project whose plan file is the source would undo on Watchpost's next sync (14.12.2026: two tasks lost).

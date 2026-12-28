@@ -1,0 +1,60 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFileSync, spawnSync } from 'child_process';
+
+// Noam 28.12.2026: what is written in a cloud chat and on this computer is one list. Master Plan keeps it on a server with a copy here,
+// so plan-db must hand its writes over and never write into the copy.
+const BIN = path.join(__dirname, '../../bin/plan-db');
+const ME = 'claude:session-aaaa';
+let home, root, env, said;
+const run = (...a) => spawnSync('python3', [BIN, '--cwd', root, ...a], { encoding: 'utf8', env });
+const share = entry => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ shared: { [root]: { project: 'shop', command: entry } } }));
+
+beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'pdbs-home-'));
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pdbs-')));
+    said = path.join(home, 'said.jsonl');
+    env = { ...process.env, MASTER_PLAN_HOME: home };
+    execFileSync('git', ['init', '-q', root]);
+    fs.writeFileSync(path.join(root, 'MASTER_PLAN.md'), '# MASTER PLAN\n');
+    expect(run('init').status).toBe(0);
+    fs.writeFileSync(path.join(home, 'entry.py'), 'import json, os, sys\n'
+        + `open(${JSON.stringify(said)}, "a").write(json.dumps([sys.argv[1:], os.environ["PLAN_DB_HOST"], os.environ["PLAN_DB_CLOSERS"]]) + "\\n")\n`
+        + 'print(json.dumps({"ok": True, "id": "T-007", "status": "open"}))\nsys.exit(3 if "claim" in sys.argv else 0)\n');
+});
+const heard = () => fs.readFileSync(said, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+describe('plan-db in a project whose list is shared with cloud conversations', () => {
+    it('hands every write over, with its answer and exit code, and leaves the copy alone', () => {
+        share(path.join(home, 'entry.py'));
+        const added = run('add', 'Fix -- the lamp', '--priority', 'high', `--by=${ME}`, '--why=key:lamp x');
+        expect(JSON.parse(added.stdout)).toMatchObject({ ok: true, id: 'T-007' });
+        expect(run('claim', 'T-007', `--by=${ME}`).status).toBe(3);
+        run('touch', 'T-007', `--by=${ME}`, '--note=half way', '--token=4.abc');
+        run('done', 'T-007', '--by=assembly-line', '--why=live', '--no-plan-write');
+        const [add, , touch, done] = heard();
+        expect(add[0]).toEqual(['--cwd', root, 'add', 'Fix -- the lamp', '--lane=general', '--priority=high', '--status=open', `--by=${ME}`, '--why=key:lamp x']);
+        expect(add.slice(1)).toEqual(['1', 'assembly-line,assembly-line:close-on-live,noam']);
+        expect(touch[0]).toEqual(expect.arrayContaining(['touch', 'T-007', '--note=half way', '--token=4.abc']));
+        expect(done[0]).toEqual(['--cwd', root, 'status', 'T-007', 'done', '--by=assembly-line', '--why=live']);
+        expect(JSON.parse(run('list', '--json').stdout)).toEqual([]);
+    });
+
+    it('refuses plainly when Master Plan is not there, and what would only change the copy', () => {
+        share(path.join(home, 'gone.py'));
+        const r = run('add', 'Lost', `--by=${ME}`);
+        expect([r.status, r.stderr]).toEqual([4, expect.stringContaining('Nothing was changed')]);
+        expect(run('import').status).toBe(2);
+        expect(JSON.parse(run('list', '--json').stdout)).toEqual([]);
+    });
+
+    it('writes here, as always, in every other project', () => {
+        fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ shared: { '/somewhere/else': { command: path.join(home, 'entry.py') } } }));
+        expect(JSON.parse(run('add', 'Mine', `--by=${ME}`).stdout).id).toBe('T-001');
+        fs.rmSync(path.join(home, 'config.json'));
+        expect(JSON.parse(run('add', 'Mine too', `--by=${ME}`).stdout).id).toBe('T-002');
+        expect(fs.existsSync(said)).toBe(false);
+    });
+});
