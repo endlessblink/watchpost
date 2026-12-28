@@ -263,6 +263,20 @@ def same_agent(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and a.strip().casefold() == b.strip().casefold()
 
 
+def by_tool(conn) -> str:
+    """In SQL: a tool opened this task by itself, and no message of the owner is linked to it (Noam 28.12.2026). Such a task comes after every
+    other one, whatever priority the tool gave it. The list names its tools (Master Plan's `tools`): `assembly-line`, or `key:<beginning>`."""
+    row = conn.execute("select value from plan_meta where key = 'tools'").fetchone()
+    q = lambda x: "'" + x.replace("'", "''") + "'"
+    who = [f"substr(coalesce(e.reason, ''), 1, {len(x)}) = {q(x)}" if x.startswith("key:") else f"e.agent = {q(x)} or substr(e.agent, 1, {len(x) + 1}) = {q(x + ':')}"
+           for x in (json.loads(row["value"]) if row else [])]
+    if not who:
+        return "(1 = 0)"  # a bare 0 in ORDER BY is a column number
+    linked = conn.execute("select count(*) from sqlite_master where type = 'table' and name in ('requests', 'request_tasks')").fetchone()[0] == 2
+    asked = " and not exists (select 1 from request_tasks l join requests r on r.id = l.request_id where l.task_id = tasks.id and r.source in ('typed', 'reported'))" if linked else ""
+    return f"(exists (select 1 from plan_events e where e.task_id = tasks.id and e.action = 'add' and ({' or '.join(who)})){asked})"
+
+
 def lease_seconds(conn: sqlite3.Connection) -> float:
     for raw in (os.environ.get("PLAN_DB_LEASE_SECONDS"),
                 (conn.execute("select value from plan_meta where key = 'lease_seconds'").fetchone() or {"value": None})["value"]):
@@ -681,7 +695,7 @@ def render_markdown(conn: sqlite3.Connection, root: Path) -> Path:
         for r in conn.execute(
             "select * from tasks where archived_at is null order by "
             "case status when 'in_progress' then 0 when 'open' then 1 when 'blocked' then 2 when 'done' then 3 else 4 end, "
-            "case priority when 'high' then 0 when 'normal' then 1 else 2 end, id"
+            f"{by_tool(conn)}, case priority when 'high' then 0 when 'normal' then 1 else 2 end, id"
         )
     ]
     holders = {}
@@ -1092,7 +1106,8 @@ def cmd_next(args, root: Path) -> int:
             with conn:
                 for tid in start_clock:
                     free_lease(conn, tid, now)
-        cands.sort(key=lambda c: (c[0]["prio"], 0 if (c[1] or {}).get("wanted_reason") else 1,
+        tooled = {x[0] for x in conn.execute(f"select id from tasks where {by_tool(conn)}")} if tasks.db_mode else set()
+        cands.sort(key=lambda c: (c[0]["id"] in tooled, c[0]["prio"], 0 if (c[1] or {}).get("wanted_reason") else 1,
                                   0 if c[0]["status"] == "open" else 1, id_key(c[0]["id"])))
         if not cands:
             print(json.dumps({"ok": False, "none_free": True, "message": "none free: no open task without a holder, a block "
