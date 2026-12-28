@@ -1267,6 +1267,32 @@ def change_status(conn, tasks: Tasks, tid: str, new: str, by: str, token: str | 
     return 0, {"ok": True, "id": tid, "old": t["status"], "status": new}, new
 
 
+def cmd_undo(args, root: Path) -> int:
+    """Noam's own close or cancel, taken back (27.12.2026): the state from before it, as long as nothing happened to the task since."""
+    if args.by.strip().casefold().split(":")[0] != "noam":
+        return refuse({}, "refused: only Noam's own tap is taken back here; an agent reopens with status", 2)
+    with open_db(root) as conn:
+        tasks = Tasks(conn, root)
+        t = tasks.get(args.id)
+        if not t or not tasks.db_mode:
+            return refuse({}, f"task not found: {args.id}" if not t else "refused: only a project whose list is the database can take a tap back", 1 if not t else 2)
+        tid, ts = t["id"], now_iso()
+        e = conn.execute("select * from plan_events where task_id = ? and action != 'refused' and coalesce(old_status, '') != coalesce(new_status, '') order by id desc limit 1", (tid,)).fetchone()
+        if not e or e["action"] != "status" or e["new_status"] not in DONE_STATES or e["new_status"] != t["status"] or e["agent"].casefold().split(":")[0] != "noam":
+            return refuse({"refused": "changed_since", "id": tid, "status": t["status"]}, f"refused: {tid} was not closed by a tap just now, or something happened to it since", EXIT_HELD)
+        # A task in work goes back to open, kept for the one that had it: its old token ended with the close.
+        had = conn.execute("select agent from plan_events where task_id = ? and action in ('claim', 'take') order by id desc limit 1", (tid,)).fetchone() if e["old_status"] == "in_progress" else None
+        back = "open" if e["old_status"] == "in_progress" else e["old_status"]
+        with conn:
+            void_receipt(conn, tid, "Noam took the close back")
+            tasks.set_status_db(tid, back, ts)
+            free_lease(conn, tid, now_s(), reserved_for=had["agent"] if had else None)
+            log_event(conn, tid, "status", t["status"], back, args.by, "Noam took the close back", ts)
+        render_markdown(conn, root)
+    print(json.dumps({"ok": True, "id": tid, "old": t["status"], "status": back, "kept_for": had["agent"] if had else None}, ensure_ascii=False))
+    return 0
+
+
 def cmd_status(args, root: Path) -> int:
     new_st = args.new_status
     if new_st not in VALID_STATUSES:
@@ -1672,6 +1698,11 @@ def main() -> int:
     status_args(p)
     p.set_defaults(fn=cmd_status)
 
+    p = sub.add_parser("undo", help="Noam's own close or cancel, taken back while nothing happened since")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.set_defaults(fn=cmd_undo)
+
     p = sub.add_parser("done", help="Mark a task done")
     p.add_argument("id")
     status_args(p)
@@ -1720,7 +1751,7 @@ def main() -> int:
 # ---------- a list that is shared with cloud conversations (Noam 28.12.2026: one list) ----------
 # Master Plan keeps such a list on a server and a copy of it in .watchpost/db.sqlite. A write into the copy would be lost, so it is handed
 # to Master Plan's own command, which writes on the server, or keeps it in line while the server does not answer. Reading stays here.
-HANDED_OVER = {'add', 'claim', 'next', 'touch', 'release', 'handoff', 'status', 'done'}
+HANDED_OVER = {'add', 'claim', 'next', 'touch', 'release', 'handoff', 'status', 'done', 'undo'}
 NOT_FOR_SHARED = {'init', 'leave-db-mode', 'import', 'lease-seconds', 'stale-hours', 'status-cmd'}
 
 

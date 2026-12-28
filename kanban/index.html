@@ -406,6 +406,7 @@
             <option value="paused">Paused</option>
             <option value="review">Review</option>
             <option value="done">Done</option>
+            <option value="dropped">Cancelled</option>
           </select>
         </div>
         <div class="task-modal-meta-item">
@@ -2414,7 +2415,8 @@
         const result = await response.json();
         console.log(`[Modal] Response:`, result);
         if (result.success) {
-          showSyncStatus('success', `✓ Status updated to ${newStatus}`);
+          showSyncStatus('success', `✓ Status updated to ${newStatus === 'dropped' ? 'cancelled' : newStatus}`);
+          if (['done', 'dropped'].includes(newStatus)) toastStatus(currentEditTask.id, newStatus, `✓ ${currentEditTask.id} ${newStatus === 'dropped' ? 'cancelled' : 'done'}`);
           currentEditTask.status = newStatus;
           updateModalActionButtons(newStatus);
           // Refresh the kanban to reflect changes from MASTER_PLAN.md
@@ -2643,7 +2645,7 @@
         const result = await response.json();
         console.log(`[InlineStatus] API response:`, result);
         if (result.success) {
-          showToast(`✓ ${taskId} status → ${newStatus.toUpperCase()}`, 'success');
+          toastStatus(taskId, newStatus, `✓ ${taskId} status → ${newStatus === 'dropped' ? 'CANCELLED' : newStatus.toUpperCase()}`);
           // Refresh kanban to move card to correct column
           console.log(`[InlineStatus] Refreshing kanban in 300ms...`);
           setTimeout(() => {
@@ -2749,8 +2751,8 @@
     function updateModalActionButtons(status) {
       const startBtn = document.getElementById('modalStartBtn');
       const doneBtn = document.getElementById('modalDoneBtn');
-      startBtn.style.display = (status === 'in-progress' || status === 'done') ? 'none' : '';
-      doneBtn.style.display = status === 'done' ? 'none' : '';
+      startBtn.style.display = ['in-progress', 'done', 'dropped'].includes(status) ? 'none' : '';
+      doneBtn.style.display = ['done', 'dropped'].includes(status) ? 'none' : '';
     }
 
     // Show sync status message
@@ -3395,7 +3397,7 @@
 
             const result = await response.json();
             if (result.success) {
-              showToast(`✓ ${taskId} moved to ${newStatus.toUpperCase()}`, 'success');
+              toastStatus(taskId, newStatus, `✓ ${taskId} moved to ${newStatus.toUpperCase()}`);
               // Optional: Refresh data to ensure sort order/consistency
               setTimeout(() => renderKanban(), 500);
             } else {
@@ -3411,17 +3413,48 @@
       });
     }
 
-    function showToast(message, type = 'info') {
+    function showToast(message, type = 'info', action = null) {
       const toast = document.createElement('div');
       toast.className = `toast ${type}`;
+      toast.setAttribute('role', 'status');
       toast.textContent = message;
-      document.body.appendChild(toast);
-
-      setTimeout(() => {
+      const close = () => {
         toast.style.opacity = '0';
         toast.style.transform = 'translateX(100%)';
         setTimeout(() => toast.remove(), 300);
-      }, 3000);
+      };
+      if (action) {
+        document.querySelectorAll('.toast.with-action').forEach(old => old.remove()); // one Undo at a time, always the last tap's
+        toast.classList.add('with-action');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'toast-action';
+        button.textContent = action.label;
+        button.onclick = () => { button.disabled = true; close(); action.run(); };
+        toast.appendChild(button);
+      }
+      document.body.appendChild(toast);
+      setTimeout(close, action ? 10000 : 3000);
+    }
+
+    // Done and Cancelled say so with an Undo; any other change is undone by choosing the old status again.
+    function toastStatus(taskId, status, message) {
+      if (!['done', 'dropped'].includes(status)) return showToast(message, 'success');
+      showToast(message, 'success', { label: 'Undo', run: async () => {
+        try {
+          const r = await boardFetch(`${API_BASE}/api/task/${encodeURIComponent(taskId)}/undo`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const back = await r.json();
+          if (r.ok && currentEditTask?.id === taskId) { // its panel is still open
+            currentEditTask.status = back.status === 'blocked' ? 'paused' : 'todo';
+            document.getElementById('modalStatusSelect').value = currentEditTask.status;
+            updateModalActionButtons(currentEditTask.status);
+            showSyncStatus('success', '✓ Open again');
+          }
+          showToast(r.ok ? `✓ ${taskId} is open again` : `✗ ${back.error || 'Could not undo'}`, r.ok ? 'success' : 'error');
+        } catch { showToast('✗ Could not undo: no answer from Watchpost', 'error'); }
+        renderKanban();
+      } });
     }
 
     // Simple markdown to HTML converter

@@ -114,6 +114,13 @@ function mountClaimRoutes(app, { rootFor, who, env, envForRoot } = {}) {
             ...opt('--why', b.why), ...(force ? ['--force'] : [])], E(r0, req)));
     });
 
+    // A close or a cancel by his own tap is taken back by his own tap (Noam 27.12.2026).
+    app.post('/api/task/:id/undo', async (req, res) => {
+        if (agentOf(req) || !['noam', 'page'].includes(who ? who(req) : null)) return res.status(403).json({ error: 'only Noam\'s own tap can be taken back here' });
+        const r0 = root(req, res); if (!r0) return;
+        send(res, await planDb(r0, ['undo', req.params.id, '--by=noam'], E(r0, req)));
+    });
+
     app.get('/api/task/:id/lease', async (req, res) => {
         const r0 = root(req, res); if (!r0) return;
         const r = await planDb(r0, ['show', req.params.id, '--events', '3'], E(r0, req));
