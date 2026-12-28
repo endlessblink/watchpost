@@ -1274,7 +1274,8 @@
     // Empty state for a project that has no plan file yet.
     function showNoPlan(projectName) {
       const board = document.getElementById('kanban-board');
-      board.innerHTML = '';
+      board.querySelector('.no-plan')?.remove();
+      board.classList.add('without-plan'); // hides the columns, which are needed again once there is a list
       const box = document.createElement('div');
       box.className = 'no-plan';
       const icon = document.createElement('div');
@@ -1305,6 +1306,36 @@
       });
       box.append(icon, title, hint, btn);
       board.appendChild(box);
+      offerMasterPlan(projectName, box, title, hint, btn);
+    }
+
+    // Master Plan is on this computer and can start here: that becomes the main button, and the plain file stays as the quiet one.
+    async function offerMasterPlan(projectName, box, title, hint, plain) {
+      const url = `${API_BASE}/api/projects/${encodeURIComponent(projectName)}/master-plan`;
+      const got = await boardFetch(url).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (!got || !got.available || got.state !== 'ready' || !box.isConnected || plain.disabled) return;
+      title.textContent = projectName + ' has no task list yet';
+      hint.textContent = 'With Master Plan, what you ask for in this project becomes tasks, and agents take them from here.';
+      const btn = document.createElement('button');
+      btn.className = 'no-plan-btn';
+      btn.type = 'button';
+      btn.textContent = 'Install Master Plan';
+      btn.addEventListener('click', async () => {
+        btn.disabled = plain.disabled = true;
+        try {
+          const res = await boardFetch(url, { method: 'POST' });
+          const out = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(out.error || 'Could not install Master Plan');
+          showToast('Master Plan is installed. It starts with your next new conversation here.', 'success');
+          renderKanban();
+        } catch (err) {
+          btn.disabled = plain.disabled = false;
+          showToast(err.message, 'error');
+        }
+      });
+      plain.className = 'no-plan-quiet';
+      plain.textContent = 'Create a plain plan file instead';
+      box.insertBefore(btn, plain);
     }
 
     async function renderKanban() {
@@ -1316,6 +1347,8 @@
           showNoPlan(planState.projectName);
           return;
         }
+        document.getElementById('kanban-board').classList.remove('without-plan');
+        document.querySelector('.no-plan')?.remove();
         console.log('[renderKanban] Starting render...');
         const nativeData = await loadTaskApiKanbanData();
         if (linkedTermFleet && !nativeData) {

@@ -115,7 +115,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* toast */
-.toast{position:fixed;right:24px;bottom:24px;background:var(--card-2);color:var(--text);padding:12px 18px;border-radius:12px;box-shadow:0 10px 30px -10px rgba(0,0,0,.7);z-index:2000;transition:opacity .3s,transform .3s}
+.toast{position:fixed;right:24px;bottom:24px;max-width:calc(100vw - 48px);background:var(--card-2);color:var(--text);padding:12px 18px;border-radius:12px;box-shadow:0 10px 30px -10px rgba(0,0,0,.7);z-index:2000;transition:opacity .3s,transform .3s}
 .toast.error{color:var(--pause)}.toast.success{color:var(--done)}
 .toast.with-action{bottom:96px;display:flex;align-items:center;gap:8px;padding:4px 6px 4px 18px;max-width:calc(100vw - 48px)}
 .toast-action{min-height:44px;padding:0 14px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
@@ -181,6 +181,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-
 .task-title{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
 /* project without a plan file */
+.without-plan>:not(.no-plan){display:none!important}
 .no-plan{margin:8vh auto 0;max-width:420px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
 .no-plan-icon{width:64px;height:64px;border-radius:20px;background:var(--surface);display:grid;place-items:center;color:var(--text-2)}
 .no-plan-icon svg{width:30px;height:30px}
@@ -188,6 +189,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-
 .no-plan-hint{color:var(--text-2)}
 .no-plan-btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;margin-top:6px;border:0;border-radius:var(--r-btn);background:var(--accent);color:var(--on-accent);font-weight:600;font-size:15px}
 .no-plan-btn:disabled{opacity:.6;cursor:progress}
+.no-plan-quiet{height:44px;padding:0 12px;border:0;background:none;color:var(--text-2);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.no-plan-quiet:disabled{opacity:.6;cursor:progress}
 .no-plan-btn svg{width:18px;height:18px}
 
 /* card structure: id line, title, subtitle */

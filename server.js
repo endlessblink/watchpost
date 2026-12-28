@@ -807,23 +807,30 @@ app.post('/api/projects/:name/activate', async (req, res) => {
     res.json(response);
 });
 
+// A registered project got its plan file: remember it, and every open board shows it.
+function attachPlan(name, planPath) {
+    const data = readProjects();
+    const project = data.projects.find(p => p.name === name);
+    project.masterPlan = planPath;
+    writeProjects(data);
+    if (process.env.WATCHPOST_PROJECT_NAME === project.name) selectProject(project, process.env, updateEnvFile);
+    const payload = JSON.stringify({ type: 'project-changed', project: { ...project, active: true } });
+    clients.forEach(client => client.write(`data: ${payload}\n\n`));
+    return project;
+}
+require('./modules/master-plan-install').mountMasterPlanInstall(app, { readProjects, who: writeGuard.who, attachPlan });
+
 // POST /api/projects/:name/plan/create - give a project its MASTER_PLAN.md (never overwrites)
 app.post('/api/projects/:name/plan/create', (req, res) => {
-    const data = readProjects();
-    const project = data.projects.find(p => p.name === req.params.name);
+    const project = readProjects().projects.find(p => p.name === req.params.name);
     if (!project) return res.status(404).json({ error: `Project "${req.params.name}" not found` });
 
     const result = createPlanFile(project);
     if (!result.ok) return res.status(400).json({ error: result.message, code: result.code });
 
-    project.masterPlan = result.planPath;
-    writeProjects(data);
-    if (process.env.WATCHPOST_PROJECT_NAME === project.name) selectProject(project, process.env, updateEnvFile);
+    const attached = attachPlan(project.name, result.planPath);
     console.log(`[Projects] ${result.created ? 'Created' : 'Attached existing'} plan for ${project.name}: ${result.planPath}`);
-
-    const payload = JSON.stringify({ type: 'project-changed', project: { ...project, active: true } });
-    clients.forEach(client => client.write(`data: ${payload}\n\n`));
-    res.json({ created: result.created, planPath: result.planPath, project });
+    res.json({ created: result.created, planPath: result.planPath, project: attached });
 });
 
 // ============================================================================
