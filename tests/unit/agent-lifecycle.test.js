@@ -84,7 +84,8 @@ describe('native host lifecycle', () => {
         const x = await fixture('slow-renew'); x.receipt('codex:child', 'T-1'); x.receipt('codex:child', 'T-2');
         const sync = require('../../lib/task-sync');
         const server = servers.at(-1), cfg = sync.config({ WP_TASK_HOME: x.home, WATCHPOST_URL: `http://127.0.0.1:${server.address().port}` });
-        const r = await sync.touchAll({ ...cfg, deadlineAt: Date.now() + 50 }, 'codex:child');
+        // Shorter than one request may take (2 s), so the first uses it up; long enough for that one to arrive on a busy computer.
+        const r = await sync.touchAll({ ...cfg, deadlineAt: Date.now() + 1500 }, 'codex:child');
         expect(r.leases.map(l => l.code)).toEqual([4, 4]);
         expect(x.requests.filter(r => r.url.endsWith('/lease'))).toHaveLength(1);
         expect(sync.myLeases(cfg, 'codex:child')).toHaveLength(2);
