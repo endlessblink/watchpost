@@ -117,6 +117,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-
 /* toast */
 .toast{position:fixed;right:24px;bottom:24px;background:var(--card-2);color:var(--text);padding:12px 18px;border-radius:12px;box-shadow:0 10px 30px -10px rgba(0,0,0,.7);z-index:2000;transition:opacity .3s,transform .3s}
 .toast.error{color:var(--pause)}.toast.success{color:var(--done)}
+.toast.with-action{bottom:96px;display:flex;align-items:center;gap:8px;padding:4px 6px 4px 18px;max-width:calc(100vw - 48px)}
+.toast-action{min-height:44px;padding:0 14px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
+.toast-action:hover{background:var(--card)}.toast-action:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 
 /* task panel (replaces the pop-up) */
 .task-modal{position:fixed;inset:0;display:none;background:rgba(10,11,15,.5);z-index:1000}

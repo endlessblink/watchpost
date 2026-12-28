@@ -54,7 +54,7 @@ async function liveServer(plans) {
         const res = await fetch(url + route, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
         return { status: res.status, body: await res.json() };
     };
-    return { tmp, app, home, roots, registry, git, stop, log: () => log,
+    return { tmp, app, home, url, roots, registry, git, stop, log: () => log,
         get: route => call('GET', route), post: (route, body = {}) => call('POST', route, body),
         plan: name => fs.readFileSync(path.join(roots[name], 'MASTER_PLAN.md'), 'utf8') };
 }
