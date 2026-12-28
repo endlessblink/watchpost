@@ -55,7 +55,7 @@ describe('read-only task continuation context', () => {
         const db = new Database(path.join(root, '.watchpost/db.sqlite'));
         try {
             db.pragma('wal_autocheckpoint = 0');
-            db.prepare('UPDATE leases SET expires_at=?,note=? WHERE task_id=?').run(1, 'Saved only in WAL', 'T-001');
+            db.prepare('UPDATE leases SET expires_at=?,seen_at=1,note=? WHERE task_id=?').run(1, 'Saved only in WAL', 'T-001');
             const before = snapshot(root), r = await context(root);
             expect(r.code, r.err).toBe(0);
             expect(r.json.candidates).toEqual(['T-001']);
