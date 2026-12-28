@@ -83,8 +83,8 @@ function runCanary(store, { project, repo, settings, source: name }) {
     if (p.ok && !miss.length && p.records.length) return { ...record('ok', `${p.records.length} records, all ${s.canary.known?.length || 0} known ones found`, p.records.length), page: pageFile };
     // The site changed (or the parser cannot read it): keep the page and open a task with it.
     const why = !p.ok ? p.error : !p.records.length ? 'no records at all' : `${miss.length} known record(s) missing, e.g. ${JSON.stringify(miss[0]).slice(0, 120)}`;
-    const { Plan } = require('./plan');
-    const plan = new Plan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+    const { openPlan } = require('./plan');
+    const plan = openPlan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'), project);
     let task;
     try {
         task = plan.addTask(`Source ${name} changed: the parser no longer reads its live page`.slice(0, 80),

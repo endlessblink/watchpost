@@ -89,7 +89,7 @@ class Factory {
             if (!/^Idea: /.test(t.title) || t.status === 'done') continue;
             const deps = plan.engine.getTask(t.id).deps;
             if (deps.length && deps.every(d => plan.engine.getTask(d)?.status === 'done')) {
-                plan.setStatus(t.id, 'done');
+                plan.setStatus(t.id, 'done', `all its tasks are done: ${deps.join(', ')}`);
                 this.store.event(this.project, t.id, 'idea-done', 'all its tasks are done');
             }
         }

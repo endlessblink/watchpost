@@ -3,12 +3,12 @@
 // (sized to the job; a small fix is one task) and the work contract for every task, all written to the project's
 // own plan file before any builder starts.
 const path = require('path');
-const { Plan } = require('./plan');
+const plans = require('./plan');
 const { createContract } = require('./contract');
 const { commandOk } = require('./settings');
 
 function openPlan(store, project, repo, settings) {
-    return new Plan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+    return plans.openPlan(path.join(repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'), project);
 }
 
 // Record an idea. Returns its task id in the plan.
@@ -96,14 +96,11 @@ function planTasks(store, { project, repo, settings, ideaId, tasks, base = 'HEAD
         }
         if (ideaId) {
             // The idea is finished when all its tasks are: it depends on them.
-            const fs = require('fs');
-            const text = fs.readFileSync(plan.file, 'utf8');
-            const re = new RegExp(`(### ${ideaId}: [^\\n]*\\n(?:(?!### )[^\\n]*\\n)*?)\\*\\*Dependencies\\*\\*: none`);
             // Risk label of the idea: the strictest kind of its tasks, by rule.
             const { loadContract } = require('./contract');
             const { stricter } = require('./roles');
             const risk = Object.values(ids).map(id => loadContract(store, project, id).kind).reduce(stricter, 'code');
-            fs.writeFileSync(plan.file, text.replace(re, `$1**Dependencies**: ${Object.values(ids).join(', ')}\n**Risk**: ${risk}`));
+            plan.dependOn(ideaId, Object.values(ids), risk);
             store.event(project, ideaId, 'risk', risk);
             plan.setStatus(ideaId, 'in_progress');
         }

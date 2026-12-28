@@ -54,6 +54,15 @@ describe('plan-db in a project whose list is shared with cloud conversations', (
         expect(heard()[0][0].slice(2)).toEqual(['undo', 'T-007', '--by=noam']);
     });
 
+    it('hands over what a task says and what it waits for', () => {
+        share(path.join(home, 'entry.py'));
+        run('add', '--details=All of it\nin two lines', '--depends-on=T-001,T-002', '--by=factory:x-line', '--', 'Step');
+        run('depend', 'T-007', '--on=T-001, T-002', '--by=factory:x-line');
+        const [add, depend] = heard();
+        expect(add[0]).toEqual(expect.arrayContaining(['--details=All of it\nin two lines', '--depends-on=T-001,T-002']));
+        expect(depend[0].slice(2)).toEqual(['edit', '--why=what it waits for', '--after=T-001', '--after=T-002', 'T-007', '--by=factory:x-line']);
+    });
+
     it('says who opened the task by the environment only, so a Master Plan that does not know it still adds the task', () => {
         share(path.join(home, 'entry.py'));
         expect(run('add', 'Opened', `--by=${ME}`, '--opener=codex:run-0001', '--opened-in=/tmp/r1').status).toBe(0);

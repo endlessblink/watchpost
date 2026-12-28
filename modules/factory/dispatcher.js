@@ -8,7 +8,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { toArgv } = require('./settings');
 const { loadContract, covers } = require('./contract');
-const { Plan } = require('./plan');
+const { openPlan } = require('./plan');
 const { now } = require('./store');
 
 // Builders keep the current default agent (plan decision). The brief is passed as the prompt.
@@ -37,7 +37,7 @@ class Dispatcher {
     constructor({ store, project, repo, settings, builder = settings.builder || DEFAULT_BUILDER, clock = Date.now, backoffSeconds = 120, killGraceMs = 3000, maxWaitMinutes = null }) {
         Object.assign(this, { store, project, repo: path.resolve(repo), settings, builder, clock, backoffSeconds, killGraceMs, maxWaitMinutes });
         this.limits = settings.limits;
-        this.plan = new Plan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'));
+        this.plan = openPlan(path.join(this.repo, settings.plan), path.join(store.projectDir(project), 'plan-view.sqlite'), project);
         this.children = new Map();
     }
     db() { return this.store.db; }
@@ -188,6 +188,7 @@ class Dispatcher {
             this.store.event(this.project, task, 'live-base-refused', live.why);
             return null;
         }
+        if (!this.plan.take(task)) { this.store.event(this.project, task, 'held-elsewhere', 'someone else took it since; the factory does not build it'); return null; }
         git(this.repo, 'worktree', 'add', '-q', '-b', branch, copy, startFrom);
         const id = this.db().prepare(`INSERT INTO runs(project,task,attempt,builder,branch,copy,status,started_at) VALUES(?,?,?,?,?,?,'building',?)`)
             .run(this.project, task, attempt, this.builder.name, branch, copy, new Date(this.clock()).toISOString()).lastInsertRowid;
@@ -272,6 +273,7 @@ class Dispatcher {
     // One watchdog pass over every running builder.
     tick() {
         const t = this.clock();
+        this.plan.renew();
         for (const run of this.running()) {
             const dir = this.runDir(run);
             const progress = readJson(path.join(dir, 'progress.json'));
