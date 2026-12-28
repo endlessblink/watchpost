@@ -42,6 +42,12 @@ describe('plan-db in a project whose list is shared with cloud conversations', (
         expect(JSON.parse(run('list', '--json').stdout)).toEqual([]);
     });
 
+    it('puts what shows a close in the reason, because Master Plan has its own rule for closing', () => {
+        share(path.join(home, 'entry.py'));
+        expect(run('done', 'T-007', '--by=noam', '--why=live', '--evidence=https://example.test/run  1', '--not-his-tap', '--unexplained').status).toBe(0);
+        expect(heard()[0][0].slice(2)).toEqual(['status', 'T-007', 'done', '--by=noam', '--why=live | evidence: https://example.test/run 1']);
+    });
+
     it('says who opened the task by the environment only, so a Master Plan that does not know it still adds the task', () => {
         share(path.join(home, 'entry.py'));
         expect(run('add', 'Opened', `--by=${ME}`, '--opener=codex:run-0001', '--opened-in=/tmp/r1').status).toBe(0);

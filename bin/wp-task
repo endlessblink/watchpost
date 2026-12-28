@@ -3,7 +3,7 @@
 // wp-task — the only way agents write project tasks to Watchpost. Never blocks: see lib/task-sync.js.
 //
 //   wp-task add    --project <repo path> --key <stable-key> --title "<≤80 chars>" [--status in-progress] [--priority High|Medium|Low] [--lane x] [--type TASK|BUG|FEATURE] [--why "..."] [--agent "<your name>"]
-//   wp-task status --project <repo path> --key <stable-key> --to todo|in-progress|review|paused|blocked|done [--agent "<your name>"] [--why "..."]
+//   wp-task status --project <repo path> --key <stable-key> --to todo|in-progress|review|paused|blocked|done [--agent "<your name>"] [--why "..."] [--evidence "..."]
 //   wp-task flush     [--deadline <sec>]      send anything waiting in the queue
 //   wp-task reconcile [--flag-project <path>] daily drift check; writes a report and flags drift on the board
 //   wp-task queue                              show what is waiting or was refused
@@ -16,7 +16,7 @@
 //   wp-task touch   --project <repo> --id <ID> [--note "..."]     renew the lease (or: wp-task touch --all)
 //   wp-task release --project <repo> --id <ID> --note "state of the work" [--to open|blocked]
 //   wp-task handoff --project <repo> --id <ID> --note "..." [--reason stuck|quota] [--to any|codex|claude:<id>]
-//   wp-task done    --project <repo> --id <ID> --note "..."        only once it is live (close-on-live does this)
+//   wp-task done    --project <repo> --id <ID> --note "what was checked and came out" [--evidence "link, commit, file or the check's lines"]   only once it is live (close-on-live does this)
 //   wp-task whoami                                                 the agent session name wp-task will use
 //   wp-task context --project <repo> [--id <ID>] [--json]            read ownership and saved progress without claiming
 // Claim exit codes: 0 you hold it, 2 refused (name or arguments), 3 someone else holds it / your token is old,
@@ -105,7 +105,7 @@ async function main() {
             ? { kind: 'add', project: projectPath(args.project), key: args.key, title: args.title, status: args.status,
                 priority: args.priority, lane: args.lane, type: args.type, why: args.why, agent: args.agent,
                 opener: sync.agentIdentity() || undefined, openedIn: process.cwd() }
-            : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to, agent: args.agent, why: args.why };
+            : { kind: 'status', project: projectPath(args.project), key: args.key, to: args.to, agent: args.agent, why: args.why, evidence: args.evidence };
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
         let r;
         try {
@@ -139,7 +139,7 @@ async function main() {
         }
         const op = { kind: cmd, project: projectPath(args.project), agent: args.agent, id: args.id, key: args.key, token: args.token,
             note: args.note, to: args.to, reason: args.reason, lane: args.lane, priority: args.priority, display: args.display,
-            why: args.why, branch: args.branch, worktree: args.worktree, pr: args.pr, next: args.next };
+            why: args.why, evidence: args.evidence, branch: args.branch, worktree: args.worktree, pr: args.pr, next: args.next };
         for (const k of Object.keys(op)) if (op[k] === undefined || op[k] === true) delete op[k];
         if ((cmd === 'release' || cmd === 'handoff') && !op.note) { console.error(`wp-task: ${cmd} needs --note (the state of the work)`); return 2; }
         const r = await sync.claimOp(cfg, op, { onContext: args.json ? undefined : context => printContext(context, say, cmd === 'claim') });
