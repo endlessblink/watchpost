@@ -103,6 +103,7 @@ function httpPing(url, timeoutMs) {
 //   SYSTEMD|<botId>|<state>     — for bots with systemdService
 //   SYSTEMD2|<botId>|<state>    — secondary systemd service
 //   STATICDIR|<botId>|yes/no    — for bots with staticDir
+//   HTTP|<botId>|<code>         — for bots with serverHealthUrl, asked on the server itself
 //   RESOURCES|{...json...}      — system metrics
 function buildDiscoveryScript(bots) {
     const lines = [];
@@ -121,6 +122,11 @@ function buildDiscoveryScript(bots) {
         }
         if (bot.staticDir) {
             lines.push(`[ -d ${bot.staticDir} ] && printf 'STATICDIR|${safeId}|yes\\n' || printf 'STATICDIR|${safeId}|no\\n'`);
+        }
+        // For an address that is closed to the internet: only the server can ask it.
+        // curl writes 000 when nothing answers.
+        if (bot.serverHealthUrl) {
+            lines.push(`printf 'HTTP|${safeId}|%s\\n' "$(curl -s -o /dev/null -m 4 -w '%{http_code}' '${bot.serverHealthUrl}' </dev/null 2>/dev/null)"`);
         }
     }
 
@@ -143,6 +149,7 @@ function parseDiscovery(stdout) {
     const systemd = {};   // botId -> state
     const systemd2 = {};  // botId -> secondary state
     const staticdir = {}; // botId -> 'yes'/'no'
+    const http = {};      // botId -> status code of its serverHealthUrl
     let resources = {};
 
     for (const line of stdout.split('\n')) {
@@ -160,11 +167,12 @@ function parseDiscovery(stdout) {
         else if (type === 'SYSTEMD')   systemd[key] = val;
         else if (type === 'SYSTEMD2')  systemd2[key] = val;
         else if (type === 'STATICDIR') staticdir[key] = val;
+        else if (type === 'HTTP')      http[key] = val;
         else if (type === 'RESOURCES') {
             try { resources = JSON.parse(rest); } catch (e) {}
         }
     }
-    return { docker, systemd, systemd2, staticdir, resources };
+    return { docker, systemd, systemd2, staticdir, http, resources };
 }
 
 // Compute display status for a bots.json-registered service
@@ -198,7 +206,7 @@ function computeStatus(bot, discovery, ping, sshOk = true) {
     }
 
     if (!running) return { status: 'red', detail: getDetail(bot, discovery) };
-    if (bot.httpPingUrl && !ping.ok) return { status: 'amber', detail: 'Running but not responding' };
+    if ((bot.httpPingUrl || bot.serverHealthUrl) && !ping.ok) return { status: 'amber', detail: 'Running but not responding' };
     return { status: 'green', detail: getDetail(bot, discovery) };
 }
 
@@ -258,7 +266,7 @@ async function getDiscoverySnapshot(options) {
         const sshOk = !!sshResult;
         const discovery = sshOk
             ? parseDiscovery(sshResult.stdout)
-            : { docker: {}, systemd: {}, systemd2: {}, staticdir: {}, resources: {} };
+            : { docker: {}, systemd: {}, systemd2: {}, staticdir: {}, http: {}, resources: {} };
 
         const pings = {};
         await Promise.all(
@@ -266,6 +274,11 @@ async function getDiscoverySnapshot(options) {
                 .filter(b => b.httpPingUrl)
                 .map(async b => { pings[b.id] = await httpPing(b.httpPingUrl, 4000); })
         );
+        for (const b of bots) {
+            const code = Number(discovery.http[b.id.replace(/[^a-zA-Z0-9_-]/g, '')] || NaN);
+            // No code at all: the question was never asked (no ssh, no curl), so it says nothing.
+            if (b.serverHealthUrl && !Number.isNaN(code)) pings[b.id] = { ok: code > 0 && code < 500, code };
+        }
 
         const value = { bots, discovery, pings, sshOk, sshError, timestamp: new Date().toISOString() };
         snapshotCache = { at: Date.now(), value };

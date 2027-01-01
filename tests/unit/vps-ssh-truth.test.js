@@ -73,3 +73,39 @@ describe('POST /api/vps/restart', () => {
         expect(await restart()).toMatchObject({ ok: true, output: 'some-container\n' });
     });
 });
+
+describe("a bot whose health address is closed to the internet", () => {
+    const bot = vpsApi.helpers.loadBots().find(b => b.id === 'worlds-greatest-bot');
+    // `ssh` that runs the real discovery script here, with docker and curl standing in for the server's.
+    const server = code => {
+        fakeSsh('exec bash -s');
+        const tool = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+        tool('docker', "echo 'DOCKER|worlds-greatest-bot|running'");
+        tool('systemctl', 'echo active');
+        tool('curl', `case "$*" in *"${bot.serverHealthUrl}"*) printf '${code}';; *) printf 000;; esac`);
+    };
+    const status = async () => {
+        const s = await getDiscoverySnapshot({ force: true });
+        return computeStatus(bot, s.discovery, s.pings[bot.id] || { ok: true }, s.sshOk);
+    };
+
+    it('is asked through the server, never over the public address', () => {
+        expect(bot.httpPingUrl).toBeNull();
+        expect(bot.serverHealthUrl).toMatch(/^http:\/\/127\.0\.0\.1:/);
+        expect(bot.dashboardUrl).toBeNull();
+    });
+    it('is green when it answers on the server', async () => {
+        server('200');
+        expect((await status()).status).toBe('green');
+    });
+    it('is amber when it runs but does not answer on the server', async () => {
+        server('000');
+        expect(await status()).toEqual({ status: 'amber', detail: 'Running but not responding' });
+        server('503');
+        expect((await status()).status).toBe('amber');
+    });
+    it('is unknown, not broken, when ssh is down', async () => {
+        fakeSsh(REFUSED);
+        expect((await status()).status).toBe('unknown');
+    });
+});
