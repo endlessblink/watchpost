@@ -38,6 +38,9 @@
     <span id="errorMsg">Cannot reach server</span>
 </div>
 
+<!-- Open problems of the server check (docs/vps-health.md); hidden when there are none -->
+<section class="problems" id="problems" dir="rtl" lang="he" aria-label="בעיות בשרת" hidden></section>
+
 <!-- Services tab -->
 <main class="tab-panel active" id="panel-services">
     <div class="service-grid" id="serviceGrid" aria-busy="true">
@@ -128,8 +131,21 @@ function setRefreshing(on) {
 
 // ══════════════════ SERVICES ══════════════════
 
+async function fetchProblems() {
+    const box = document.getElementById('problems');
+    try {
+        const res = await fetch('/api/vps/problems');
+        if (!res.ok) return;   // keep what is shown; the next refresh asks again
+        const { problems } = await res.json();
+        box.hidden = !problems.length;
+        box.innerHTML = problems.length ? `<h2>${problems.length === 1 ? 'בעיה אחת בשרת' : `${problems.length} בעיות בשרת`}</h2><ul>${problems.map(p =>
+            `<li><b dir="rtl">${esc(p.what)}</b>${p.do ? `<span>${esc(p.do)}</span>` : ''}</li>`).join('')}</ul>` : '';
+    } catch { /* the services list says when Watchpost does not answer */ }
+}
+
 async function fetchStatus() {
     setRefreshing(true);
+    fetchProblems();
     try {
         const statusRes = await fetch('/api/vps/status');
         const status = await statusRes.json();

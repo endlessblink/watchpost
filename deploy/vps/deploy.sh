@@ -127,8 +127,8 @@ fi
 install_units "$dir"
 go_live() {   # any step that fails here means going back, never stopping halfway
   switch_to "$dir" \
-    && systemctl enable -q watchpost-hub watchpost-hub-check.timer watchpost-hub-backup.timer \
-    && systemctl start watchpost-hub-check.timer watchpost-hub-backup.timer || return 1
+    && systemctl enable -q watchpost-hub watchpost-hub-check.timer watchpost-hub-backup.timer watchpost-hub-health.timer watchpost-hub-weekly-scan.timer \
+    && systemctl start watchpost-hub-check.timer watchpost-hub-backup.timer watchpost-hub-health.timer watchpost-hub-weekly-scan.timer || return 1
   # The GitHub watcher runs only once its config exists (Noam turns it on; the unit checks the file again each run).
   if [ -f "$STATE/github-watch.json" ]; then systemctl enable -q --now watchpost-github-watch.timer || return 1; fi
   healthy

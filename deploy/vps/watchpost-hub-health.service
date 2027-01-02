@@ -1,0 +1,14 @@
+# Reads the server's health every 10 minutes and puts problems on the monitoring board (docs/vps-health.md). Finds and
+# tells only: it restarts and repairs nothing. Root reads (docker, one field of /etc/lifeboat), endlessblink writes.
+[Unit]
+Description=Watchpost: check the health of this server
+ConditionPathExists=/opt/watchpost/current/modules/vps-health/run.js
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/watchpost/current
+Environment=WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory
+EnvironmentFile=-/etc/watchpost/alerts.env
+ExecStart=/bin/sh -c 'python3 -I modules/vps-health/collect.py | runuser -u endlessblink -- /opt/watchpost/node/bin/node modules/vps-health/run.js'
+Nice=10
+TimeoutStartSec=300

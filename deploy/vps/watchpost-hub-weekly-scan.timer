@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly Claude scan of this server, Sunday 08:30 Israel time
+
+[Timer]
+OnCalendar=Sun *-*-* 08:30:00 Asia/Jerusalem
+Persistent=true
+
+[Install]
+WantedBy=timers.target
