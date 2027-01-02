@@ -25,6 +25,7 @@ Content-Type: application/json
 
 ## Read
 
+- The server itself (health, bots, backups): `docs/vps-health.md`.
 - `GET /api/factory/inbox/monitor/board`: every monitor (last run, silent or not) and every open finding.
 - `GET /api/factory/inbox/monitor/summary`: the morning summary text in Hebrew (new, closed since the last summary, still open).
 - `POST /api/factory/inbox/monitor/summary/sent`: call it only after the summary reached Noam; the next summary counts from here.

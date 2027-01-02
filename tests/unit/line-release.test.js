@@ -12,7 +12,7 @@ const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c'
 const read = (f) => fs.readFileSync(path.join(T, f), 'utf8');
 const put = (f, text, mode) => { const p = path.join(T, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); if (mode) fs.chmodSync(p, mode); };
 
-const UNITS = ['watchpost-hub.service', 'watchpost-hub-check.service', 'watchpost-hub-check.timer', 'watchpost-hub-backup.service', 'watchpost-hub-backup.timer', 'watchpost-github-watch.service', 'watchpost-github-watch.timer'];
+const UNITS = ['watchpost-hub.service', 'watchpost-hub-check.service', 'watchpost-hub-check.timer', 'watchpost-hub-backup.service', 'watchpost-hub-backup.timer', 'watchpost-hub-health.service', 'watchpost-hub-health.timer', 'watchpost-hub-weekly-scan.service', 'watchpost-hub-weekly-scan.timer', 'watchpost-github-watch.service', 'watchpost-github-watch.timer'];
 function commit(name) {
     for (const u of UNITS) put(`repo/deploy/vps/${u}`, `# ${u} of ${name}\n`);
     fs.copyFileSync(path.join(ROOT, 'deploy/vps/deploy.sh'), path.join(repo, 'deploy/vps/deploy.sh'));
@@ -80,6 +80,7 @@ describe('hub release through the line', () => {
         expect(calls).toContain('backup of two @one');
         expect(calls.indexOf('backup of two')).toBeLessThan(calls.indexOf('restart watchpost-hub'));
         expect(r.out).toContain('boards and screens that worked still work');
+        for (const t of ['health', 'weekly-scan']) expect(calls).toMatch(new RegExp(`start .*watchpost-hub-${t}\\.timer`));
     });
 
     it('goes back, with the old units, when the new version is not healthy', () => {

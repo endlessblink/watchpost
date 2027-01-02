@@ -249,6 +249,7 @@ mountControlRoomRoutes(app, {
 
 // 7. Mount VPS monitor routes (/api/vps/status, /api/vps/bots, /api/vps/cover/:id)
 mountVpsRoutes(app);
+require('./modules/vps-health/api').mountVpsHealthRoutes(app);
 
 // 8. Mount Bots catalog routes (/api/bots, /api/bots/index.md, /api/bots/resolve)
 mountBotsRoutes(app);

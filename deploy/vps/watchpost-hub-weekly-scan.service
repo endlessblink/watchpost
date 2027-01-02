@@ -1,0 +1,14 @@
+# Once a week Claude reads the server's facts (no tools, subscription sign-in) and writes only what is new (docs/vps-health.md).
+[Unit]
+Description=Watchpost: weekly Claude scan of this server
+ConditionPathExists=/opt/watchpost/current/modules/vps-health/weekly.js
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/watchpost/current
+Environment=WATCHPOST_FACTORY_HOME=/var/lib/watchpost/factory
+Environment=HOME=/home/endlessblink
+EnvironmentFile=-/etc/watchpost/agents.env
+ExecStart=/bin/sh -c 'python3 -I modules/vps-health/collect.py --logs | runuser -u endlessblink -- /opt/watchpost/node/bin/node modules/vps-health/weekly.js'
+Nice=10
+TimeoutStartSec=900

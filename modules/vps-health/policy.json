@@ -1,0 +1,21 @@
+{
+    "about": "What the server check counts as a problem. Bots and services also come from vps/bots.json; this file adds to it.",
+    "limits": { "load_per_cpu": 2, "memory_free_pct": 10, "disk_pct": 85, "inode_pct": 85, "throttled_pct": 50, "unclean_boot_hours": 48 },
+    "expect_containers": ["lifeboat-test", "lifeboat-test-skills", "worlds-greatest-bot", "botti-pins-waha"],
+    "expect_units": ["watchpost-hub.service", "docker.service"],
+    "stopped_on_purpose": {
+        "waha": "the old WhatsApp engine, replaced by botti-pins-waha; also commented out in vps-bot-watchdog",
+        "bina-meatezvet-bot": "commented out on purpose in vps-bot-watchdog",
+        "claude-and-conquer": "stopped since August 2026",
+        "supabase-db": "FlowState and its Supabase were removed from the server on 9.12.2026",
+        "supabase-kong": "FlowState and its Supabase were removed from the server on 9.12.2026"
+    },
+    "backups": [
+        { "key": "watchpost", "name": "Watchpost", "path": "/var/backups/watchpost", "max_hours": 30 },
+        { "key": "life-boat", "name": "Life-Boat", "path": "/var/backups/lifeboat/test", "max_hours": 30 },
+        { "key": "income-zen", "name": "Income Zen", "path": "/opt/income-zen-backups", "max_hours": 30 },
+        { "key": "paper-bot", "name": "Paper Bot", "path": "/opt/paper-bot/backups", "max_hours": 30 },
+        { "key": "health-coach", "name": "Health Coach", "path": "/opt/health-app-backups", "max_hours": 48 }
+    ],
+    "watchdog": { "file": "/usr/local/sbin/vps-bot-watchdog", "expected_in": "/etc/lifeboat/test.deploy", "field": "LB_WATCHDOG_SHA256" }
+}
