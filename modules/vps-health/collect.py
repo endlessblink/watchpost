@@ -144,7 +144,7 @@ def watchdog(w):
 
 
 def logs():
-    """For the weekly scan: how many errors each service logged in a week. No log text: bots write private things there."""
+    """For the weekly scan: how many errors each service logged, and over how many days. No log text: bots write private things there."""
     out = run(['journalctl', '--since', '-7 days', '-p', 'err', '-o', 'json', '--output-fields=_SYSTEMD_UNIT,SYSLOG_IDENTIFIER', '--no-pager'], timeout=180)
     count = {}
     for line in out.splitlines():
@@ -158,7 +158,12 @@ def logs():
     top = sorted(count.items(), key=lambda x: -x[1])[:40]
     kernel = run(['journalctl', '--since', '-7 days', '-k', '-p', 'warning', '-o', 'cat', '--no-pager'], timeout=180)
     kinds = ['Out of memory', 'oom-kill', 'I/O error', 'EXT4-fs error', 'soft lockup', 'hung_task', 'blocked for more than', 'segfault', 'Call Trace', 'Hardware Error']
-    return {'errors_per_service': [{'name': n, 'count': c} for n, c in top], 'kernel': {k: kernel.count(k) for k in kinds if k in kernel}}
+    # The journal has a size limit, so it may hold less than a week.
+    with subprocess.Popen(['journalctl', '-o', 'short-unix', '--no-pager', '-q'], stdout=subprocess.PIPE, text=True, errors='replace') as p:
+        first = p.stdout.readline().split()
+        p.kill()
+    days = min(7, round((time.time() - float(first[0])) / 86400, 1)) if first else 0
+    return {'days_covered': days, 'errors_per_service': [{'name': n, 'count': c} for n, c in top], 'kernel': {k: kernel.count(k) for k in kinds if k in kernel}}
 
 
 def updates():

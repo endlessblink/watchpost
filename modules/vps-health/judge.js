@@ -57,6 +57,8 @@ function judge(facts, { policy, bots = [], lastCpu = null }) {
             const who = `${isBot.has(name) || /bot/i.test(name) ? 'הבוט' : 'השירות'} ${name}`;
             if (Object.hasOwn(policy.stopped_on_purpose, name)) continue;
             const c = byName.get(name);
+            // Stopped with its restart policy taken off: somebody switched it off. The bots we must have are told about anyway.
+            if (c && c.state !== 'running' && c.restart === 'no' && !policy.expect_containers.includes(name)) continue;
             if (!c) add(`bot-${name}`, 'bot', `${who} לא קיים בשרת, והוא אמור לרוץ`, 'לבדוק אם השחרור האחרון נתקע', SETTLE);
             else if (c.state !== 'running') add(`bot-${name}`, 'bot', `${who} לא רץ${c.oom ? ', נגמר לו הזיכרון' : c.state === 'restarting' ? ', הוא נופל שוב ושוב' : ''}`, 'לבדוק אם צריך להפעיל אותו', SETTLE);
             else if (c.health === 'unhealthy') add(`bot-${name}`, 'bot', `${who} רץ אבל לא עונה כמו שצריך`, 'לבדוק מה קרה לו', SETTLE);

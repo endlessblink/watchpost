@@ -51,6 +51,12 @@ describe('what counts as a problem', () => {
         expect(keys(good({ boot: { at: AT - 3600, clean: true } }))).toEqual([]);
     });
 
+    it('a bot somebody switched off is quiet, but never one we must have', () => {
+        const off = { state: 'exited', restart: 'no' };
+        expect(keys(good({ containers: replace('hermes-gateway', off) }))).toEqual([]);
+        expect(keys(good({ containers: replace('lifeboat-test', off) }))).toEqual(['bot:lifeboat-test']);
+    });
+
     it('a service held back by half a CPU, by what happened since the last run', () => {
         const g = (periods, throttled) => [{ group: `docker-${'task'.padEnd(64, '0').replace(/[^0-9a-f]/g, 'a')}.scope`, inode: 1, cpus: 0.5, periods, throttled }];
         const containers = [...good().containers, { ...box('task-service'), id: g()[0].group.slice(7, -6) }];

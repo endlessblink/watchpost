@@ -17,7 +17,8 @@ because a bot that stops in the night should not wait until morning (Life-Boat, 
 - Load, memory, disk, file count; a failed service; a service in `vps/bots.json` that does not run.
 - A bot that is down, gone, unhealthy or keeps falling: every container with a restart policy, those in `vps/bots.json`, and
   `expect_containers`. It counts after 20 minutes, so a normal release is quiet and a release that did not bring the
-  bot back is not. Bots stopped on purpose are listed in `stopped_on_purpose` with the reason.
+  bot back is not. Quiet: bots in `stopped_on_purpose` (with the reason), and a stopped container
+  whose restart policy is `no`, unless it is in `expect_containers`.
 - A service held back by its CPU limit: more than half of its time slots cut, for half an hour.
 - A backup older than its `max_hours`, by the newest file in its folder. It says a file was written, not that it can be restored.
 - `/usr/local/sbin/vps-bot-watchdog` is not the one Life-Boat knows (`LB_WATCHDOG_SHA256` in `/etc/lifeboat/test.deploy`;
