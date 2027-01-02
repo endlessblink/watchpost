@@ -104,6 +104,14 @@ describe("a bot whose health address is closed to the internet", () => {
         server('503');
         expect((await status()).status).toBe('amber');
     });
+    it.each(['', 'not-a-status'])('is amber when the server health result is invalid: %j', async code => {
+        server(code);
+        expect(await status()).toEqual({ status: 'amber', detail: 'Running but not responding' });
+    });
+    it('is amber when discovery omits the server health result', async () => {
+        fakeSsh("echo 'DOCKER|worlds-greatest-bot|running'");
+        expect(await status()).toEqual({ status: 'amber', detail: 'Running but not responding' });
+    });
     it('is unknown, not broken, when ssh is down', async () => {
         fakeSsh(REFUSED);
         expect((await status()).status).toBe('unknown');

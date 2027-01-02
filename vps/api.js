@@ -275,9 +275,11 @@ async function getDiscoverySnapshot(options) {
                 .map(async b => { pings[b.id] = await httpPing(b.httpPingUrl, 4000); })
         );
         for (const b of bots) {
+            if (!b.serverHealthUrl) continue;
             const code = Number(discovery.http[b.id.replace(/[^a-zA-Z0-9_-]/g, '')] || NaN);
-            // No code at all: the question was never asked (no ssh, no curl), so it says nothing.
-            if (b.serverHealthUrl && !Number.isNaN(code)) pings[b.id] = { ok: code > 0 && code < 500, code };
+            // Missing or malformed output is not a successful health check.
+            // computeStatus still reports unknown when SSH is unavailable.
+            pings[b.id] = { ok: code > 0 && code < 500, code: Number.isNaN(code) ? null : code };
         }
 
         const value = { bots, discovery, pings, sshOk, sshError, timestamp: new Date().toISOString() };
